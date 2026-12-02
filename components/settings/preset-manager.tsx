@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useContext, useCallback, useMemo } from "react";
-import { Plus, Upload, Download, Trash2, RotateCcw, ChevronLeft, ChevronDown, GripVertical, MessageSquare, AlertCircle, Maximize2, Copy, Replace, CheckSquare, Check, Filter, MoreHorizontal, Pin } from "lucide-react";
+import { Plus, Upload, Download, Trash2, RotateCcw, ChevronLeft, ChevronDown, GripVertical, MessageSquare, AlertCircle, Maximize2, Copy, Replace, CheckSquare, Check, Filter, MoreHorizontal, Pin, ArrowRightLeft, Ellipsis } from "lucide-react";
 import {
     loadPresets,
     savePresets,
@@ -917,36 +917,64 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
         setSelectMode(false);
     }, [actionableSelectedIds, presets, editingId, editingPromptId]);
 
-    const insertPromptAfter = (preset: PresetConfig, afterIdentifier: string) => {
-        const newPrompt = {
+    // ── 左滑「复制 / 移动 / 更多 / 删除」，替换和导出收进「更多」 ──
+    const [movePromptId, setMovePromptId] = useState<string | null>(null);
+    const [morePromptId, setMorePromptId] = useState<string | null>(null);
+
+    const promptEnabledIn = (preset: PresetConfig, prompt: Prompt) => preset.prompt_order
+        ? (preset.prompt_order.find(o => o.identifier === prompt.identifier)?.enabled ?? prompt.enabled)
+        : prompt.enabled;
+
+    // marker 靠 identifier 取内容，换了 identifier 就废了，所以 marker 不给复制
+    const duplicatePrompt = (preset: PresetConfig, prompt: Prompt) => {
+        if (prompt.marker) return;
+        const copy: Prompt = {
+            ...(JSON.parse(JSON.stringify(prompt)) as Prompt),
             identifier: `prompt-${Date.now()}`,
-            name: "新提示词",
-            role: "system" as const,
-            content: "",
-            injection_depth: 0,
-            enabled: true,
+            name: `${prompt.name || "未命名提示词"} 副本`,
         };
+        const copyEnabled = promptEnabledIn(preset, prompt);
         // 与渲染一致的显示顺序（去重后的 prompt_order + 孤儿条目）
         const displayed = buildDisplayedPrompts(preset);
-        const idx = displayed.findIndex(p => p.identifier === afterIdentifier);
-        if (idx >= 0) displayed.splice(idx + 1, 0, newPrompt);
-        else displayed.push(newPrompt);
+        const idx = displayed.findIndex(p => p.identifier === prompt.identifier);
+        displayed.splice(idx < 0 ? displayed.length : idx + 1, 0, copy);
         const newOrder = displayed.map(p => ({
             identifier: p.identifier,
-            enabled: p.identifier === newPrompt.identifier
-                ? true
-                : (preset.prompt_order
-                    ? (preset.prompt_order.find(o => o.identifier === p.identifier)?.enabled ?? p.enabled)
-                    : p.enabled),
+            enabled: p.identifier === copy.identifier ? copyEnabled : promptEnabledIn(preset, p),
         }));
-        updatePreset(preset.id, { prompts: [...preset.prompts, newPrompt], prompt_order: newOrder });
-        swipe.close();
-        setEditingPromptId(newPrompt.identifier);
-        window.setTimeout(() => {
-            promptListRef.current
-                ?.querySelector(`[data-swipe-id="${newPrompt.identifier}"]`)
-                ?.scrollIntoView({ behavior: "smooth", block: "center" });
-        }, 80);
+        updatePreset(preset.id, { prompts: [...preset.prompts, copy], prompt_order: newOrder });
+    };
+
+    // 移到别的预设：放在那个预设的最后，开关状态跟着走；identifier 撞了就换一个（marker 撞了不让移）
+    const movePromptToPreset = (preset: PresetConfig, identifier: string, targetPresetId: string) => {
+        if (targetPresetId === preset.id) return;
+        const prompt = preset.prompts.find(p => p.identifier === identifier);
+        const target = presets.find(p => p.id === targetPresetId);
+        if (!prompt || !target) return;
+        const clash = target.prompts.some(p => p.identifier === identifier);
+        if (clash && prompt.marker) return;
+        const enabled = promptEnabledIn(preset, prompt);
+        const moved: Prompt = { ...prompt, identifier: clash ? `prompt-${Date.now()}` : identifier, enabled };
+        const now = Date.now();
+        persist(presets.map(p => {
+            if (p.id === preset.id) return {
+                ...p,
+                prompts: p.prompts.filter(x => x.identifier !== identifier),
+                prompt_order: p.prompt_order?.filter(o => o.identifier !== identifier),
+                updatedAt: now,
+            };
+            if (p.id === target.id) return {
+                ...p,
+                prompts: [...p.prompts, moved],
+                // 有排序表就接在最后；没有的话新条目本来就排在最后
+                prompt_order: p.prompt_order && p.prompt_order.length > 0
+                    ? [...p.prompt_order, { identifier: moved.identifier, enabled }]
+                    : p.prompt_order,
+                updatedAt: now,
+            };
+            return p;
+        }));
+        if (editingPromptId === identifier) setEditingPromptId(null);
     };
 
     // ── 条目级导入/导出（左滑「替换/导出」+ 底部「添加条目」菜单） ──
@@ -1632,49 +1660,19 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
                                                     onTouchStart={isEditing ? undefined : (e) => onPromptTouchStart(_flatIndex, e)}
                                                     actions={selectMode ? null : (
                                                         <>
-                                                            <button
-                                                                type="button"
-                                                                className="ui-swipe-action"
-                                                                data-variant="insert"
-                                                                onClick={() => insertPromptAfter(preset, prompt.identifier)}
-                                                            >
-                                                                <Plus size={18} strokeWidth={2} />
-                                                                <span>新增</span>
+                                                            <button type="button" className="ui-swipe-action" data-variant="copy" disabled={!!prompt.marker} onClick={() => { duplicatePrompt(preset, prompt); swipe.close(); }}>
+                                                                <Copy size={18} strokeWidth={2} />
+                                                                <span>复制</span>
                                                             </button>
-                                                            <button
-                                                                type="button"
-                                                                className="ui-swipe-action"
-                                                                data-variant="replace"
-                                                                onClick={() => {
-                                                                    entryImportModeRef.current = { mode: "replace", identifier: prompt.identifier };
-                                                                    entryFileInputRef.current?.click();
-                                                                    swipe.close();
-                                                                }}
-                                                            >
-                                                                <Replace size={18} strokeWidth={2} />
-                                                                <span>替换</span>
+                                                            <button type="button" className="ui-swipe-action" data-variant="move" onClick={() => { setMovePromptId(prompt.identifier); swipe.close(); }}>
+                                                                <ArrowRightLeft size={18} strokeWidth={2} />
+                                                                <span>移动</span>
                                                             </button>
-                                                            <button
-                                                                type="button"
-                                                                className="ui-swipe-action"
-                                                                data-variant="export"
-                                                                onClick={() => {
-                                                                    exportPrompt(prompt);
-                                                                    swipe.close();
-                                                                }}
-                                                            >
-                                                                <Download size={18} strokeWidth={2} />
-                                                                <span>导出</span>
+                                                            <button type="button" className="ui-swipe-action" data-variant="more" onClick={() => { setMorePromptId(prompt.identifier); swipe.close(); }}>
+                                                                <Ellipsis size={18} strokeWidth={2} />
+                                                                <span>更多</span>
                                                             </button>
-                                                            <button
-                                                                type="button"
-                                                                className="ui-swipe-action"
-                                                                data-variant="delete"
-                                                                onClick={() => {
-                                                                    setConfirmDeleteEntry(prompt.identifier);
-                                                                    swipe.close();
-                                                                }}
-                                                            >
+                                                            <button type="button" className="ui-swipe-action" data-variant="delete" onClick={() => { setConfirmDeleteEntry(prompt.identifier); swipe.close(); }}>
                                                                 <Trash2 size={18} strokeWidth={2} />
                                                                 <span>删除</span>
                                                             </button>
@@ -2127,6 +2125,59 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
                                 }}
                             >
                                 <Upload size={16} /> 从 JSON 文件导入
+                            </button>
+                        </div>
+                    </BottomSheet>
+                );
+            })()}
+
+            {movePromptId && editingId && (() => {
+                const preset = presets.find(p => p.id === editingId);
+                const prompt = preset?.prompts.find(p => p.identifier === movePromptId);
+                if (!preset || !prompt) return null;
+                const targets = presets.filter(p => p.id !== preset.id);
+                return (
+                    <BottomSheet title="移动到" onClose={() => setMovePromptId(null)}>
+                        {targets.length === 0 ? (
+                            <div className="menu-desc text-center py-6">还没有别的预设</div>
+                        ) : (
+                            <div className="flex max-h-[50vh] flex-col gap-1 overflow-y-auto">
+                                {targets.map(target => {
+                                    const blocked = !!prompt.marker && target.prompts.some(p => p.identifier === prompt.identifier);
+                                    return (
+                                        <button
+                                            key={target.id}
+                                            type="button"
+                                            className="binding-sheet-option"
+                                            disabled={blocked}
+                                            onClick={() => {
+                                                movePromptToPreset(preset, prompt.identifier, target.id);
+                                                setMovePromptId(null);
+                                            }}
+                                        >
+                                            <span className="binding-sheet-option-text">{target.name}</span>
+                                            <span className="binding-sheet-option-meta">{blocked ? "已有这条" : `${target.prompts?.length || 0} 条`}</span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </BottomSheet>
+                );
+            })()}
+
+            {morePromptId && editingId && (() => {
+                const preset = presets.find(p => p.id === editingId);
+                const prompt = preset?.prompts.find(p => p.identifier === morePromptId);
+                if (!preset || !prompt) return null;
+                return (
+                    <BottomSheet title={prompt.name || "未命名提示词"} onClose={() => setMorePromptId(null)}>
+                        <div className="flex flex-col gap-2">
+                            <button type="button" className="ui-btn ui-btn-outline w-full" onClick={() => { setMorePromptId(null); entryImportModeRef.current = { mode: "replace", identifier: prompt.identifier }; entryFileInputRef.current?.click(); }}>
+                                <Replace size={16} /> 用 JSON 替换
+                            </button>
+                            <button type="button" className="ui-btn ui-btn-outline w-full" onClick={() => { setMorePromptId(null); exportPrompt(prompt); }}>
+                                <Download size={16} /> 导出这条
                             </button>
                         </div>
                     </BottomSheet>

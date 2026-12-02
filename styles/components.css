@@ -786,6 +786,11 @@
   cursor: pointer;
 }
 
+.binding-sheet-option:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .binding-sheet-option[data-selected="true"] {
   background: var(--c-input);
 }
@@ -4333,6 +4338,7 @@
 .ui-swipe-action[data-variant="move"] { background: var(--c-success); }
 .ui-swipe-action[data-variant="more"] { background: var(--c-icon); }
 .ui-swipe-action:active { filter: brightness(0.9); }
+.ui-swipe-action:disabled { opacity: 0.4; cursor: default; filter: none; }
 .ui-entry-icon {
   flex-shrink: 0;
   color: var(--c-text);
