@@ -30,6 +30,7 @@ import type { InstalledCustomApp } from "@/lib/custom-app-types";
 import { SettingsContext } from "../phone-settings-app";
 import { BottomSheet, ConfirmDialog, TextExpandModal } from "@/components/ui/modal";
 import { SwipeActionRow, useSwipeActions } from "@/components/ui/swipe-actions";
+import { StickyAddEntryBar, scrollNewEntryBelowHeader } from "./add-entry-bar";
 import { notifyMascotPageContext } from "@/lib/mascot-events";
 import { useTouchSort } from "@/lib/use-touch-sort";
 import { applyGroupOrder } from "@/lib/list-order";
@@ -997,6 +998,9 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
                     : p.enabled),
         }));
         updatePreset(preset.id, { prompts: [...(preset.prompts || []), newPrompt], prompt_order: newOrder });
+        // 新条目在列表最后：展开它并滚过去（「添加条目」固定在底部，不一定是从列表末尾点的）
+        setEditingPromptId(newPrompt.identifier);
+        scrollNewEntryBelowHeader(promptListRef.current, newPrompt.identifier);
     };
 
     const appendImportedPrompts = (preset: PresetConfig, raws: unknown[]) => {
@@ -1988,14 +1992,7 @@ export function PresetManager({ isActive = true }: { isActive?: boolean } = {}) 
                                         )}
                                     </div>
 
-                                    <button
-                                        type="button"
-                                        onClick={() => setAddEntryMenuOpen(true)}
-                                        className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-[20px] bg-black px-4 text-xs font-bold text-white shadow-sm transition-all hover:bg-gray-800 hover:shadow-md active:scale-95 focus:outline-none"
-                                    >
-                                        <Plus size={15} strokeWidth={1.8} />
-                                        添加条目
-                                    </button>
+                                    <StickyAddEntryBar onClick={() => setAddEntryMenuOpen(true)} />
                                 </div>
                             </div>
                         )

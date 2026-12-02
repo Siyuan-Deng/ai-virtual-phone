@@ -41,7 +41,7 @@ import { loadMomentsConfig, saveMomentsConfig } from "@/lib/moments-storage";
 import type { CanvasBgItem } from "@/lib/character-types";
 import { PageShell } from "@/components/ui/page-shell";
 import { ConfirmDialog } from "@/components/ui/modal";
-import { AlertCircle, History } from "lucide-react";
+import { AlertCircle, Copy, History } from "lucide-react";
 import {
   backupCharacterVersion,
   clearCharacterVersions,
@@ -356,6 +356,39 @@ export function PhoneCharacterApp({ onClose, onNotice }: PhoneCharacterAppProps)
               }
               setView({ type: "list", id: null, isEditing: false });
               onNotice("已删除档案");
+            }}
+            onDuplicate={() => {
+              const original = view.id ? characters.find(c => c.id === view.id) : null;
+              if (!original) return;
+              // 只抄档案里的文字（等于新建一张卡手动填一遍）；头像、拍立得样式、绑定的 API/世界书、聊天、记忆、版本、关系线都不带，微信号重新生成
+              const copy = createCharacter({
+                name: `${original.name || "未命名"} 副本`,
+                avatar: null,
+                persona: original.persona,
+                personality: original.personality,
+                briefPersona: original.briefPersona,
+                timeZone: original.timeZone,
+                tags: [...(original.tags || [])],
+              });
+              if (copy.briefPersona) copy.briefPersonaUpdatedAt = copy.updatedAt;
+              // 贴在原卡右下方一点，放进同一个卷宗
+              if (original.canvasX !== undefined && original.canvasY !== undefined) {
+                copy.canvasX = original.canvasX + 36;
+                copy.canvasY = original.canvasY + 36;
+                copy.canvasRot = original.canvasRot;
+                copy.canvasZIndex = (original.canvasZIndex ?? 0) + 1;
+              }
+              const index = characters.findIndex(c => c.id === original.id);
+              const next = [...characters];
+              next.splice(index < 0 ? next.length : index + 1, 0, copy);
+              updateChars(next);
+              const worldId = getCharacterWorldGroupId(original.id);
+              if (worldId) {
+                moveCharacterToWorld(copy.id, worldId);
+                setWorldGroups(loadCharacterWorldGroups());
+              }
+              setView({ type: "detail", id: copy.id, isEditing: false });
+              onNotice(`已复制为「${copy.name}」`);
             }}
             onExportJson={() => {
               const c = view.id ? characters.find(x => x.id === view.id) : null;
@@ -1852,6 +1885,7 @@ function CharArchiveView({
   onSave,
   onRestoreVersion,
   onDelete,
+  onDuplicate,
   onExportJson,
   onExportPng,
   onNotice = () => { },
@@ -1866,6 +1900,7 @@ function CharArchiveView({
   onSave?: (data: CharacterImportData, createVersion: boolean, backupLabel?: string) => void;
   onRestoreVersion?: (version: CharacterVersion) => void;
   onDelete: () => void | Promise<void>;
+  onDuplicate?: () => void;
   onExportJson: () => void;
   onExportPng: () => Promise<void>;
   onNotice?: (text: string) => void;
@@ -2655,6 +2690,11 @@ function CharArchiveView({
       className="bg-[var(--c-page-body-bg)]"
       rightAction={!isEditing ? (
         <div className="flex items-center gap-2">
+          {isExisting && onDuplicate && (
+            <button className="char-action-btn" onClick={onDuplicate} aria-label="复制角色卡" title="复制">
+              <Copy size={18} />
+            </button>
+          )}
           {isExisting && (
             <button
               className="char-action-btn"
