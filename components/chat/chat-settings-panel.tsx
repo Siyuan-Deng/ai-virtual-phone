@@ -1782,7 +1782,8 @@ export function ChatSettingsPanel({
             {showSearch && (
                 <div style={{ position: "absolute", inset: 0, zIndex: 9999, background: "#ffffff" }}>
                 <div style={{ position: "absolute", inset: 0, background: "var(--c-page-body-bg)" }}>
-                    <PageShell title="查找聊天记录" onBack={closeSearchPanel}>
+                    {/* 聊天信息页是 portal 到聊天窗外面的（不吃单聊 CSS），但搜索结果是聊天气泡，挂上这个聊天的 scope 让美化照样生效 */}
+                    <PageShell title="查找聊天记录" onBack={closeSearchPanel} className={`session-${session.id}`}>
                         <div className="px-4 pt-2 pb-3 flex items-center gap-2">
                             <input
                                 autoFocus
