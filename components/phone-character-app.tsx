@@ -360,10 +360,15 @@ export function PhoneCharacterApp({ onClose, onNotice }: PhoneCharacterAppProps)
             onDuplicate={() => {
               const original = view.id ? characters.find(c => c.id === view.id) : null;
               if (!original) return;
-              // 只抄档案里的文字（等于新建一张卡手动填一遍）；头像、拍立得样式、绑定的 API/世界书、聊天、记忆、版本、关系线都不带，微信号重新生成
+              // 只抄档案本身（等于新建一张卡手动填一遍，档案图片和裁剪也带上）；聊天里换的头像、绑定的 API/世界书、聊天、记忆、版本、关系线都不带，微信号重新生成
               const copy = createCharacter({
                 name: `${original.name || "未命名"} 副本`,
-                avatar: null,
+                avatar: original.avatar,
+                polaroidStyle: original.polaroidStyle,
+                polaroidSize: original.polaroidSize,
+                polaroidImageX: original.polaroidImageX,
+                polaroidImageY: original.polaroidImageY,
+                polaroidImageZoom: original.polaroidImageZoom,
                 persona: original.persona,
                 personality: original.personality,
                 briefPersona: original.briefPersona,
