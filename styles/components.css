@@ -4329,6 +4329,9 @@
 .ui-swipe-action[data-variant="replace"] { background: var(--c-warning); }
 .ui-swipe-action[data-variant="export"] { background: var(--c-icon); }
 .ui-swipe-action[data-variant="delete"] { background: var(--c-danger); }
+.ui-swipe-action[data-variant="copy"] { background: var(--c-icon-active); }
+.ui-swipe-action[data-variant="move"] { background: var(--c-success); }
+.ui-swipe-action[data-variant="more"] { background: var(--c-icon); }
 .ui-swipe-action:active { filter: brightness(0.9); }
 .ui-entry-icon {
   flex-shrink: 0;
