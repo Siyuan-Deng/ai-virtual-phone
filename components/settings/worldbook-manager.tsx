@@ -30,6 +30,7 @@ import { SettingsContext } from "../phone-settings-app";
 import { useLongPressReorder } from "./use-long-press-reorder";
 import { BottomSheet, ConfirmDialog, ContentDialog, TextExpandModal } from "@/components/ui/modal";
 import { SwipeActionRow, useSwipeActions } from "@/components/ui/swipe-actions";
+import { StickyAddEntryBar, scrollNewEntryBelowHeader } from "./add-entry-bar";
 import { notifyMascotPageContext } from "@/lib/mascot-events";
 
 export function WorldBookManager({ isActive = true }: { isActive?: boolean } = {}) {
@@ -487,6 +488,8 @@ export function WorldBookManager({ isActive = true }: { isActive?: boolean } = {
         const newEntry = makeNewEntry();
         updateBook(activeBook.id, { entries: [newEntry, ...(activeBook.entries || [])] });
         setEditingUid(newEntry.uid);
+        // 新条目在列表最上面：自动滚过去，停在顶栏下面
+        scrollNewEntryBelowHeader(wbContainerRef.current, newEntry.uid);
     };
 
     const insertEntryAfter = (afterUid: string) => {
@@ -1136,14 +1139,7 @@ export function WorldBookManager({ isActive = true }: { isActive?: boolean } = {
                                 )}
                             </div>
 
-                            <button
-                                type="button"
-                                onClick={() => setAddEntryMenuOpen(true)}
-                                className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-[20px] bg-black px-4 text-xs font-bold text-white shadow-sm transition-all hover:bg-gray-800 hover:shadow-md active:scale-95 focus:outline-none"
-                            >
-                                <Plus size={15} strokeWidth={1.8} />
-                                添加条目
-                            </button>
+                            <StickyAddEntryBar onClick={() => setAddEntryMenuOpen(true)} />
                             </div>
                         </div>
                     )}

@@ -34,6 +34,7 @@ import type { InstalledCustomApp } from "@/lib/custom-app-types";
 import { SettingsContext } from "../phone-settings-app";
 import { BottomSheet, ConfirmDialog, ContentDialog, TextExpandModal } from "@/components/ui/modal";
 import { SwipeActionRow, useSwipeActions } from "@/components/ui/swipe-actions";
+import { StickyAddEntryBar, scrollNewEntryBelowHeader } from "./add-entry-bar";
 import { notifyMascotPageContext } from "@/lib/mascot-events";
 
 function copyTextToClipboard(text: string): void {
@@ -350,6 +351,7 @@ export function RegexManager({ isActive = true }: { isActive?: boolean } = {}) {
         if (scrollParent) scrollParent.scrollTop = 0;
     }, [viewMode, activeGroupId, currentFolderId]);
 
+
     // --- Group Level Operations ---
     const addGroup = useCallback(() => {
         // 在文件夹里新建就直接放进这个文件夹
@@ -517,6 +519,8 @@ export function RegexManager({ isActive = true }: { isActive?: boolean } = {}) {
         const newRule = makeNewRule();
         updateGroup(activeGroup.id, { rules: [newRule, ...(activeGroup.rules || [])] });
         setEditingRuleId(newRule.id);
+        // 新条目在列表最上面：自动滚过去，停在顶栏下面
+        scrollNewEntryBelowHeader(rxContainerRef.current, newRule.id);
     };
 
     const insertRuleAfter = (afterId: string) => {
@@ -1326,14 +1330,7 @@ export function RegexManager({ isActive = true }: { isActive?: boolean } = {}) {
                                 )}
                             </div>
 
-                            <button
-                                type="button"
-                                onClick={() => setAddRuleMenuOpen(true)}
-                                className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-[20px] bg-black px-4 text-xs font-bold text-white shadow-sm transition-all hover:bg-gray-800 hover:shadow-md active:scale-95 focus:outline-none"
-                            >
-                                <Plus size={15} strokeWidth={1.8} />
-                                添加条目
-                            </button>
+                            <StickyAddEntryBar onClick={() => setAddRuleMenuOpen(true)} />
                             </div>
                         </div>
                     )}
