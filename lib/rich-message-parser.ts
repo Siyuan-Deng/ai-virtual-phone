@@ -14,6 +14,7 @@ import type { StateValue } from "./chat-storage";
 import { parseStateValues, mergeStateValues } from "./state-value-parser";
 import { stripActionShells } from "./action-parser";
 import { stripTextToolDirectives } from "./text-tool-protocol";
+import { isEmojiLike } from "./chat-reactions";
 import {
     formatCustomAppDirectiveSummary,
     getCustomAppDirectiveSyntaxHead,
@@ -211,6 +212,20 @@ const RICH_PATTERNS: {
                 content: "",
                 mediaType: "sticker" as const,
                 mediaData: { label: name },
+            };
+        },
+    },
+    {
+        // [回应:表情:原文]：给 {{user}} 某条消息贴表情，不单独成气泡。写反了（原文在前）也认
+        regex: new RegExp(`\\[回应${C}([^\\]:：\\r\\n]{1,16}?)${C}([^\\]\\r\\n]+?)\\s*\\]`),
+        build: (m) => {
+            let emoji = m[1].trim();
+            let preview = m[2].trim();
+            if (!isEmojiLike(emoji) && isEmojiLike(preview)) [emoji, preview] = [preview, emoji];
+            return {
+                content: "",
+                mediaType: "reaction" as const,
+                mediaData: { reactionEmoji: emoji, reactionPreview: preview },
             };
         },
     },

@@ -16,7 +16,7 @@ import type {
     PromptOrderEntry,
 } from "./settings-types";
 import type { UserIdentity } from "@/components/settings/user-identity";
-import { createBuiltinPreset, BUILTIN_PRESET_VERSION } from "./builtin-preset";
+import { createBuiltinPreset, BUILTIN_PRESET_VERSION, BUILTIN_PRESET_REACTION_PATCH, CHAT_REACTION_FORMAT_LINES, GROUP_CHAT_REACTION_FORMAT_LINES } from "./builtin-preset";
 import {
     NOVELAI_DEFAULT_MODEL,
     NOVELAI_DEFAULT_NOISE_SCHEDULE,
@@ -192,6 +192,9 @@ export function loadPresets(): PresetConfig[] {
 
         // Ensure built-in preset exists and is up-to-date
         const existingBuiltin = presets.find(p => p.builtIn);
+        if (existingBuiltin && applyBuiltinPresetPatches(existingBuiltin)) {
+            shouldPersistCleanup = true;
+        }
         if (!existingBuiltin) {
             const builtin = createBuiltinPreset();
             presets.unshift(builtin);
@@ -212,6 +215,47 @@ export function loadPresets(): PresetConfig[] {
     } catch {
         return [];
     }
+}
+
+/** 在某一节（### 标题）后面插一节；没有这一节就插在结尾的闭合标签前，再没有就接在最后 */
+function insertPresetSectionAfter(content: string, anchorHeading: string, sectionLines: readonly string[]): string {
+    const section = sectionLines.join("\n");
+    const anchor = content.indexOf(anchorHeading);
+    if (anchor !== -1) {
+        const next = content.indexOf("\n###", anchor + anchorHeading.length);
+        if (next !== -1) {
+            const before = content.slice(0, next).replace(/\n+$/, "");
+            return `${before}\n\n${section}\n${content.slice(next)}`;
+        }
+    }
+    const closing = content.match(/\n?<\/[a-z_]+>\s*$/);
+    if (closing?.index !== undefined) {
+        return `${content.slice(0, closing.index).replace(/\n+$/, "")}\n\n${section}\n${content.slice(closing.index)}`;
+    }
+    return content.trim() ? `${content.replace(/\n+$/, "")}\n\n${section}` : content;
+}
+
+/**
+ * 内置预设的一次性补丁：新功能只往对应条目里加一节，不升 BUILTIN_PRESET_VERSION（升版本会整份重写、自定义全丢）。
+ * 每个补丁只打一次（记在 builtInPatches）；用户之后自己删掉这一节也不会再加回来。返回有没有改动。
+ */
+function applyBuiltinPresetPatches(preset: PresetConfig): boolean {
+    const applied = new Set(preset.builtInPatches || []);
+    if (applied.has(BUILTIN_PRESET_REACTION_PATCH)) return false;
+    preset.prompts = (preset.prompts || []).map(prompt => {
+        const content = typeof prompt.content === "string" ? prompt.content : "";
+        if (content.includes("### 回应")) return prompt;
+        if (prompt.identifier === "chat_output_format") {
+            return { ...prompt, content: insertPresetSectionAfter(content, "### 引用", CHAT_REACTION_FORMAT_LINES) };
+        }
+        if (prompt.identifier === "group_chat_format") {
+            return { ...prompt, content: insertPresetSectionAfter(content, "### 引用", GROUP_CHAT_REACTION_FORMAT_LINES) };
+        }
+        return prompt;
+    });
+    applied.add(BUILTIN_PRESET_REACTION_PATCH);
+    preset.builtInPatches = [...applied];
+    return true;
 }
 
 /** Reset the built-in preset to factory defaults. */

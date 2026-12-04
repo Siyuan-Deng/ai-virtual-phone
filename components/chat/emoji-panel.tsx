@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { loadStickerPacksForCharacters, resolvePackStickerMap, type StickerPack } from "@/lib/custom-sticker-storage";
 import { BUILTIN_SCREEN_EFFECTS, loadBuiltinScreenEffectSettings } from "@/lib/chat-screen-effects";
+import { isWhiteGlyphEmoji, stripEmojiVariation } from "@/lib/chat-reactions";
 
 // ── Emoji categories ─────────────────────────────
 
@@ -43,6 +44,13 @@ const EMOJI_CATEGORIES: { name: string; emojis: string[] }[] = [
         ],
     },
     {
+        name: "符号",
+        emojis: [
+            "❕", "❗", "❔", "❓", "‼️", "⁉️", "💦", "💧", "💢", "💤",
+            "💥", "💫", "💯", "💬", "💭", "✔️", "❌", "⭕", "🎵", "⚡",
+        ],
+    },
+    {
         name: "动物",
         emojis: [
             "🐶", "🐱", "🐭", "🐹", "🐰", "🦊", "🐻", "🐼", "🐨", "🐯",
@@ -62,13 +70,21 @@ const EMOJI_CATEGORIES: { name: string; emojis: string[] }[] = [
 
 // ── Props ─────────────────────────────
 
+/** ❕ ❔ 本身是白色的，白底上看不见：压暗显示（只影响显示，选中的还是原字符） */
+export function EmojiGlyph({ emoji }: { emoji: string }) {
+    return isWhiteGlyphEmoji(emoji) ? <span className="emoji-white-glyph">{emoji}</span> : <>{emoji}</>;
+}
+
 interface EmojiPanelProps {
     onSelect: (emoji: string) => void;
+    /** 高亮这些表情（快捷回应里已经选上的） */
+    highlighted?: readonly string[];
     /** 点击「特效」栏的特效表情：以该文本为消息内容直接发送并播放全屏特效 */
     onEffectSend?: (text: string) => void;
 }
 
-export function EmojiPanel({ onSelect, onEffectSend }: EmojiPanelProps) {
+export function EmojiPanel({ onSelect, onEffectSend, highlighted }: EmojiPanelProps) {
+    const highlightKeys = new Set((highlighted || []).map(stripEmojiVariation));
     const [emojiCategory, setEmojiCategory] = useState(0);
     // 特效栏只显示启用中的内置特效；面板挂载时读取一次即可
     const [enabledEffects] = useState(() => {
@@ -118,8 +134,9 @@ export function EmojiPanel({ onSelect, onEffectSend }: EmojiPanelProps) {
                         <button
                             key={i}
                             onClick={() => onSelect(emoji)}
-                            className="border-none bg-transparent ts-18 cursor-pointer p-0.5 rounded-lg flex items-center justify-center aspect-square"
-                        >{emoji}</button>
+                            className="emoji-panel-item border-none bg-transparent ts-18 cursor-pointer p-0.5 rounded-lg flex items-center justify-center aspect-square"
+                            {...(highlightKeys.has(stripEmojiVariation(emoji)) ? { "data-selected": "" } : {})}
+                        ><EmojiGlyph emoji={emoji} /></button>
                     ))}
                 </div>
             )}

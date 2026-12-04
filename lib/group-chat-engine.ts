@@ -84,6 +84,7 @@ import type { DebugPromptSnapshot } from "./debug-store";
 import { throwIfAborted } from "./abort-utils";
 import { buildCharacterTimeContext, buildGroupTimeContext } from "./character-time";
 import { getPromptTimestampOptionsForTimeContext } from "./prompt-time";
+import { formatQuickReactionsForPrompt, formatUserReactionNote } from "./chat-reactions";
 
 /** 这一轮有没有说出用户能看见的话：去掉状态栏、内心想法和动作指令后还剩字 */
 function hasVisibleReplyText(text: string): boolean {
@@ -131,6 +132,9 @@ export function annotateGroupHistory(
                 ? (msg.mediaData?.recipientName || "群聊")
                 : senderName;
             content = formatRichMediaForHistory(msg, userName, charName, true);
+        }
+        if (msg.role === "assistant" && msg.userReaction) {
+            content += `（${formatUserReactionNote(userName, msg.userReaction).replace("上面", "")}）`;
         }
 
         return {
@@ -477,6 +481,7 @@ async function buildGroupChatPromptMessages(
         unifiedRecentItems,
         customStickerNames: allStickerNames,
         customStickerExample: firstExample,
+        quickReactions: formatQuickReactionsForPrompt(session),
         musicLocal,
         musicCloud,
         currentSchedule,
