@@ -44,12 +44,12 @@ import { downloadFile } from "@/lib/download-utils";
 import { getSchemes, saveScheme, deleteScheme, type CSSScheme } from "@/lib/css-scheme-storage";
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
 import { KeyboardAutoSendDebounceItem } from "@/components/chat/keyboard-auto-send-debounce-item";
-import { BookOpen, ChevronRight, Image as ImageIcon, Video, Mic, User, UserMinus, UserPlus, Users, Pin, MessageSquare, Search, AlertCircle, Code, Laptop, Trash2, Smile, SmilePlus, Hash, Sparkles, X, Play, Upload, Download, Save, FolderOpen, type LucideIcon } from "lucide-react";
+import { BookOpen, ChevronRight, Image as ImageIcon, Video, Mic, User, UserMinus, UserPlus, Users, Pin, MessageSquare, Search, AlertCircle, Code, Laptop, Trash2, Smile, SmilePlus, Hash, Heart, Sparkles, X, Play, Upload, Download, Save, FolderOpen, type LucideIcon } from "lucide-react";
 import { BINDING_ACCENTS, CONTENT_APP_ACCENTS } from "@/lib/ui-accent-colors";
 import CSSSchemeBar from "@/components/ui/css-scheme-picker";
 import { BottomSheet, ConfirmDialog } from "@/components/ui/modal";
 import { EmojiGlyph, EmojiPanel } from "./emoji-panel";
-import { DEFAULT_QUICK_REACTIONS, getQuickReactions } from "@/lib/chat-reactions";
+import { DEFAULT_QUICK_REACTIONS, getCharReactions, getQuickReactions, stripEmojiVariation } from "@/lib/chat-reactions";
 import { CHAT_SESSION_CSS_EXAMPLE } from "@/lib/css-examples";
 import { Toggle, Input } from "@/components/ui/form";
 import { PageShell } from "@/components/ui/page-shell";
@@ -441,6 +441,9 @@ export function ChatSettingsPanel({
     const [quickReactionDraft, setQuickReactionDraft] = useState<string[] | null>(null);
     const [quickReactionSlot, setQuickReactionSlot] = useState(0);
     const [showReactionCount, setShowReactionCount] = useState(session.showReactionCount === true);
+    // TA 的回应表情：角色能贴的表情，不限数量；draft 非空 = 面板打开着
+    const [charReactions, setCharReactions] = useState(() => getCharReactions(session));
+    const [charReactionDraft, setCharReactionDraft] = useState<string[] | null>(null);
     // 流式生成：按会话区分（线上/线下），存 ChatSession 字段，默认关
     const [streamOnline, setStreamOnline] = useState(session.streamOnline === true);
     const [streamOffline, setStreamOffline] = useState(session.streamOffline === true);
@@ -1277,6 +1280,20 @@ export function ChatSettingsPanel({
                                 <ChevronRight size={16} />
                             </div>
                         </button>
+                        <button className="menu-item" onClick={() => setCharReactionDraft([...charReactions])}>
+                            <ChatInfoIcon icon={Heart} color={BINDING_ACCENTS.preset} />
+                            <div className="menu-label-group">
+                                <span className="menu-label">TA 的回应表情</span>
+                                <span className="menu-desc">TA 给你的消息贴表情时能用的</span>
+                            </div>
+                            <div className="menu-right">
+                                <span className="menu-desc mr-1 chat-quick-reaction-summary">
+                                    {charReactions.slice(0, 4).map((emoji, i) => <EmojiGlyph key={`${emoji}-${i}`} emoji={emoji} />)}
+                                    {charReactions.length > 4 && <span className="chat-reaction-pool-more">+{charReactions.length - 4}</span>}
+                                </span>
+                                <ChevronRight size={16} />
+                            </div>
+                        </button>
                         <div className="menu-item">
                             <ChatInfoIcon icon={Hash} color={BINDING_ACCENTS.preset} />
                             <div className="menu-label-group">
@@ -1675,6 +1692,57 @@ export function ChatSettingsPanel({
 
             {/* Modal: Screen Effects */}
             {showScreenEffects && <ScreenEffectSettingsModal onClose={() => setShowScreenEffects(false)} />}
+            {charReactionDraft && (
+                <BottomSheet
+                    title="TA 的回应表情"
+                    onClose={() => setCharReactionDraft(null)}
+                    onDone={() => {
+                        if (charReactionDraft.length === 0) return;
+                        const isDefault = charReactionDraft.length === DEFAULT_QUICK_REACTIONS.length
+                            && charReactionDraft.every((emoji, i) => emoji === DEFAULT_QUICK_REACTIONS[i]);
+                        updateSession({ charReactions: isDefault ? undefined : charReactionDraft });
+                        setCharReactions(charReactionDraft);
+                        setCharReactionDraft(null);
+                    }}
+                >
+                    <div className="chat-reaction-pool">
+                        {charReactionDraft.length === 0 ? (
+                            <span className="menu-desc">至少留一个</span>
+                        ) : charReactionDraft.map(emoji => (
+                            <button
+                                key={emoji}
+                                type="button"
+                                className="chat-reaction-pool-item"
+                                aria-label={`去掉 ${emoji}`}
+                                onClick={() => setCharReactionDraft(prev => prev ? prev.filter(item => item !== emoji) : prev)}
+                            >
+                                <EmojiGlyph emoji={emoji} />
+                                <span className="chat-reaction-pool-remove" aria-hidden="true">×</span>
+                            </button>
+                        ))}
+                    </div>
+                    <div className="flex justify-end px-2 pb-1">
+                        <button
+                            type="button"
+                            className="menu-desc border-none bg-transparent px-1.5 py-1 cursor-pointer"
+                            onClick={() => setCharReactionDraft([...DEFAULT_QUICK_REACTIONS])}
+                        >恢复默认</button>
+                    </div>
+                    <EmojiPanel
+                        highlighted={charReactionDraft}
+                        onSelect={(emoji) => {
+                            // 点库里的：没有就加上，已经有了就去掉
+                            setCharReactionDraft(prev => {
+                                if (!prev) return prev;
+                                const key = stripEmojiVariation(emoji);
+                                return prev.some(item => stripEmojiVariation(item) === key)
+                                    ? prev.filter(item => stripEmojiVariation(item) !== key)
+                                    : [...prev, emoji];
+                            });
+                        }}
+                    />
+                </BottomSheet>
+            )}
             {quickReactionDraft && (
                 <BottomSheet
                     title="快捷回应"

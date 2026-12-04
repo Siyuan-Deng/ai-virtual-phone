@@ -5475,7 +5475,7 @@
   padding: 0 8px;
   border-radius: 8px;
   background: var(--c-input);
-  font-size: calc(15px*var(--app-text-scale,1));
+  font-size: calc(14px*var(--app-text-scale,1));
   line-height: 1;
 }
 .chat-reaction-count {
@@ -5520,6 +5520,48 @@
   display: inline-flex;
   gap: 3px;
   font-size: calc(14px*var(--app-text-scale,1));
+}
+.chat-reaction-pool-more {
+  margin-left: 2px;
+  font-size: calc(11px*var(--app-text-scale,1));
+  color: var(--c-text);
+}
+/* TA 的回应表情：已选的一排，点一下去掉 */
+.chat-reaction-pool {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 44px;
+  align-items: center;
+  padding: 6px 8px 2px;
+}
+.chat-reaction-pool-item {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  border: none;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  font-size: 22px;
+  line-height: 1;
+  background: var(--c-input);
+  cursor: pointer;
+}
+.chat-reaction-pool-remove {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  line-height: 1;
+  color: #fff;
+  background: var(--c-icon);
 }
 /* 快捷回应设置：上面三个格子 */
 .quick-reaction-slots {
