@@ -12,7 +12,7 @@ import { MessageBubble, MediaDetailModal, prewarmStickerCache, BilingualTextBloc
 import { GeneratedImageErrorDialog } from "./generated-image-error-dialog";
 import { PhotoInputModal, TextPhotoModal, VoiceRecordModal, RedPacketModal, LocationInputModal, SystemInstructionModal } from "./rich-input-modals";
 import { EmojiGlyph, EmojiPanel, StickerPanel } from "./emoji-panel";
-import { collectReactionChips, formatReactionNoticeText, getQuickReactions, matchAllowedReaction, resolveReactionTarget, stripEmojiVariation } from "@/lib/chat-reactions";
+import { collectReactionChips, formatReactionNoticeText, getCharReactions, getQuickReactions, matchAllowedReaction, resolveReactionTarget, stripEmojiVariation } from "@/lib/chat-reactions";
 import { StickerSearchSuggest } from "./sticker-search-suggest";
 import { StateValuesPanel } from "./state-values-panel";
 import { generateChatCompletion, generateOfflineChatCompletion, generateChatFanwaiCompletion, flattenCompletionResult, ChatEngineError } from "@/lib/chat-engine";
@@ -1337,9 +1337,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     // 回应（贴表情）：双击角色消息弹出的快捷表情（位置相对聊天窗）、长按「贴表情」的整个表情库
     const [reactionPicker, setReactionPicker] = useState<{ messageId: string; top: number; left: number } | null>(null);
     const [reactionSheetFor, setReactionSheetFor] = useState<string | null>(null);
-    /** AI 回复里的 [回应:表情:原文] → 一条「XX回应了你的消息：💗」。表情不在这个聊天的快捷表情里、或者找不到 {{user}} 的消息就丢掉 */
+    /** AI 回复里的 [回应:表情:原文] → 一条「XX回应了你的消息：💗」。表情不在 TA 的回应表情里、或者找不到 {{user}} 的消息就丢掉 */
     const buildReactionPart = (part: ParsedMessagePart, reactorName: string): ParsedMessagePart | null => {
-        const emoji = matchAllowedReaction(part.mediaData?.reactionEmoji || "", getQuickReactions(session));
+        const emoji = matchAllowedReaction(part.mediaData?.reactionEmoji || "", getCharReactions(session));
         if (!emoji) return null;
         const preview = part.mediaData?.reactionPreview || "";
         const target = resolveReactionTarget(loadChatMessages(session.id), preview);

@@ -34,9 +34,15 @@ export function getQuickReactions(session: Pick<ChatSession, "quickReactions"> |
     return [...DEFAULT_QUICK_REACTIONS];
 }
 
-/** {{quickReactions}} 宏：「💗、❕、💦」 */
-export function formatQuickReactionsForPrompt(session: Pick<ChatSession, "quickReactions"> | null | undefined): string {
-    return getQuickReactions(session).join("、");
+/** 角色能贴的表情（TA 的回应表情）：不限数量；没设过 = 💗❕💦 */
+export function getCharReactions(session: Pick<ChatSession, "charReactions"> | null | undefined): string[] {
+    const list = (session?.charReactions || []).filter(item => typeof item === "string" && item.trim()).map(item => item.trim());
+    return list.length > 0 ? list : [...DEFAULT_QUICK_REACTIONS];
+}
+
+/** {{quickReactions}} 宏：角色能贴的表情「💗、❕、💦」（宏名沿用，内容是 TA 的回应表情，不是双击用的快捷回应） */
+export function formatQuickReactionsForPrompt(session: Pick<ChatSession, "charReactions"> | null | undefined): string {
+    return getCharReactions(session).join("、");
 }
 
 /** 模型写的表情对上快捷表情里的哪一个（忽略 FE0F 之类的变体符）；对不上返回 null */
