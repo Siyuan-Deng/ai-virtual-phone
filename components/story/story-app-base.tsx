@@ -39,6 +39,8 @@ import CSSSchemeBar from "@/components/ui/css-scheme-picker";
 import { Avatar } from "@/components/ui/primitives";
 import { StoryHtmlRenderer, storyProseParagraphs } from "@/components/ui/story-html-renderer";
 import { StoryRoundJump } from "./story-round-jump";
+import { Eye, EyeOff } from "lucide-react";
+import { isStoryUserThoughtEnabled, isUserThoughtPeeking, saveStoryUserThoughtEnabled, storyUserThoughtKey, userThoughtLabel } from "@/lib/user-thought";
 import { addMoment } from "@/lib/moment-storage";
 import { loadCharacters } from "@/lib/character-storage";
 import { maybeRunSummarization } from "@/lib/memory-summarizer";
@@ -376,11 +378,14 @@ const StoryComposer = memo(function StoryComposer({
   showCommandButton,
   quickCommands,
   onSendInstruction,
+  showThoughtButton,
+  thoughtLabel,
 }: {
   characterName: string;
   isGenerating: boolean;
   appendRequest: StoryComposerAppendRequest | null;
-  onSend: (text: string) => void;
+  /** thought：{{user}}思维链（「想法」打开着、写了才有） */
+  onSend: (text: string, thought?: string) => void;
   onStop: () => void;
   /** 番外窗口：左边多一个「模板」 */
   onOpenTemplate?: () => void;
@@ -389,10 +394,17 @@ const StoryComposer = memo(function StoryComposer({
   quickCommands: string[];
   /** 指令模式下发出去的是一条系统指令（system） */
   onSendInstruction: (text: string) => void;
+  /** 「想法」按钮：正篇才有，番外没有 */
+  showThoughtButton: boolean;
+  thoughtLabel: string;
 }) {
   const [draft, setDraft] = useState("");
   const [commandMode, setCommandMode] = useState(false);
   const inCommand = commandMode && showCommandButton;
+  // {{user}}思维链：打开后输入框上面多一条想法，和这一段一起发出去；指令模式下不用
+  const [thoughtMode, setThoughtMode] = useState(false);
+  const [thoughtDraft, setThoughtDraft] = useState("");
+  const inThought = thoughtMode && showThoughtButton && !inCommand;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const lastAppendIdRef = useRef<number | null>(null);
 
@@ -426,7 +438,12 @@ const StoryComposer = memo(function StoryComposer({
       onSendInstruction(text);
       return;
     }
-    onSend(text);
+    const thought = inThought ? thoughtDraft.trim() : "";
+    if (inThought) {
+      setThoughtMode(false);
+      setThoughtDraft("");
+    }
+    onSend(text, thought || undefined);
   };
 
   const pickQuickCommand = (command: string) => {
@@ -442,7 +459,7 @@ const StoryComposer = memo(function StoryComposer({
   };
 
   return (
-    <div className="story-composer" data-command={inCommand ? "true" : undefined}>
+    <div className="story-composer" data-command={inCommand ? "true" : undefined} data-thought={inThought ? "true" : undefined}>
       {inCommand ? (
         <div className="story-command-strip">
           <span className="story-command-strip-title">系统指令</span>
@@ -457,6 +474,23 @@ const StoryComposer = memo(function StoryComposer({
           )}
         </div>
       ) : null}
+      {inThought ? (
+        <div className="story-command-strip story-thought-strip">
+          <span className="story-command-strip-title">{thoughtLabel}</span>
+          <textarea
+            className="story-thought-input"
+            rows={1}
+            autoFocus
+            value={thoughtDraft}
+            aria-label={thoughtLabel}
+            placeholder={`写下${thoughtLabel}...`}
+            onChange={(event) => {
+              setThoughtDraft(event.target.value);
+              resizeStoryComposerTextarea(event.currentTarget);
+            }}
+          />
+        </div>
+      ) : null}
       {onOpenTemplate ? (
         <button type="button" className="story-template-btn" onClick={onOpenTemplate}>模板</button>
       ) : null}
@@ -469,6 +503,26 @@ const StoryComposer = memo(function StoryComposer({
           onClick={() => setCommandMode((value) => !value)}
         >
           指令
+        </button>
+      ) : null}
+      {showThoughtButton ? (
+        <button
+          type="button"
+          className="story-command-toggle story-thought-toggle"
+          data-on={inThought ? "true" : undefined}
+          aria-pressed={inThought}
+          aria-label={thoughtLabel}
+          onClick={() => {
+            if (inThought) {
+              setThoughtMode(false);
+              setThoughtDraft("");
+              return;
+            }
+            setCommandMode(false);
+            setThoughtMode(true);
+          }}
+        >
+          想法
         </button>
       ) : null}
       <textarea
@@ -536,6 +590,8 @@ export function StoryApp({ onClose, onNotice }: StoryAppProps) {
   // 系统指令：快捷指令和「指令」按钮显不显示，所有角色共用
   const [quickCommands, setQuickCommands] = useState<string[]>([]);
   const [commandButtonVisible, setCommandButtonVisible] = useState(true);
+  // {{user}}思维链（侧栏开关，默认关）：关着不显示「想法」，请求里也不带
+  const [userThoughtEnabled, setUserThoughtEnabled] = useState(false);
   // 顶部阅读卡的引言：点一下就地编辑
   const [editingQuote, setEditingQuote] = useState(false);
   const quoteCancelRef = useRef(false);
@@ -672,6 +728,8 @@ export function StoryApp({ onClose, onNotice }: StoryAppProps) {
   const extraBindingsKey = extraBindings ? JSON.stringify(extraBindings) : "";
   // 番外模板、指令里代入的名字（剧情历史不走宏替换）
   const storyUserName = userIdentity?.name?.trim() || "用户";
+  // {{user}}思维链的名字跟这一段显示的名字走：没设名字时这一段叫「我」，这里也叫「我思维链」
+  const storyThoughtLabel = userThoughtLabel(userIdentity?.name?.trim() || "我");
 
   const markGenerating = useCallback((sessionId: string, on: boolean) => {
     setGeneratingSessionIds((prev) => {
@@ -722,6 +780,7 @@ export function StoryApp({ onClose, onNotice }: StoryAppProps) {
       }
       setQuickCommands(loadStoryQuickCommands());
       setCommandButtonVisible(loadStoryCommandButtonVisible());
+      setUserThoughtEnabled(isStoryUserThoughtEnabled());
       setReady(true);
     });
   }, [loadAttempt]);
@@ -1169,7 +1228,7 @@ export function StoryApp({ onClose, onNotice }: StoryAppProps) {
   }
 
   /** asInstruction：系统指令，存成 system 消息、不马上生成；等下一次正常输入时一起发给模型（它是 system，你的输入是 user） */
-  async function handleSend(userTextInput: string, extraOrder?: StoryExtraOrder, asInstruction = false) {
+  async function handleSend(userTextInput: string, extraOrder?: StoryExtraOrder, asInstruction = false, thought?: string) {
     const userText = userTextInput.trim();
     if (!activeSessionId || !userText || isGenerating) return;
     const sessionId = activeSessionId;
@@ -1184,6 +1243,8 @@ export function StoryApp({ onClose, onNotice }: StoryAppProps) {
       renderedContent: userText,
       ...(extraOrder ? { extraOrder } : {}),
       ...(asInstruction ? { instruction: true } : {}),
+      // {{user}}思维链：看不看按角色上一条回复里的决定（和聊天一样，规则没写就一律不看）
+      ...(thought && !asInstruction ? { userThought: thought, userThoughtSeen: isUserThoughtPeeking(storyUserThoughtKey(sessionId)) } : {}),
     });
     setMessages((prev) => [...prev, userMessage]);
     setStorageVersion((value) => value + 1);
@@ -1670,6 +1731,25 @@ export function StoryApp({ onClose, onNotice }: StoryAppProps) {
         />
 
         <div className="story-drawer-section">
+          <div className="story-drawer-eyebrow">{storyThoughtLabel}</div>
+          <button
+            type="button"
+            className="story-template-toggle"
+            role="switch"
+            aria-checked={userThoughtEnabled}
+            data-on={userThoughtEnabled ? "true" : undefined}
+            onClick={() => {
+              const next = !userThoughtEnabled;
+              saveStoryUserThoughtEnabled(next);
+              setUserThoughtEnabled(next);
+            }}
+          >
+            <span>输入栏显示「想法」按钮</span>
+            <i aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="story-drawer-section">
           <div className="story-drawer-eyebrow">显示选项</div>
           <div className="story-look-side"><NightSideSwitch side={lookSide} onChange={setLookSide} target={lookTarget} onTarget={setLookTarget} /></div>
           <div className="story-bg-row">
@@ -2140,12 +2220,29 @@ export function StoryApp({ onClose, onNotice }: StoryAppProps) {
                               </div>
                             </div>
                           ) : (
-                            <StoryHtmlRenderer
-                              content={message.renderedContent || message.rawContent}
-                              messageId={message.id}
-                              onOptionSelect={handleOptionSelect}
-                              serifIframeFallback
-                            />
+                            <>
+                              {/* {{user}}思维链：和角色的 THINK 一样一条虚线折叠，放在这段最上面；眼睛 = 角色看没看 */}
+                              {message.role === "user" && message.userThought ? (
+                                <details className="story-fold-block story-user-thought" data-seen={message.userThoughtSeen ? "true" : "false"}>
+                                  <summary>
+                                    {storyThoughtLabel}
+                                    {/* 眼睛跟在名字后面，位置和角色思维链后面的翻译图标一样 */}
+                                    <span className="story-fold-translate-icon story-user-thought-eye" aria-label={message.userThoughtSeen ? `${currentCharacter.name}已读` : `${currentCharacter.name}未读`}>
+                                      {message.userThoughtSeen ? <Eye size={13} strokeWidth={1.8} aria-hidden="true" /> : <EyeOff size={13} strokeWidth={1.8} aria-hidden="true" />}
+                                    </span>
+                                  </summary>
+                                  <div className="story-fold-block__content">
+                                    <div className="story-user-thought-text">{message.userThought}</div>
+                                  </div>
+                                </details>
+                              ) : null}
+                              <StoryHtmlRenderer
+                                content={message.renderedContent || message.rawContent}
+                                messageId={message.id}
+                                onOptionSelect={handleOptionSelect}
+                                serifIframeFallback
+                              />
+                            </>
                           )}
                         </div>
                         )}
@@ -2234,12 +2331,14 @@ export function StoryApp({ onClose, onNotice }: StoryAppProps) {
         characterName={currentCharacter.name}
         isGenerating={isGenerating}
         appendRequest={composerAppendRequest}
-        onSend={(text) => { void handleSend(text); }}
+        onSend={(text, thought) => { void handleSend(text, undefined, false, thought); }}
         onStop={handleStopGeneration}
         onOpenTemplate={isExtra ? openTemplate : undefined}
         showCommandButton={commandButtonVisible}
         quickCommands={quickCommands}
         onSendInstruction={(text) => { void handleSend(text, undefined, true); }}
+        showThoughtButton={!isExtra && userThoughtEnabled}
+        thoughtLabel={storyThoughtLabel}
       />
 
       {isExtra && extraConfig && templateTop != null ? (
