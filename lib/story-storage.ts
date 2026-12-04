@@ -98,6 +98,10 @@ export type StoryMessage = {
   extraOrder?: StoryExtraOrder;
   /** 系统指令：作为 system 发给模型，不算用户说的话 */
   instruction?: boolean;
+  /** {{user}}思维链：这一段没说出口的想法（和聊天共用那两段提示词） */
+  userThought?: string;
+  /** 角色看没看；没看的不进提示词 */
+  userThoughtSeen?: boolean;
 };
 
 export type StoryProjectionEntry = {

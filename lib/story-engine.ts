@@ -23,6 +23,7 @@ import { STORY_PARSER_VERSION } from "./story-parser";
 import { loadStoryMessages, replaceStoryMessages, type StoryExtraBindings, type StoryMessage } from "./story-storage";
 import type { ChatMessage } from "./chat-storage";
 import { MacroEngine } from "./macro-engine";
+import { createUserThoughtRunAttacher, isStoryUserThoughtEnabled, loadUserThoughtPrompts, storyUserThoughtKey } from "./user-thought";
 
 const DEFAULT_STORY_FOLD_TAGS = "think,thinking,summary";
 const DEFAULT_STORY_CONTEXT_EXCLUDED_TAGS = "think,thinking";
@@ -68,6 +69,7 @@ function toHistoryMessage(message: StoryMessage, contextExcludedTags?: string): 
     createdAt: message.createdAt,
     // 剧情里的 system 消息就是「指令」发的系统指令：和聊天的系统指令一样单独成一条 system，不和前后合并
     ...(message.role === "system" ? { mediaType: "system_instruction" as const } : {}),
+    ...(message.userThought ? { userThought: message.userThought, userThoughtSeen: message.userThoughtSeen } : {}),
   };
 }
 
@@ -207,7 +209,7 @@ export async function generateStoryCompletion(
   // 剧情一次生成很长：优先流式，避免 iOS Safari 约 60 秒无数据就断开（见 sendLLMRequestPreferStream）
   const rawOutput = await sendLLMRequestPreferStream(apiConfig, preset, llmMessages, regexes, {
     characterName: character.name,
-  }, { skipOutputRegex: true, includeReasoning: true, appId: "story", appTags: storyAppTags(options?.extra), characterId, signal: options?.signal });
+  }, { skipOutputRegex: true, includeReasoning: true, appId: "story", appTags: storyAppTags(options?.extra), characterId, signal: options?.signal, debugSessionId: sessionId ? storyUserThoughtKey(sessionId) : undefined });
 
   const parsed = parseStoryResponse(rawOutput, renderRegexes, {
     summaryTag,
@@ -271,7 +273,7 @@ export async function generateStoryContinuation(
 
   const rawOutput = await sendLLMRequestPreferStream(apiConfig, preset, llmMessages, regexes, {
     characterName: character.name,
-  }, { skipOutputRegex: true, includeReasoning: true, appId: "story", appTags: storyAppTags(options?.extra), characterId, signal: options?.signal });
+  }, { skipOutputRegex: true, includeReasoning: true, appId: "story", appTags: storyAppTags(options?.extra), characterId, signal: options?.signal, debugSessionId: storyUserThoughtKey(partial.sessionId) });
 
   const parsed = parseStoryResponse(joinStoryContinuation(partial.rawContent, rawOutput), renderRegexes, {
     summaryTag,
@@ -320,10 +322,19 @@ async function buildStoryPromptMessages(
   ]);
 
   const now = new Date();
+  // {{user}}思维链：和聊天一样，角色看了的想法包一层放在那一串前面（前缀是聊天主页写的那段）；没看的不带。
+  // 侧栏开关关着就一点都不带
+  const thoughtEnabled = isStoryUserThoughtEnabled();
+  const userThoughtPrefix = thoughtEnabled
+    ? new MacroEngine(character.name, userIdentity?.name || "用户").expand(loadUserThoughtPrompts().prefix).trim()
+    : "";
+  const attachUserThought = createUserThoughtRunAttacher(truncatedHistory, userThoughtPrefix);
 
   return assemblePromptPayload({
     character,
-    history: truncatedHistory,
+    history: thoughtEnabled
+      ? truncatedHistory.map((message) => ({ ...message, content: attachUserThought(message, message.content) }))
+      : truncatedHistory,
     preset,
     worldBooks,
     regexes,
@@ -352,7 +363,12 @@ export async function previewStoryPromptPayload(
   const effectiveContextExcludedTags = options?.sessionContextExcludedTags?.trim() || DEFAULT_STORY_CONTEXT_EXCLUDED_TAGS;
   const built = await buildStoryPromptMessages(characterId, history, preset, regexes, worldBooks, effectiveContextExcludedTags);
   // 日历、备忘录、经期是真正发请求时由 llm.request 加进去的，预览也跑一遍才和实际一致
-  const hooked = await applyLlmRequestHooksForPreview(preset, built, "story", { characterId, appTags: storyAppTags(options?.extra) });
+  const previewSessionId = history[history.length - 1]?.sessionId;
+  const hooked = await applyLlmRequestHooksForPreview(preset, built, "story", {
+    characterId,
+    appTags: storyAppTags(options?.extra),
+    sessionId: previewSessionId ? storyUserThoughtKey(previewSessionId) : undefined,
+  });
   return {
     messages: previewMessagesForApi(apiConfig, hooked.preset, hooked.messages),
     characterName: character.name,

@@ -1,5 +1,5 @@
 // {{user}}思维链和模型之间的事：请求里带上用户写的规则，回复里摘掉隐藏标记并记下决定。
-// 挂在和日历同一条 llm.request / llm.response 总线上，只管线上私聊。
+// 挂在和日历同一条 llm.request / llm.response 总线上，只管线上私聊和剧情正篇（剧情的会话记在 story:会话ID 下）。
 
 import { loadCharacters } from "./character-storage";
 import { getChatPluginHookBus } from "./chat-plugin-hooks";
@@ -7,7 +7,7 @@ import type { LlmRequestPayload, LlmResponsePayload } from "./chat-plugin-types"
 import { loadChatSessions } from "./chat-storage";
 import { MacroEngine } from "./macro-engine";
 import { resolveUserIdentity } from "./settings-storage";
-import { USER_THOUGHT_PEEK_TAG, loadUserThoughtPrompts, saveUserThoughtPeek } from "./user-thought";
+import { USER_THOUGHT_PEEK_TAG, isStoryUserThoughtEnabled, loadUserThoughtPrompts, saveUserThoughtPeek } from "./user-thought";
 
 const NATIVE_USER_THOUGHT_ID = "__native_user_thought__";
 const PEEK_RE = new RegExp(`<${USER_THOUGHT_PEEK_TAG}>\\s*(yes|no)?\\s*</${USER_THOUGHT_PEEK_TAG}>`, "gi");
@@ -16,12 +16,25 @@ const UNCLOSED_PEEK_RE = new RegExp(`<${USER_THOUGHT_PEEK_TAG}>[^<]*$`, "i");
 
 function handleLlmRequest(payload: LlmRequestPayload): LlmRequestPayload {
     const decision = loadUserThoughtPrompts().decision.trim();
-    if (!decision || !Array.isArray(payload?.messages) || payload.purpose !== "chat" || !payload.sessionId) return payload;
+    if (!decision || !Array.isArray(payload?.messages) || !payload.sessionId) return payload;
     if (payload.appTags?.includes("offline") || payload.appTags?.includes("story_extra")) return payload;
-    const session = loadChatSessions().find((item) => item.id === payload.sessionId);
-    if (!session || session.isGroup || !session.contactId) return payload;
-    const character = loadCharacters().find((item) => String(item.id) === String(session.contactId));
-    const userName = resolveUserIdentity(session.contactId, "chat")?.name || "用户";
+    let characterId: string;
+    let userApp: "chat" | "story";
+    if (payload.purpose === "story") {
+        // 剧情正篇：sessionId 是 story:会话ID，角色从请求里带；侧栏开关关着就什么都不加
+        if (!isStoryUserThoughtEnabled() || !payload.sessionId.startsWith("story:") || !payload.characterId) return payload;
+        characterId = String(payload.characterId);
+        userApp = "story";
+    } else if (payload.purpose === "chat") {
+        const session = loadChatSessions().find((item) => item.id === payload.sessionId);
+        if (!session || session.isGroup || !session.contactId) return payload;
+        characterId = String(session.contactId);
+        userApp = "chat";
+    } else {
+        return payload;
+    }
+    const character = loadCharacters().find((item) => String(item.id) === characterId);
+    const userName = resolveUserIdentity(characterId, userApp)?.name || "用户";
     const content = new MacroEngine(character?.name || "角色", userName).expand(decision);
     const messages = [...payload.messages];
     let index = 0;

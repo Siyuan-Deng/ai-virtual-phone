@@ -1825,8 +1825,38 @@
           background: var(--c-story-heading, #1e293b);
           color: var(--c-story-on-heading, var(--c-story-drawer-top, #ffffff));
         }
-        .story-composer[data-command="true"] {
+        .story-composer[data-command="true"],
+        .story-composer[data-thought="true"] {
           flex-wrap: wrap;
+        }
+        /* === {{user}}思维链：输入栏「想法」打开后上面那条，样子跟「指令」那条一样 === */
+        .story-thought-input {
+          width: 100%;
+          min-height: 34px;
+          max-height: 96px;
+          margin: 0;
+          padding: 7px 10px;
+          border: none;
+          border-radius: 0;
+          outline: none;
+          resize: none;
+          background: var(--c-story-panel, rgba(255, 255, 255, 0.6));
+          box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+          color: var(--c-story-text, #3a3b3c);
+          font: inherit;
+          font-size: calc(13px*var(--app-text-scale,1));
+          line-height: 1.45;
+        }
+        /* 你那段最上面的思维链折叠：和角色 THINK 同一套虚线，间距收小 */
+        .story-fold-block.story-user-thought {
+          margin: 0 0 0.9em;
+        }
+        .story-user-thought-eye {
+          flex: 0 0 auto;
+          color: var(--c-story-sub, #94a3b8);
+        }
+        .story-user-thought-text {
+          white-space: pre-wrap;
         }
         /* 指令模式时输入框上面一排快捷指令，横着滑 */
         .story-command-strip {

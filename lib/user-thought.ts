@@ -41,6 +41,24 @@ export function isUserThoughtPeeking(sessionId: string): boolean {
     return Boolean(loadUserThoughtPrompts().decision.trim()) && kvGet(USER_THOUGHT_PEEK_PREFIX + sessionId) === "1";
 }
 
+const STORY_USER_THOUGHT_ENABLED_KEY = "ai_phone_story_user_thought_enabled_v1";
+
+/** 剧情的{{user}}思维链开关（侧栏，所有剧情共用，默认关）：关着就不显示「想法」，请求里也不带任何思维链的东西 */
+export function isStoryUserThoughtEnabled(): boolean {
+    if (typeof window === "undefined") return false;
+    return kvGet(STORY_USER_THOUGHT_ENABLED_KEY) === "1";
+}
+
+export function saveStoryUserThoughtEnabled(enabled: boolean): void {
+    if (enabled) kvSet(STORY_USER_THOUGHT_ENABLED_KEY, "1");
+    else kvRemove(STORY_USER_THOUGHT_ENABLED_KEY);
+}
+
+/** 剧情窗口的「看不看」记在 story:会话ID 下，和聊天的会话分开（剧情请求也用它当 sessionId 走 llm 钩子） */
+export function storyUserThoughtKey(storySessionId: string): string {
+    return `story:${storySessionId}`;
+}
+
 export function saveUserThoughtPeek(sessionId: string, peek: boolean): void {
     kvSet(USER_THOUGHT_PEEK_PREFIX + sessionId, peek ? "1" : "0");
 }
