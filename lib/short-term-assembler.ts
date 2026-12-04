@@ -44,6 +44,7 @@ import {
     resolvePromptTimeAware,
     type PromptTimestampOptions,
 } from "./prompt-time";
+import { formatUserReactionNote } from "./chat-reactions";
 
 function formatPhotoDirectiveForPrompt(msg: ChatMessage): string {
     const description = msg.mediaData?.label?.trim() || "图片";
@@ -216,6 +217,7 @@ export function loadNativeTimeline(
             else if (msg.mediaType === "accept_payment_request") content = `[${msg.mediaData?.claimer || ""}接受了${msg.mediaData?.owner || ""}的代付]`;
             else if (msg.mediaType === "decline_payment_request") content = `[${msg.mediaData?.claimer || ""}拒绝了${msg.mediaData?.owner || ""}的代付]`;
             else if (msg.mediaType === "poke") content = `[${msg.mediaData?.pokeSender || ""}拍了拍${msg.mediaData?.pokeTarget || ""}]`;
+            else if (msg.mediaType === "reaction") content = msg.mediaData?.reactionEmoji ? `[回应:${msg.mediaData.reactionEmoji}:${msg.mediaData.reactionPreview || ""}]` : "";
             else if (msg.mediaType === "group_admin_notice" && msg.mediaData?.adminAction) {
                 content = buildGroupAdminBracketText(
                     msg.mediaData.adminAction,
@@ -268,6 +270,7 @@ export function loadNativeTimeline(
             }
 
             if (!content.trim()) continue;
+            if (msg.role === "assistant" && msg.userReaction) content += `（${formatUserReactionNote(userName, msg.userReaction).replace("上面", "")}）`;
 
             entries.push({
                 id: msg.id,
@@ -344,6 +347,7 @@ export function loadNativeTimeline(
             else if (msg.mediaType === "accept_payment_request") content = "[接受代付]";
             else if (msg.mediaType === "decline_payment_request") content = "[拒绝代付]";
             else if (msg.mediaType === "poke") content = `[我拍了拍${msg.mediaData?.pokeTarget || ""}]`;
+            else if (msg.mediaType === "reaction") content = msg.mediaData?.reactionEmoji ? `[回应:${msg.mediaData.reactionEmoji}:${msg.mediaData.reactionPreview || ""}]` : "";
             // Represent rich media as text when content is empty
             else if (!content && msg.mediaType) {
                 if (msg.mediaType === "sticker") content = `[表情包:${msg.mediaData?.label || "贴纸"}]`;
@@ -393,6 +397,7 @@ export function loadNativeTimeline(
 
             content = attachUserThought(msg, content);
             if (!content.trim()) continue;
+            if (msg.role === "assistant" && msg.userReaction) content += `（${formatUserReactionNote(userName, msg.userReaction).replace("上面", "")}）`;
 
             entries.push({
                 id: msg.id,

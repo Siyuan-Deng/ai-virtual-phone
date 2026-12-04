@@ -74,6 +74,8 @@ export type Prompt = {
 export type PresetConfig = SettingItemMeta & {
     builtIn?: boolean;
     builtInVersion?: number;
+    /** 内置预设打过的一次性补丁（只加条目、不整份重写），见 settings-storage 的 applyBuiltinPresetPatches */
+    builtInPatches?: string[];
     temperature: number;
     top_p: number;
     top_k: number;

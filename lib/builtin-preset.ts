@@ -8,6 +8,22 @@ import { getCheckPhonePromptTags } from "./checkphone-config";
 export const BUILTIN_PRESET_ID = "builtin_default_v1";
 export const BUILTIN_PRESET_VERSION = 264; // 升版本会用出厂内容重写用户的内置预设副本（自定义会丢），非必要不升
 
+/** 回应（贴表情）的格式说明。已有的内置预设不升版本，由 settings-storage 的一次性补丁插进去（只加这一节，别的不动） */
+export const CHAT_REACTION_FORMAT_LINES = [
+    "### 回应",
+    "【格式】[回应:表情:原文]",
+    "【说明】给{{user}}的某条消息贴一个表情，贴在那条消息下面，不会发出新消息。",
+    "「表情」只能从 {{quickReactions}} 里选一个；「原文」写{{user}}那条消息里的一段原话，用来找到是哪一条。",
+    "【示例】{{user}}说了「今天加班到十点」，想给这条贴表情，就写 [回应:表情:今天加班到十点]，把「表情」换成上面其中一个。",
+    "【规则】想贴再贴，不必每轮都用。",
+];
+export const GROUP_CHAT_REACTION_FORMAT_LINES = [
+    "### 回应",
+    "【格式】[角色名]: [回应:表情:原文]",
+    "【说明】给{{user}}的某条消息贴一个表情，贴在那条消息下面，不会发出新消息。「表情」只能从 {{quickReactions}} 里选一个；「原文」写{{user}}那条消息里的一段原话。",
+];
+export const BUILTIN_PRESET_REACTION_PATCH = "chat-reaction-v1";
+
 export function createBuiltinPreset(): PresetConfig {
     const now = Date.now();
     return {
@@ -18,6 +34,7 @@ export function createBuiltinPreset(): PresetConfig {
         updatedAt: now,
         builtIn: true,
         builtInVersion: BUILTIN_PRESET_VERSION,
+        builtInPatches: [BUILTIN_PRESET_REACTION_PATCH],
         temperature: 0.8,
         top_p: 1,
         top_k: 0,
@@ -426,6 +443,8 @@ export function createBuiltinPreset(): PresetConfig {
                     "",
                     "### 引用",
                     "【格式】[引用:原文]回复",
+                    "",
+                    ...CHAT_REACTION_FORMAT_LINES,
                     "",
                     "### 发表情包",
                     "【格式】[表情包:表情包名]",
@@ -1058,6 +1077,8 @@ export function createBuiltinPreset(): PresetConfig {
                     "",
                     "### 引用",
                     "【格式】[角色名]: [引用:原文]回复内容",
+                    "",
+                    ...GROUP_CHAT_REACTION_FORMAT_LINES,
                     "",
                     "### 语音条",
                     "【格式】[角色名]: [语音条:语音内容文字]（只写说出口的话，禁止任何形式的动作描写）",

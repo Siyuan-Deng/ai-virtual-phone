@@ -3,6 +3,7 @@
 // Uses regex-based iterative innermost-first expansion.
 
 import { buildCharacterTimeContext, getSystemTimeZone } from "./character-time";
+import { DEFAULT_QUICK_REACTIONS } from "./chat-reactions";
 
 const TRIM_SENTINEL = "\x00TRIM\x00";
 
@@ -33,6 +34,8 @@ export class MacroEngine {
     characterTimeZone: string = "";
     characterWeekday: string = "";
     customStickerNames: string = "";
+    /** 这个聊天能贴的三个表情（「💗、❕、💦」）；空 = 默认三个 */
+    quickReactions: string = "";
     customStickerExample: string = "";
     musicLocal: string = "";
     musicCloud: string = "";
@@ -165,6 +168,7 @@ export class MacroEngine {
         if (body === "characterTimeZone") return this.characterTimeZone || "\x00TRIM\x00";
         if (body === "characterWeekday") return this.characterWeekday || "\x00TRIM\x00";
         if (body === "customStickers") return this.customStickerNames || "\x00TRIM\x00";
+        if (body === "quickReactions") return this.quickReactions || DEFAULT_QUICK_REACTIONS.join("、");
         if (body === "stickerExample") return this.customStickerExample || "\x00TRIM\x00";
         if (body === "musicLocal") return this.musicLocal || "无";
         if (body === "musicCloud") return this.musicCloud || "无";

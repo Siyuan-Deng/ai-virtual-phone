@@ -92,6 +92,7 @@ import { parseOfflineResponse, extractThinkingTag, type ParsedOfflineResponse } 
 import { buildChatFanwaiRequestText, CHAT_FANWAI_CONTINUE_TEXT } from "./chat-fanwai";
 import { throwIfAborted } from "./abort-utils";
 import { armShortcutContinuation, SHORTCUT_VISION_OFF_NOTE, type ShortcutContinuationHandle, type ShortcutContinuationStyle } from "./shortcut-continuation-client";
+import { formatQuickReactionsForPrompt } from "./chat-reactions";
 
 
 
@@ -2009,6 +2010,7 @@ export async function buildChatPromptMessages(
         unifiedRecentItems,
         customStickerNames: getCustomStickerNames(character.id),
         customStickerExample: getCustomStickerExample(character.id),
+        quickReactions: formatQuickReactionsForPrompt(session),
         musicLocal,
         musicCloud,
         musicOnlineHint,

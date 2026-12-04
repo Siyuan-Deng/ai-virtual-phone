@@ -17,6 +17,7 @@ import { formatCharacterRelationsForPrompt } from "./character-world-storage";
 import { buildCharacterTimeContext, buildGroupTimeContext, type CharacterTimeContext } from "./character-time";
 import { formatShoppingPaymentRequestHistory } from "./shopping-payment-request";
 import { buildGroupAdminBracketText } from "./group-admin";
+import { formatUserReactionNote } from "./chat-reactions";
 
 export type LLMMessageRole = "system" | "user" | "assistant" | "tool";
 export type LLMToolCallPayload = { id: string; name: string; args: Record<string, unknown>; thoughtSignature?: string };
@@ -71,6 +72,7 @@ export interface AssemblerInput {
     recentBlocks?: RecentBlock[];          // per-feature recent data blocks; last block wraps history
     unifiedRecentItems?: UnifiedRecentItem[]; // chronological short-term timeline mixing events and surviving history
     customStickerNames?: string;           // comma-separated custom sticker names for {{customStickers}} macro
+    quickReactions?: string;               // 这个聊天能贴的三个表情（「💗、❕、💦」）for {{quickReactions}} macro
     customStickerExample?: string;         // e.g. [表情包:小猫疑惑] for {{stickerExample}} macro
     musicLocal?: string;                   // local music titles for {{musicLocal}} macro
     musicCloud?: string;                   // netease playlist summary for {{musicCloud}} macro
@@ -642,6 +644,15 @@ function pushChronologicalShortTermBlocks(params: {
                 marker: `History [${item.historyIndex}] (retracted)`,
                 fromHistory: true,
             });
+        } else if (msg.role === "assistant" && msg.userReaction) {
+            blocks.push({
+                text: formatUserReactionNote(resolvedUserName, msg.userReaction),
+                role: "system",
+                depth,
+                order: 1000,
+                marker: `History [${item.historyIndex}] (reaction)`,
+                fromHistory: true,
+            });
         }
     });
 
@@ -734,6 +745,7 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
         engine.timedWakeIntent = timedWakeIntent;
         engine.periodCareContext = periodCareContext;
         engine.customStickerNames = input.customStickerNames ?? "";
+        engine.quickReactions = input.quickReactions ?? "";
         engine.customStickerExample = input.customStickerExample ?? "";
         engine.musicLocal = input.musicLocal ?? "";
         engine.musicCloud = input.musicCloud ?? "";
@@ -1105,6 +1117,15 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
                     marker: `History [${distFromBottom}] (retracted)`,
                     fromHistory: true,
                 });
+            } else if (msg.role === "assistant" && msg.userReaction) {
+                blocks.push({
+                    text: formatUserReactionNote(resolvedUserName, msg.userReaction),
+                    role: "system",
+                    depth: distFromBottom,
+                    order: 1000,
+                    marker: `History [${distFromBottom}] (reaction)`,
+                    fromHistory: true,
+                });
             }
         });
     }
@@ -1286,6 +1307,8 @@ export function formatRichMediaForHistory(msg: ChatMessage, userName: string, ch
             return `[表情包:${d?.label ?? "表情"}]`;
         case "quote":
             return `[引用:${d?.quotePreview ?? ""}]${msg.content}`;
+        case "reaction":
+            return d?.reactionEmoji ? `[回应:${d.reactionEmoji}:${d.reactionPreview ?? ""}]` : "";
         case "music": {
             const artist = d?.musicArtist ? `-${d.musicArtist}` : "";
             return `[音乐:${d?.musicTitle ?? d?.label ?? "未知歌曲"}${artist}]`;
@@ -1687,6 +1710,7 @@ export interface GroupAssemblerInput {
     unifiedRecentItems?: UnifiedRecentItem[];
     customStickerNames?: string;
     customStickerExample?: string;
+    quickReactions?: string;
     musicLocal?: string;
     musicCloud?: string;
     musicOnlineHint?: string;
@@ -1949,6 +1973,7 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
         engine.lastCharMessage = history.filter(msg => resolveHistoryPromptRole(msg) === "assistant").pop()?.content ?? "";
         engine.lastMessage = history.length > 0 ? history[history.length - 1].content : "";
         engine.customStickerNames = input.customStickerNames ?? "";
+        engine.quickReactions = input.quickReactions ?? "";
         engine.customStickerExample = input.customStickerExample ?? "";
         engine.musicLocal = input.musicLocal ?? "";
         engine.musicCloud = input.musicCloud ?? "";
@@ -2077,6 +2102,7 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
         groupEngine.lastCharMessage = history.filter(msg => resolveHistoryPromptRole(msg) === "assistant").pop()?.content ?? "";
         groupEngine.lastMessage = history.length > 0 ? history[history.length - 1].content : "";
         groupEngine.customStickerNames = input.customStickerNames ?? "";
+        groupEngine.quickReactions = input.quickReactions ?? "";
         groupEngine.customStickerExample = input.customStickerExample ?? "";
         groupEngine.musicLocal = input.musicLocal ?? "";
         groupEngine.musicCloud = input.musicCloud ?? "";

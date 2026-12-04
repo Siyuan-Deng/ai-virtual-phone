@@ -44,10 +44,12 @@ import { downloadFile } from "@/lib/download-utils";
 import { getSchemes, saveScheme, deleteScheme, type CSSScheme } from "@/lib/css-scheme-storage";
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
 import { KeyboardAutoSendDebounceItem } from "@/components/chat/keyboard-auto-send-debounce-item";
-import { BookOpen, ChevronRight, Image as ImageIcon, Video, Mic, User, UserMinus, UserPlus, Users, Pin, MessageSquare, Search, AlertCircle, Code, Laptop, Trash2, Smile, Sparkles, X, Play, Upload, Download, Save, FolderOpen, type LucideIcon } from "lucide-react";
+import { BookOpen, ChevronRight, Image as ImageIcon, Video, Mic, User, UserMinus, UserPlus, Users, Pin, MessageSquare, Search, AlertCircle, Code, Laptop, Trash2, Smile, SmilePlus, Hash, Sparkles, X, Play, Upload, Download, Save, FolderOpen, type LucideIcon } from "lucide-react";
 import { BINDING_ACCENTS, CONTENT_APP_ACCENTS } from "@/lib/ui-accent-colors";
 import CSSSchemeBar from "@/components/ui/css-scheme-picker";
-import { ConfirmDialog } from "@/components/ui/modal";
+import { BottomSheet, ConfirmDialog } from "@/components/ui/modal";
+import { EmojiGlyph, EmojiPanel } from "./emoji-panel";
+import { DEFAULT_QUICK_REACTIONS, getQuickReactions } from "@/lib/chat-reactions";
 import { CHAT_SESSION_CSS_EXAMPLE } from "@/lib/css-examples";
 import { Toggle, Input } from "@/components/ui/form";
 import { PageShell } from "@/components/ui/page-shell";
@@ -241,6 +243,7 @@ const SEARCH_VISUAL_MEDIA_TYPES = new Set<SearchResultMediaType>([
 
 const SEARCH_ACTION_MEDIA_TYPES = new Set<SearchResultMediaType>([
     "poke",
+    "reaction",
     "accept_red_packet",
     "decline_red_packet",
     "accept_transfer",
@@ -433,6 +436,11 @@ export function ChatSettingsPanel({
     const [discardInvalidStickers, setDiscardInvalidStickers] = useState(session.discardInvalidStickers === true);
     const [sysNoticeUseAlias, setSysNoticeUseAlias] = useState(session.sysNoticeUseAlias === true);
     const [voiceTapToText, setVoiceTapToText] = useState(session.voiceTapToText === true);
+    // 快捷回应：双击角色消息时的三个表情（也是角色能贴的三个）；draft 非空 = 设置面板打开着
+    const [quickReactions, setQuickReactions] = useState(() => getQuickReactions(session));
+    const [quickReactionDraft, setQuickReactionDraft] = useState<string[] | null>(null);
+    const [quickReactionSlot, setQuickReactionSlot] = useState(0);
+    const [showReactionCount, setShowReactionCount] = useState(session.showReactionCount === true);
     // 流式生成：按会话区分（线上/线下），存 ChatSession 字段，默认关
     const [streamOnline, setStreamOnline] = useState(session.streamOnline === true);
     const [streamOffline, setStreamOffline] = useState(session.streamOffline === true);
@@ -1256,6 +1264,35 @@ export function ChatSettingsPanel({
                                 />
                             </div>
                         </div>
+                        <button className="menu-item" onClick={() => { setQuickReactionDraft([...quickReactions]); setQuickReactionSlot(0); }}>
+                            <ChatInfoIcon icon={SmilePlus} color={BINDING_ACCENTS.preset} />
+                            <div className="menu-label-group">
+                                <span className="menu-label">快捷回应</span>
+                                <span className="menu-desc">双击 TA 的消息时出现</span>
+                            </div>
+                            <div className="menu-right">
+                                <span className="menu-desc mr-1 chat-quick-reaction-summary">
+                                    {quickReactions.map((emoji, i) => <EmojiGlyph key={`${emoji}-${i}`} emoji={emoji} />)}
+                                </span>
+                                <ChevronRight size={16} />
+                            </div>
+                        </button>
+                        <div className="menu-item">
+                            <ChatInfoIcon icon={Hash} color={BINDING_ACCENTS.preset} />
+                            <div className="menu-label-group">
+                                <span className="menu-label">显示回应数量</span>
+                                <span className="menu-desc">表情旁边显示几个人贴了</span>
+                            </div>
+                            <div className="menu-right">
+                                <Toggle
+                                    checked={showReactionCount}
+                                    onChange={c => {
+                                        setShowReactionCount(c);
+                                        updateSession({ showReactionCount: c });
+                                    }}
+                                />
+                            </div>
+                        </div>
                         <button className="menu-item" onClick={() => setShowScreenEffects(true)}>
                             <ChatInfoIcon icon={Sparkles} color={BINDING_ACCENTS.preset} />
                             <div className="menu-label-group">
@@ -1638,6 +1675,55 @@ export function ChatSettingsPanel({
 
             {/* Modal: Screen Effects */}
             {showScreenEffects && <ScreenEffectSettingsModal onClose={() => setShowScreenEffects(false)} />}
+            {quickReactionDraft && (
+                <BottomSheet
+                    title="快捷回应"
+                    onClose={() => setQuickReactionDraft(null)}
+                    onDone={() => {
+                        const isDefault = quickReactionDraft.every((emoji, i) => emoji === DEFAULT_QUICK_REACTIONS[i]);
+                        updateSession({ quickReactions: isDefault ? undefined : quickReactionDraft });
+                        setQuickReactions(quickReactionDraft);
+                        setQuickReactionDraft(null);
+                    }}
+                >
+                    <div className="quick-reaction-slots">
+                        {quickReactionDraft.map((emoji, i) => (
+                            <button
+                                key={i}
+                                type="button"
+                                className="quick-reaction-slot"
+                                aria-label={`第 ${i + 1} 个：${emoji}`}
+                                {...(quickReactionSlot === i ? { "data-active": "" } : {})}
+                                onClick={() => setQuickReactionSlot(i)}
+                            >
+                                <EmojiGlyph emoji={emoji} />
+                            </button>
+                        ))}
+                    </div>
+                    <div className="flex justify-end px-2 pb-1">
+                        <button
+                            type="button"
+                            className="menu-desc border-none bg-transparent px-1.5 py-1 cursor-pointer"
+                            onClick={() => { setQuickReactionDraft([...DEFAULT_QUICK_REACTIONS]); setQuickReactionSlot(0); }}
+                        >恢复默认</button>
+                    </div>
+                    <EmojiPanel
+                        highlighted={quickReactionDraft}
+                        onSelect={(emoji) => {
+                            // 选了另一格里已经有的：两格互换，不出现两个一样的
+                            setQuickReactionDraft(prev => {
+                                if (!prev) return prev;
+                                const next = [...prev];
+                                const existing = next.indexOf(emoji);
+                                if (existing !== -1 && existing !== quickReactionSlot) next[existing] = next[quickReactionSlot];
+                                next[quickReactionSlot] = emoji;
+                                return next;
+                            });
+                            setQuickReactionSlot(slot => (slot + 1) % DEFAULT_QUICK_REACTIONS.length);
+                        }}
+                    />
+                </BottomSheet>
+            )}
 
             {/* Modal: Confirm Clear History */}
             {showConfirmClear && (
