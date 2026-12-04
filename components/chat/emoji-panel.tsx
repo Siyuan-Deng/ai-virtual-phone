@@ -1,71 +1,19 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { loadStickerPacksForCharacters, resolvePackStickerMap, type StickerPack } from "@/lib/custom-sticker-storage";
 import { BUILTIN_SCREEN_EFFECTS, loadBuiltinScreenEffectSettings } from "@/lib/chat-screen-effects";
 import { isWhiteGlyphEmoji, stripEmojiVariation } from "@/lib/chat-reactions";
+import { getEmojiCategories } from "@/lib/emoji-support";
 
-// ── Emoji categories ─────────────────────────────
+// ── 表情库 ─────────────────────────────
+// 「常用」是手挑的一栏，放在最前面；后面是完整的标准表情库（lib/emoji-data.ts，从 Unicode 官方数据生成），
+// 这台设备显示不了的新版本表情不显示（lib/emoji-support.ts）。
 
-const EMOJI_CATEGORIES: { name: string; emojis: string[] }[] = [
-    {
-        name: "常用",
-        emojis: [
-            "😀", "😂", "🤣", "😊", "😍", "🥰", "😘", "😜", "🤔", "😏",
-            "😅", "😭", "😤", "🥺", "😳", "🤗", "😴", "🤮", "👍", "👎",
-            "👏", "🙏", "💪", "❤️", "💔", "🔥", "✨", "🎉", "😎", "🤡",
-        ],
-    },
-    {
-        name: "表情",
-        emojis: [
-            "😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂", "🙂", "😉",
-            "😊", "😇", "🥰", "😍", "🤩", "😘", "😗", "😚", "😋", "😛",
-            "😜", "🤪", "😝", "🤑", "🤗", "🤭", "🤫", "🤔", "🤐", "🤨",
-            "😐", "😑", "😶", "😏", "😒", "🙄", "😬", "🤥", "😌", "😔",
-            "😪", "🤤", "😴", "😷", "🤒", "🤕", "🤢", "🤮", "🥵", "🥶",
-            "🥴", "😵", "🤯", "🤠", "🥳", "😎", "🤓", "🧐", "😟", "😕",
-        ],
-    },
-    {
-        name: "手势",
-        emojis: [
-            "👋", "🤚", "✋", "🖖", "👌", "🤌", "🤏", "✌️", "🤞", "🫰",
-            "🤟", "🤘", "🤙", "👈", "👉", "👆", "👇", "☝️", "👍", "👎",
-            "✊", "👊", "🤛", "🤜", "👏", "🙌", "👐", "🤲", "🤝", "🙏",
-            "💪", "🫶", "🫂", "💅", "🖐️", "🫴", "🫳",
-        ],
-    },
-    {
-        name: "爱心",
-        emojis: [
-            "❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "🤎", "💕",
-            "💞", "💓", "💗", "💖", "💘", "💝", "💔", "❤️‍🔥", "💋", "🫀",
-        ],
-    },
-    {
-        name: "符号",
-        emojis: [
-            "❕", "❗", "❔", "❓", "‼️", "⁉️", "💦", "💧", "💢", "💤",
-            "💥", "💫", "💯", "💬", "💭", "✔️", "❌", "⭕", "🎵", "⚡",
-        ],
-    },
-    {
-        name: "动物",
-        emojis: [
-            "🐶", "🐱", "🐭", "🐹", "🐰", "🦊", "🐻", "🐼", "🐨", "🐯",
-            "🦁", "🐮", "🐷", "🐸", "🐵", "🐔", "🐧", "🐦", "🦄", "🐝",
-            "🦋", "🐌", "🐛", "🐞", "🐙", "🐠", "🐬", "🐳", "🦈", "🐊",
-        ],
-    },
-    {
-        name: "食物",
-        emojis: [
-            "🍎", "🍐", "🍊", "🍋", "🍌", "🍉", "🍇", "🍓", "🫐", "🍑",
-            "🍒", "🥝", "🍅", "🥑", "🍕", "🍔", "🍟", "🌭", "🍿", "🧁",
-            "🍩", "🍪", "🎂", "🍰", "🍫", "🍬", "☕", "🍵", "🧋", "🍺",
-        ],
-    },
+const COMMON_EMOJIS: string[] = [
+    "😀", "😂", "🤣", "😊", "😍", "🥰", "😘", "😜", "🤔", "😏",
+    "😅", "😭", "😤", "🥺", "😳", "🤗", "😴", "🤮", "👍", "👎",
+    "👏", "🙏", "💪", "❤️", "💔", "🔥", "✨", "🎉", "😎", "🤡",
 ];
 
 // ── Props ─────────────────────────────
@@ -85,6 +33,7 @@ interface EmojiPanelProps {
 
 export function EmojiPanel({ onSelect, onEffectSend, highlighted }: EmojiPanelProps) {
     const highlightKeys = new Set((highlighted || []).map(stripEmojiVariation));
+    const categories = useMemo(() => [{ name: "常用", emojis: COMMON_EMOJIS }, ...getEmojiCategories()], []);
     const [emojiCategory, setEmojiCategory] = useState(0);
     // 特效栏只显示启用中的内置特效；面板挂载时读取一次即可
     const [enabledEffects] = useState(() => {
@@ -92,7 +41,7 @@ export function EmojiPanel({ onSelect, onEffectSend, highlighted }: EmojiPanelPr
         const settings = loadBuiltinScreenEffectSettings();
         return BUILTIN_SCREEN_EFFECTS.filter(effect => settings[effect.type].enabled);
     });
-    const effectCategoryIndex = EMOJI_CATEGORIES.length;
+    const effectCategoryIndex = categories.length;
     const showEffectTab = enabledEffects.length > 0;
 
     return (
@@ -105,7 +54,7 @@ export function EmojiPanel({ onSelect, onEffectSend, highlighted }: EmojiPanelPr
                         {...(emojiCategory === effectCategoryIndex ? { "data-active": "" } : {})}
                     >特效</button>
                 )}
-                {EMOJI_CATEGORIES.map((cat, i) => (
+                {categories.map((cat, i) => (
                     <button
                         key={i}
                         onClick={() => setEmojiCategory(i)}
@@ -130,7 +79,7 @@ export function EmojiPanel({ onSelect, onEffectSend, highlighted }: EmojiPanelPr
                 </div>
             ) : (
                 <div className="flex-1 overflow-auto px-2 py-1 grid grid-cols-8 gap-0.5 content-start hide-scrollbar">
-                    {EMOJI_CATEGORIES[emojiCategory].emojis.map((emoji, i) => (
+                    {categories[emojiCategory].emojis.map((emoji, i) => (
                         <button
                             key={i}
                             onClick={() => onSelect(emoji)}
