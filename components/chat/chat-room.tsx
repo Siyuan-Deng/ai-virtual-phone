@@ -1335,7 +1335,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     // Quote reply
     const [quotingMessage, setQuotingMessage] = useState<ChatMessage | null>(null);
     // 回应（贴表情）：双击角色消息弹出的快捷表情（位置相对聊天窗）、长按「贴表情」的整个表情库
-    const [reactionPicker, setReactionPicker] = useState<{ messageId: string; top: number; left: number } | null>(null);
+    // rect：被双击的气泡在聊天窗里的位置，给美化主题摆快捷栏用（--rx-left / --rx-top / --rx-right / --rx-bottom）
+    const [reactionPicker, setReactionPicker] = useState<{ messageId: string; top: number; left: number; rect: { left: number; top: number; right: number; bottom: number } } | null>(null);
     const [reactionSheetFor, setReactionSheetFor] = useState<string | null>(null);
     /** AI 回复里的 [回应:表情:原文] → 一条「XX回应了你的消息：💗」。表情不在 TA 的回应表情里、或者找不到 {{user}} 的消息就丢掉 */
     const buildReactionPart = (part: ParsedMessagePart, reactorName: string): ParsedMessagePart | null => {
@@ -1566,7 +1567,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         const box = wrapper.getBoundingClientRect();
         const left = Math.min(rect.right - box.left + 10, box.width - 44);
         const top = Math.min(Math.max(rect.top + rect.height / 2 - box.top, 130), box.height - 70);
-        setReactionPicker({ messageId, top, left });
+        setReactionPicker({
+            messageId, top, left,
+            rect: { left: rect.left - box.left, top: rect.top - box.top, right: rect.right - box.left, bottom: rect.bottom - box.top },
+        });
     };
     useEffect(() => {
         if (!reactionPicker) return;
@@ -7352,7 +7356,18 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 
             {/* 回应：双击角色消息弹出的快捷表情（挂在聊天窗里，吃单聊 CSS） */}
             {reactionPicker && wrapperRef.current && createPortal(
-                <div className="chat-reaction-picker" style={{ top: reactionPicker.top, left: reactionPicker.left }}>
+                <div
+                    className="chat-reaction-picker"
+                    style={{
+                        top: reactionPicker.top,
+                        left: reactionPicker.left,
+                        // 美化主题想把快捷栏放到气泡下面 / 上面时用：气泡四条边在聊天窗里的位置
+                        "--rx-left": `${Math.round(reactionPicker.rect.left)}px`,
+                        "--rx-top": `${Math.round(reactionPicker.rect.top)}px`,
+                        "--rx-right": `${Math.round(reactionPicker.rect.right)}px`,
+                        "--rx-bottom": `${Math.round(reactionPicker.rect.bottom)}px`,
+                    } as React.CSSProperties}
+                >
                     {(() => {
                         const current = messages.find(m => m.id === reactionPicker.messageId)?.userReaction;
                         return quickReactions.map(emoji => (
