@@ -1858,6 +1858,10 @@
         .story-user-thought-text {
           white-space: pre-wrap;
         }
+        /* 正文里自己的头像点一下 = 打开/收起「想法」 */
+        .story-avatar-wrap[data-thought-entry] {
+          cursor: pointer;
+        }
         /* 指令模式时输入框上面一排快捷指令，横着滑 */
         .story-command-strip {
           flex: 0 0 100%;
