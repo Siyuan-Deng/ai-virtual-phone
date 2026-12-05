@@ -168,6 +168,8 @@ export type MixMaterialMeta = {
      * 能拿来开局，但站内不展示正文、不能编辑、不能导出、不能二次发布。
      */
     imported?: boolean;
+    /** 封面是玩家自己在本地配的（导入的角色卡也能配）：再次导入/入柜同一件时保留这张 */
+    localCover?: boolean;
     createdAt: number;
     updatedAt: number;
 };
@@ -837,6 +839,11 @@ export type MixSession = {
      * 设了只把最近 N 轮发给模型——只影响请求内容，存储与界面回放永远完整。
      */
     historyLimit?: number;
+    /**
+     * 剧情摘要（这一局自己的记忆）：打开后每轮回复末尾多写一段 <summary>，
+     * 回传窗口（historyLimit）之外的轮只把摘要合成「前情提要」发给模型。见 summary.ts。
+     */
+    summaryMemory?: boolean;
     /**
      * 背景观感微调（对局页右上角亮度按钮）：mask = 蒙版亮度 -40~100（0 为默认
      * 三段蒙版原样，负值在蒙版外再压一层匀黑更暗，100 为完全无蒙版）；

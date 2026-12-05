@@ -27,6 +27,7 @@ import {
     type MixHallType,
 } from "@/lib/mixology/hall-client";
 import {
+    withKeptMixCover,
     clearMixPublishedByCloudId,
     findMixMaterialByPublishedId,
     findMixRecipeByPublishedId,
@@ -476,7 +477,7 @@ export function MixologyHall({
             const { saveCount } = await markHallSaved("material", entry.id);
             const { publishedId: _p, publishedAt: _a, ...rest } = entry.payload as MixMaterial;
             const material = { ...rest, id: entry.id, author: entry.authorName, authorAvatar: entry.authorAvatar || undefined, imported: true } as MixMaterial;
-            saveMixMaterial(material);
+            saveMixMaterial(withKeptMixCover(material));
             patchEntry("material", entry.id, { savedByMe: true, saveCount });
             onImported();
             onToast(`「${entry.name}」已入柜。`);
@@ -546,7 +547,7 @@ export function MixologyHall({
                     continue;
                 }
                 const { publishedId: _p, publishedAt: _a, ...clean } = part.material;
-                saveMixMaterial({ ...clean, id: part.id, kind: part.kind, author: part.authorName || entry.authorName, authorAvatar: part.authorAvatar || undefined, imported: true } as MixMaterial);
+                saveMixMaterial(withKeptMixCover({ ...clean, id: part.id, kind: part.kind, author: part.authorName || entry.authorName, authorAvatar: part.authorAvatar || undefined, imported: true } as MixMaterial));
                 pushSlot(part.kind, part.id, part.when);
                 // 给这味酒材也记一次入柜（材料作者拿到数据）；失败不打断整杯导入
                 void markHallSaved("material", part.id).catch(() => { /* 尽力而为 */ });

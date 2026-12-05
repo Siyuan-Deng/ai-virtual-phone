@@ -12,7 +12,7 @@ import {
     type MixRecipe,
     type MixSlotEntry,
 } from "./types";
-import { getMixMaterial, isMixBuiltinId, loadMixRecipes, MIX_CABINET_UPDATED_EVENT, saveMixMaterial, saveMixRecipe } from "./storage";
+import { getMixMaterial, isMixBuiltinId, loadMixRecipes, MIX_CABINET_UPDATED_EVENT, saveMixMaterial, saveMixRecipe, withKeptMixCover } from "./storage";
 import { normalizeMixCardProfile } from "./card-freeform";
 
 const FILE_MARK = "float-mixology-material";
@@ -446,7 +446,7 @@ export function importMixRecipePack(pack: { recipe: MixRecipe; materials: MixMat
             kept += 1;
             continue;
         }
-        saveMixMaterial({ ...material, imported: true, author: signed || material.author });
+        saveMixMaterial(withKeptMixCover({ ...material, imported: true, author: signed || material.author }));
     }
     if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(MIX_CABINET_UPDATED_EVENT));
     const keptNote = kept > 0 ? `（其中 ${kept} 味柜里已有你自己的原件，直接沿用）` : "";

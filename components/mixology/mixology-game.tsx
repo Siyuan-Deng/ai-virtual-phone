@@ -6,7 +6,8 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ChevronLeft, Copy, History, MoreHorizontal, Pencil, Plus, RotateCcw, Send, Sun, WandSparkles, X } from "lucide-react";
-import { continueMix, editMixTurn, generateMixReply, canReplayMixFrom, MIX_STORE_SNAPSHOT_TURNS, mixTurnRawText, recordMixPanelStore, refreshMixOpening, regenerateMixTail, rerollMixReply, rerunMixFilters, runMixEditSync, runMixSessionEnd, truncateMixAfterTurn } from "@/lib/mixology/engine";
+import { continueMix, editMixTurn, generateMixReply, canReplayMixFrom, limitMixTurns, MIX_STORE_SNAPSHOT_TURNS, mixTurnRawText, recordMixPanelStore, refreshMixOpening, regenerateMixTail, rerollMixReply, rerunMixFilters, runMixEditSync, runMixSessionEnd, setMixTurnSummary, truncateMixAfterTurn } from "@/lib/mixology/engine";
+import { extractMixSummary, listMixSummaryRows, stripMixSummary, stripMixSummaryStreaming } from "@/lib/mixology/summary";
 import { findMixConnector, getMixMaterial, getMixSession, isMixBuiltinId, listMixPickables, MIX_CABINET_UPDATED_EVENT, resolveMixRecipeMaterials, saveMixMaterial, saveMixSession } from "@/lib/mixology/storage";
 import { applyMixMacros, MIX_DEFAULT_USER_NAME } from "@/lib/mixology/assembler";
 import { buildMixConditionContext, pickActiveMixMaterials } from "@/lib/mixology/state";
@@ -54,7 +55,11 @@ function AssistantTurn({ turn, ticketFrames, encoreFrames, filterRules, state, d
     // 展示顺序：状态栏在正文前、小剧场在正文后（与模型的输出顺序一致，无需重排）；
     // 一轮多块时依次上下排开，各块各自的皮各渲染各的
     // 滤网「仅显示」模式在这里生效：存储不动，渲染前替换，历史消息也即时生效
-    const shownText = applyMixFilterRules(turn.text, filterRules, "display");
+    const filtered = applyMixFilterRules(turn.text, filterRules, "display");
+    // 剧情摘要：滤网没把它画进状态栏的话，从正文里拿出来，在这一轮末尾画成折叠条
+    const hasSummary = filtered.includes("<summary>");
+    const summary = hasSummary ? extractMixSummary(filtered) : "";
+    const shownText = hasSummary ? stripMixSummary(filtered) : filtered;
     return (
         <>
             {ticketFrames.map((frame) => (
@@ -68,6 +73,12 @@ function AssistantTurn({ turn, ticketFrames, encoreFrames, filterRules, state, d
                     <MixTicketFrame html={frame.html} raw={frame.raw} state={state} />
                 </div>
             ))}
+            {summary ? (
+                <details className="mix-summary-fold">
+                    <summary>剧情摘要</summary>
+                    <div className="mix-summary-fold-body">{summary}</div>
+                </details>
+            ) : null}
         </>
     );
 }
@@ -356,6 +367,19 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
         const next: MixSession = { ...current };
         if (limit && limit > 0) next.historyLimit = Math.floor(limit);
         else delete next.historyLimit;
+        saveMixSession(next);
+        setSession(getMixSession(sessionId));
+    }, [sessionId]);
+
+    /** 剧情摘要：开关随对局保存；摘要列表里可以逐轮改、给没写的补一条 */
+    const [summaryOpen, setSummaryOpen] = useState(false);
+    const [summaryEdit, setSummaryEdit] = useState<{ id: string; draft: string } | null>(null);
+    const setSummaryMemory = useCallback((on: boolean) => {
+        const current = getMixSession(sessionId);
+        if (!current) return;
+        const next: MixSession = { ...current };
+        if (on) next.summaryMemory = true;
+        else delete next.summaryMemory;
         saveMixSession(next);
         setSession(getMixSession(sessionId));
     }, [sessionId]);
@@ -1202,7 +1226,9 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                 })}
                 {busy ? (() => {
                     // 流式过程中同样过一遍「仅显示」滤网，写出来的样子和落库后一致
-                    const shown = applyMixFilterRules(mixStreamText(live), assets.filterRules, "display");
+                    const streamed = applyMixFilterRules(mixStreamText(live), assets.filterRules, "display");
+                    // 写到末尾的剧情摘要先不露出来，落库后再画成折叠条
+                    const shown = streamed.includes("<summary>") ? stripMixSummaryStreaming(streamed) : streamed;
                     return shown ? (
                         <div className="mix-live-turn">
                             <MixProseView text={shown} streaming />
@@ -1408,7 +1434,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                                     data-on={session.historyLimit || histOpen ? "true" : undefined}
                                     onClick={() => setHistOpen((v) => !v)}
                                 >
-                                    {session.historyLimit ? `回传近 ${session.historyLimit} 轮` : "回传全部历史"}
+                                    {session.historyLimit ? `回传近 ${session.historyLimit} 轮${session.summaryMemory ? " · 摘要" : ""}` : "回传全部历史"}
                                 </button>
                                 {mixSlotEntries(session.recipe.slots, "filter").length ? (
                                     <button type="button" className="mix-dock-chip" disabled={busy} onClick={() => setConfirm({ type: "refilter" })}>
@@ -1421,7 +1447,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                                     <span>回传轮数</span>
                                     <input
                                         type="range"
-                                        min={2}
+                                        min={1}
                                         max={60}
                                         step={1}
                                         value={session.historyLimit ?? 60}
@@ -1429,6 +1455,16 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                                     />
                                     <b>{session.historyLimit ?? "不限"}</b>
                                     <button type="button" className="mix-dock-chip" onClick={() => setHistoryLimit(undefined)}>不限</button>
+                                </div>
+                            ) : null}
+                            {histOpen ? (
+                                <div className="mix-histlimit">
+                                    <span>剧情摘要</span>
+                                    <em className="mix-histlimit-note">更早的轮只发摘要</em>
+                                    <button type="button" className="mix-dock-chip" onClick={() => { setRecipeOpen(false); setSummaryOpen(true); }}>查看</button>
+                                    <button type="button" className="mix-dock-chip" data-on={session.summaryMemory ? "true" : undefined} onClick={() => setSummaryMemory(!session.summaryMemory)}>
+                                        {session.summaryMemory ? "已开" : "关"}
+                                    </button>
                                 </div>
                             ) : null}
                             <div className="mix-bar-hint">左右滑动切换槽位 · 点击槽位整理材料、顺序与生效条件</div>
@@ -1568,6 +1604,72 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                     </div>
                 </div>
             ) : null}
+
+            {/* 剧情摘要：这一局每条 AI 回复一行，点开就地改；改的是那一轮正文里的 <summary> */}
+            {summaryOpen ? (() => {
+                const rows = listMixSummaryRows(session.turns, limitMixTurns(session.turns, session.historyLimit));
+                const close = () => { setSummaryOpen(false); setSummaryEdit(null); };
+                const saveSummary = () => {
+                    if (!summaryEdit) return;
+                    try {
+                        setSession(setMixTurnSummary(sessionId, summaryEdit.id, summaryEdit.draft));
+                        setSummaryEdit(null);
+                    } catch (err) {
+                        onToast(err instanceof Error ? err.message : "保存失败。");
+                    }
+                };
+                return (
+                    <div className="mix-sheet-mask" onClick={close}>
+                        <div className="mix-sheet" onClick={(e) => e.stopPropagation()}>
+                            <div className="mix-sheet-head">
+                                <div className="mix-sheet-title">剧情摘要</div>
+                                <button type="button" className="mix-icon-btn" onClick={close} aria-label="关闭"><X size={18} /></button>
+                            </div>
+                            <div className="mix-sheet-body">
+                                <div className="mix-struct-note">
+                                    {!session.summaryMemory ? "还没开：修改方案 → 回传 → 剧情摘要。"
+                                        : session.historyLimit ? `最近 ${session.historyLimit} 轮发原文，更早的只发摘要。`
+                                        : "现在回传全部历史，摘要先存着。"}
+                                </div>
+                                <div className="mix-summary-list">
+                                    {rows.map((row) => (
+                                        <div className="mix-summary-row" key={row.turnId} data-window={row.inWindow ? "true" : undefined}>
+                                            <div className="mix-summary-row-head">
+                                                <span>{row.label}</span>
+                                                <i>{row.inWindow ? "发原文" : row.summary ? "发摘要" : "不发"}</i>
+                                            </div>
+                                            {summaryEdit?.id === row.turnId ? (
+                                                <>
+                                                    <textarea
+                                                        className="mix-textarea mix-summary-input"
+                                                        value={summaryEdit.draft}
+                                                        autoFocus
+                                                        onChange={(e) => setSummaryEdit({ id: row.turnId, draft: e.target.value })}
+                                                    />
+                                                    <div className="mix-turn-edit-actions">
+                                                        <button type="button" className="mix-dock-chip" onClick={() => setSummaryEdit(null)}>取消</button>
+                                                        <button type="button" className="mix-dock-chip" data-on="true" onClick={saveSummary}>保存</button>
+                                                    </div>
+                                                </>
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    className="mix-summary-row-text"
+                                                    data-empty={row.summary ? undefined : "true"}
+                                                    disabled={busy}
+                                                    onClick={() => setSummaryEdit({ id: row.turnId, draft: row.summary })}
+                                                >
+                                                    {row.summary || "没有摘要，点这里补一条"}
+                                                </button>
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                );
+            })() : null}
 
             {/* 局内材料编辑/新建：复用酒柜的创建弹窗。保存逻辑与酒柜同款——
                 保留云端发布关联、机括改完收掉旧沙盒；从「+」新建的顺手放进那一格 */}

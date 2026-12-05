@@ -167,6 +167,7 @@ const PRIMARY_DATA_MODULES: DataModuleDefinition[] = [
           "chat-app-custom-css",
           "music-custom-css",
           "calendar-custom-css",
+          "mixology-custom-css",
           "moments_cover_asset_v1",
           "moments_cover_asset_id",
           "moments_signature",

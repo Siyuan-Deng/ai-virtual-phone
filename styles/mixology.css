@@ -2963,12 +2963,12 @@
     padding-right: 4px;
 }
 
-/* 回传轮数调节行 */
+/* 回传轮数调节行：和上面那排 chip、彼此之间都留出空隙，不黏在一起 */
 .mix-histlimit {
     display: flex;
     align-items: center;
     gap: 10px;
-    margin: -2px 0 10px;
+    margin: 10px 0 0;
     padding: 9px 12px;
     border-radius: 12px;
     background: rgba(255, 255, 255, 0.04);
@@ -2991,6 +2991,155 @@
 .mix-histlimit .mix-dock-chip {
     flex: 0 0 auto;
     padding: 5px 12px;
+}
+
+.mix-histlimit + .mix-histlimit {
+    margin-top: 8px;
+}
+
+.mix-histlimit + .mix-bar-hint {
+    margin-top: 12px;
+}
+
+/* 界面 CSS 编辑面板 */
+.mix-app-css-sides {
+    margin: 10px 0 8px;
+}
+
+.mix-app-css-input {
+    min-height: 260px;
+    white-space: pre;
+    overflow-x: auto;
+}
+
+.mix-app-css-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.mix-app-css-gap {
+    flex: 1;
+}
+
+/* 剧情摘要那一行：说明字占住中间，把两颗 chip 推到右边 */
+.mix-histlimit-note {
+    flex: 1;
+    min-width: 0;
+    font-style: normal;
+    color: var(--mix-faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* 剧情摘要列表：每条 AI 回复一行，点文字就地改 */
+.mix-summary-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.mix-summary-row {
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.04);
+}
+
+.mix-summary-row-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 4px;
+    font-size: 12px;
+}
+
+.mix-summary-row-head span {
+    color: var(--mix-text);
+    font-weight: 600;
+}
+
+.mix-summary-row-head i {
+    font-style: normal;
+    font-size: 11px;
+    color: var(--mix-faint);
+}
+
+.mix-summary-row[data-window="true"] .mix-summary-row-head i {
+    color: var(--mix-violet);
+}
+
+.mix-summary-row-text {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: none;
+    background: transparent;
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.65;
+    text-align: left;
+    white-space: pre-wrap;
+    color: var(--mix-prose);
+    cursor: pointer;
+}
+
+.mix-summary-row-text[data-empty="true"] {
+    color: var(--mix-faint);
+}
+
+.mix-summary-input {
+    min-height: 72px;
+}
+
+/* 正文末尾的剧情摘要折叠条：滤网没把摘要画进状态栏时才出现 */
+.mix-summary-fold {
+    margin: 2px 0 14px;
+    font-size: 12px;
+    color: var(--mix-dim);
+}
+
+.mix-summary-fold > summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    list-style: none;
+    letter-spacing: 0.08em;
+    cursor: pointer;
+}
+
+.mix-summary-fold > summary::-webkit-details-marker {
+    display: none;
+}
+
+.mix-summary-fold > summary::before {
+    content: "+";
+    width: 10px;
+    text-align: center;
+}
+
+.mix-summary-fold[open] > summary::before {
+    content: "–";
+}
+
+.mix-summary-fold > summary::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--mix-line);
+}
+
+.mix-summary-fold-body {
+    margin-top: 8px;
+    padding-left: 10px;
+    border-left: 2px solid var(--mix-line);
+    font-size: 13px;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    color: var(--mix-prose);
 }
 
 .mix-dock-chip {
