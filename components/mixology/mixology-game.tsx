@@ -1462,8 +1462,17 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                                     <span>剧情摘要</span>
                                     <em className="mix-histlimit-note">更早的轮只发摘要</em>
                                     <button type="button" className="mix-dock-chip" onClick={() => { setRecipeOpen(false); setSummaryOpen(true); }}>查看</button>
-                                    <button type="button" className="mix-dock-chip" data-on={session.summaryMemory ? "true" : undefined} onClick={() => setSummaryMemory(!session.summaryMemory)}>
-                                        {session.summaryMemory ? "已开" : "关"}
+                                    {/* 开关样式：文字按钮写「关」会被看成「点了关掉」，滑块一眼看得出是开着还是关着 */}
+                                    <button
+                                        type="button"
+                                        role="switch"
+                                        aria-checked={Boolean(session.summaryMemory)}
+                                        aria-label="剧情摘要"
+                                        className="mix-switch"
+                                        data-on={session.summaryMemory ? "true" : undefined}
+                                        onClick={() => setSummaryMemory(!session.summaryMemory)}
+                                    >
+                                        <span />
                                     </button>
                                 </div>
                             ) : null}
