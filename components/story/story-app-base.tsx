@@ -380,6 +380,7 @@ const StoryComposer = memo(function StoryComposer({
   onSendInstruction,
   showThoughtButton,
   thoughtLabel,
+  thoughtRequest,
 }: {
   characterName: string;
   isGenerating: boolean;
@@ -397,6 +398,8 @@ const StoryComposer = memo(function StoryComposer({
   /** 「想法」按钮：正篇才有，番外没有 */
   showThoughtButton: boolean;
   thoughtLabel: string;
+  /** 点了正文里自己的头像：每点一次数字加一 */
+  thoughtRequest: number | null;
 }) {
   const [draft, setDraft] = useState("");
   const [commandMode, setCommandMode] = useState(false);
@@ -407,6 +410,27 @@ const StoryComposer = memo(function StoryComposer({
   const inThought = thoughtMode && showThoughtButton && !inCommand;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const lastAppendIdRef = useRef<number | null>(null);
+  const thoughtInputRef = useRef<HTMLTextAreaElement | null>(null);
+  // 刚挂上的时候不算点过（换会话重新挂上时，上一次的点击不重放）
+  const lastThoughtRequestRef = useRef<number | null>(thoughtRequest);
+
+  // 点正文里自己的头像：没开就打开「想法」；开着还没写字就收起；写了字就只把光标放回想法那一行
+  useEffect(() => {
+    if (thoughtRequest === null || thoughtRequest === lastThoughtRequestRef.current) return;
+    lastThoughtRequestRef.current = thoughtRequest;
+    if (!showThoughtButton) return;
+    if (inThought) {
+      if (thoughtDraft.trim()) {
+        requestAnimationFrame(() => thoughtInputRef.current?.focus());
+      } else {
+        setThoughtMode(false);
+        setThoughtDraft("");
+      }
+      return;
+    }
+    setCommandMode(false);
+    setThoughtMode(true);
+  }, [thoughtRequest, showThoughtButton, inThought, thoughtDraft]);
 
   useEffect(() => {
     if (!appendRequest || appendRequest.id === lastAppendIdRef.current) return;
@@ -478,6 +502,7 @@ const StoryComposer = memo(function StoryComposer({
         <div className="story-command-strip story-thought-strip">
           <span className="story-command-strip-title">{thoughtLabel}</span>
           <textarea
+            ref={thoughtInputRef}
             className="story-thought-input"
             rows={1}
             autoFocus
@@ -592,6 +617,8 @@ export function StoryApp({ onClose, onNotice }: StoryAppProps) {
   const [commandButtonVisible, setCommandButtonVisible] = useState(true);
   // {{user}}思维链（侧栏开关，默认关）：关着不显示「想法」，请求里也不带
   const [userThoughtEnabled, setUserThoughtEnabled] = useState(false);
+  // 点正文里自己的头像 = 打开/收起输入栏的「想法」（交给输入栏自己处理）
+  const [thoughtRequest, setThoughtRequest] = useState<number | null>(null);
   // 顶部阅读卡的引言：点一下就地编辑
   const [editingQuote, setEditingQuote] = useState(false);
   const quoteCancelRef = useRef(false);
@@ -2175,7 +2202,14 @@ export function StoryApp({ onClose, onNotice }: StoryAppProps) {
                     >
                       {message.role !== "system" && !extraOrder ? (
                         <div className="story-msg-head">
-                          <div className="story-avatar-wrap">
+                          <div
+                            className="story-avatar-wrap"
+                            {...(message.role === "user" && userThoughtEnabled && !isExtra ? { "data-thought-entry": "" } : {})}
+                            onClick={message.role === "user" && userThoughtEnabled && !isExtra ? (event) => {
+                              event.stopPropagation();
+                              setThoughtRequest((count) => (count ?? 0) + 1);
+                            } : undefined}
+                          >
                             <Avatar src={avatarUrl} name={speakerName} size="md" />
                           </div>
                           <div className="story-msg-meta">
@@ -2338,6 +2372,7 @@ export function StoryApp({ onClose, onNotice }: StoryAppProps) {
         quickCommands={quickCommands}
         onSendInstruction={(text) => { void handleSend(text, undefined, true); }}
         showThoughtButton={!isExtra && userThoughtEnabled}
+        thoughtRequest={thoughtRequest}
         thoughtLabel={storyThoughtLabel}
       />
 
