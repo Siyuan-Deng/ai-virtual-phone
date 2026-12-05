@@ -6827,6 +6827,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                             }`}
                                         {...(activeMessageId === msg.id ? { "data-active": "" } : {})}
                                         {...(msg.fanwai ? { "data-fanwai": "", "data-chat-round": "" } : {})}
+                                        // 美化主题按种类给系统提示换图标用（回应、拍一拍……）
+                                        {...(msg.mediaType ? { "data-media-type": msg.mediaType } : {})}
                                     >
                                         {isSystemInstruction ? (
                                             <SystemInstructionCard
