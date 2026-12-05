@@ -5483,6 +5483,39 @@
   font-weight: 600;
   color: var(--c-text);
 }
+/* 刚贴上：这一排从 0 撑开，小方框淡入，里面的表情晚一点弹出来 */
+.chat-reactions[data-fresh] {
+  animation: chatReactionRowIn 0.24s ease-out both;
+}
+.chat-reaction-chip[data-fresh] {
+  transform-origin: left center;
+  animation: chatReactionChipIn 0.22s ease-out both;
+}
+.chat-reaction-emoji {
+  display: inline-block;
+}
+.chat-reaction-chip[data-fresh] .chat-reaction-emoji {
+  animation: chatReactionEmojiIn 0.38s cubic-bezier(0.3, 1.4, 0.5, 1) 0.08s both;
+}
+@keyframes chatReactionRowIn {
+  from { max-height: 0; margin-top: 0; }
+  to { max-height: 60px; margin-top: 5px; }
+}
+@keyframes chatReactionChipIn {
+  from { opacity: 0; transform: translateY(-4px) scale(0.7); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes chatReactionEmojiIn {
+  from { opacity: 0; transform: scale(0.2); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-reactions[data-fresh],
+  .chat-reaction-chip[data-fresh],
+  .chat-reaction-chip[data-fresh] .chat-reaction-emoji {
+    animation: none;
+  }
+}
 /* 双击角色消息：气泡右边竖着三个快捷表情 */
 .chat-reaction-picker {
   position: absolute;
@@ -5509,8 +5542,10 @@
 }
 .chat-reaction-picker-btn:nth-child(2) { animation-delay: 0.03s; }
 .chat-reaction-picker-btn:nth-child(3) { animation-delay: 0.06s; }
+/* 已经贴了的那个：底色变浅灰（往文字色混一点，夜间主题下是变亮） */
 .chat-reaction-picker-btn[data-selected] {
-  box-shadow: 0 0 0 2px var(--c-icon-active), 0 3px 10px rgba(0, 0, 0, 0.13);
+  background: #e4e4e8;
+  background: color-mix(in srgb, var(--c-bubble-other, #fff) 80%, var(--c-text, #000));
 }
 @keyframes chatReactionPop {
   from { transform: scale(0.6); opacity: 0; }

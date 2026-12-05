@@ -1522,6 +1522,33 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const quickReactions = getQuickReactions(session);
     const showReactionCount = session.showReactionCount === true;
     const reactionChips = useMemo(() => collectReactionChips(messages), [messages]);
+    // 刚贴上的小方框带一下出现动画：只算贴在「本来就在屏幕上的消息」上的新表情，
+    // 打开聊天、往上翻出旧记录、编辑后整批换 id 这些都不动
+    // key：「消息id|表情」是一个小方框，「消息id」是这条下面那一排
+    const chipSeenRef = useRef<{ ids: Set<string>; keys: Set<string> }>({ ids: new Set(), keys: new Set() });
+    const freshChipAtRef = useRef<Map<string, number>>(new Map());
+    useMemo(() => {
+        const prev = chipSeenRef.current;
+        const now = Date.now();
+        const keys = new Set<string>();
+        for (const [id, chips] of reactionChips) {
+            keys.add(id);
+            if (!prev.keys.has(id) && prev.ids.has(id)) freshChipAtRef.current.set(id, now);
+            for (const chip of chips) {
+                const key = `${id}|${stripEmojiVariation(chip.emoji)}`;
+                keys.add(key);
+                if (!prev.keys.has(key) && prev.ids.has(id)) freshChipAtRef.current.set(key, now);
+            }
+        }
+        for (const [key, at] of freshChipAtRef.current) {
+            if (now - at > 2000) freshChipAtRef.current.delete(key);
+        }
+        chipSeenRef.current = { ids: new Set(messages.map(m => m.id)), keys };
+    }, [reactionChips, messages]);
+    const isFreshChip = (key: string) => {
+        const at = freshChipAtRef.current.get(key);
+        return at !== undefined && Date.now() - at < 1200;
+    };
     /** {{user}} 给角色的某条消息贴表情；再点同一个 = 取消 */
     const selectUserReaction = (messageId: string, emoji: string) => {
         const current = messages.find(m => m.id === messageId)?.userReaction;
@@ -7015,11 +7042,12 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                         {(() => {
                                             const chips = reactionChips.get(msg.id);
                                             if (!chips) return null;
+                                            // 这一排是新出来的：高度也慢慢撑开，下面的消息不会一下子跳
                                             return (
-                                                <div className="chat-reactions">
+                                                <div className="chat-reactions" {...(isFreshChip(msg.id) ? { "data-fresh": "" } : {})}>
                                                     {chips.map(chip => (
-                                                        <span key={chip.emoji} className="chat-reaction-chip">
-                                                            <EmojiGlyph emoji={chip.emoji} />
+                                                        <span key={chip.emoji} className="chat-reaction-chip" {...(isFreshChip(`${msg.id}|${stripEmojiVariation(chip.emoji)}`) ? { "data-fresh": "" } : {})}>
+                                                            <span className="chat-reaction-emoji"><EmojiGlyph emoji={chip.emoji} /></span>
                                                             {showReactionCount && <span className="chat-reaction-count">{chip.count}</span>}
                                                         </span>
                                                     ))}
