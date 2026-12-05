@@ -2120,9 +2120,48 @@ export function replaceMessageWithParts(
         newMsgs.push(newMsg);
     }
 
+    carryUserReactions([original], newMsgs);
     reindexSessionMessageOrders(original.sessionId);
     const newIds = new Set(newMsgs.map(msg => msg.id));
     return getSortedSessionMessages(original.sessionId).filter(msg => newIds.has(msg.id));
+}
+
+/** 能贴表情的角色消息（双击能弹出来的那种气泡）；拍一拍 / 回应 / 领取这类系统小字、工具调用、只驮面板的空消息都不算 */
+const NON_REACTABLE_MEDIA = new Set([
+    "poke", "reaction", "tool_call", "tool_result", "tool_notice", "group_admin_notice",
+    "accept_red_packet", "decline_red_packet", "accept_transfer", "decline_transfer", "accept_payment_request", "decline_payment_request",
+]);
+function isReactableAssistantBubble(msg: ChatMessage): boolean {
+    if (msg.role !== "assistant" || isCalendarChangeNotice(msg)) return false;
+    if (msg.mediaType) return !NON_REACTABLE_MEDIA.has(msg.mediaType);
+    return msg.content.trim().length > 0;
+}
+function reactionMatchText(msg: ChatMessage): string {
+    return (msg.content || String(msg.mediaData?.label ?? "")).replace(/\s+/g, "");
+}
+
+/**
+ * 编辑 / 重新解析时整批消息换了新 id：{{user}} 贴过的表情跟着搬过去（直接改 newMessages 里的对象，调用方随后写库）。
+ * 同一个角色的消息里，先找文字一样的那条；找不到就按「第几条气泡」对上，编辑后条数少了就落在最后一条
+ * （最后一条已经有搬过去的表情了就不贴）。
+ */
+function carryUserReactions(oldMessages: readonly ChatMessage[], newMessages: ChatMessage[]): void {
+    const reacted = oldMessages.filter(m => m.userReaction && isReactableAssistantBubble(m));
+    if (reacted.length === 0) return;
+    const taken = new Set<string>();
+    for (const old of reacted) {
+        const sender = old.senderCharacterId || "";
+        const oldBubbles = oldMessages.filter(m => isReactableAssistantBubble(m) && (m.senderCharacterId || "") === sender);
+        const newBubbles = newMessages.filter(m => isReactableAssistantBubble(m) && (m.senderCharacterId || "") === sender);
+        if (newBubbles.length === 0) continue;
+        const text = reactionMatchText(old);
+        const target = (text ? newBubbles.find(m => !taken.has(m.id) && reactionMatchText(m) === text) : undefined)
+            ?? newBubbles[Math.min(Math.max(oldBubbles.indexOf(old), 0), newBubbles.length - 1)];
+        // 那个位置已经有别的表情搬过去了 = 原来那条被合并 / 删掉了，就不贴到别的消息上
+        if (!target || taken.has(target.id)) continue;
+        target.userReaction = old.userReaction;
+        taken.add(target.id);
+    }
 }
 
 export function replaceResponseBatchWithParts(
@@ -2228,6 +2267,7 @@ export function replaceResponseBatchWithParts(
         }
         : undefined;
     const newMessages = toolCallMessage ? [...sequenced, toolCallMessage] : sequenced;
+    carryUserReactions(batchMessages, newMessages);
 
     _messagesCache.splice(insertIdx, 0, ...newMessages);
     dbPutMessages(newMessages);
@@ -2328,6 +2368,7 @@ export function replaceGroupResponseRound(
         senderCharacterId: msg.senderCharacterId,
         senderName: msg.senderName,
     }));
+    carryUserReactions(roundMessages, newMessages);
 
     _messagesCache.splice(insertIdx, 0, ...newMessages);
     dbPutMessages(newMessages);
