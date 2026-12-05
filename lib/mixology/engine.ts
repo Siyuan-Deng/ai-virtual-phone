@@ -9,8 +9,9 @@ import { collectPresetInstructions, type LLMMessage, type PresetInstructionBlock
 import { loadApiConfigs, loadBindingConfig, loadPresets } from "../settings-storage";
 import type { ApiConfig, PresetConfig } from "../settings-types";
 import type { MixHookSection } from "./mechanism-protocol";
-import { assembleMixPrompt, MIX_DEFAULT_USER_NAME, MIX_ENCORE_CLOSE, MIX_ENCORE_OPEN, MIX_TICKET_CLOSE, MIX_TICKET_OPEN, mixNamedOpen, type MixAssembledPrompt } from "./assembler";
+import { applyMixMacros, assembleMixPrompt, MIX_DEFAULT_USER_NAME, MIX_ENCORE_CLOSE, MIX_ENCORE_OPEN, MIX_TICKET_CLOSE, MIX_TICKET_OPEN, mixNamedOpen, type MixAssembledPrompt } from "./assembler";
 import { applyMixFilterRules, extractMixBlocks, type MixExtractedBlock } from "./prose";
+import { buildMixRecap, MIX_SUMMARY_RULE, replaceMixSummary } from "./summary";
 import {
     getMixMaterial,
     getMixSession,
@@ -190,6 +191,16 @@ function buildMixMessages(
         { role: "system", content: assembled.system, _debugMeta: { marker: "mixology_system" } },
     ];
     const turns = limitMixTurns(session.turns, session.historyLimit);
+    // 剧情摘要：回传窗口之外的轮只发摘要，合成一条前情提要接在系统提示词后面
+    // 摘要可能是手写的，{{char}}/{{user}} 照系统提示词的规矩换成名字
+    const recap = session.summaryMemory ? buildMixRecap(session.turns, turns) : "";
+    if (recap) {
+        messages.push({
+            role: "system",
+            content: applyMixMacros(recap, session.charName, session.userName || MIX_DEFAULT_USER_NAME, session.state),
+            _debugMeta: { marker: "mixology_recap" },
+        });
+    }
     let lastAssistantIdx = -1;
     for (let i = turns.length - 1; i >= 0; i -= 1) {
         if (turns[i].role === "assistant") { lastAssistantIdx = i; break; }
@@ -217,6 +228,10 @@ function buildMixMessages(
             content: assembled.postHistory,
             _debugMeta: { marker: "mixology_strength" },
         });
+    }
+    // 剧情摘要的书写要求放在苦精后面：紧挨着生成，每轮都不容易漏
+    if (session.summaryMemory) {
+        messages.push({ role: "system", content: MIX_SUMMARY_RULE, _debugMeta: { marker: "mixology_summary_rule" } });
     }
     // 预设里排在聊天记录后面的条目（破限之类）放在苦精之后，和酒馆里破限压在最后一样
     messages.push(...(preset?.after ?? []));
@@ -925,6 +940,26 @@ export function editMixTurn(sessionId: string, turnId: string, newText: string):
     // 它们的记住的值与机括存储都是从这一轮累积算出来的，重算不了就只能作废。
     const later = canReplayMixFrom(current, idx) ? current.turns.slice(idx + 1) : [];
     const updated = withRolledBackState(current, [...kept, edited, ...later]);
+    saveMixSession(updated);
+    return updated;
+}
+
+/**
+ * 只改某一轮的剧情摘要（摘要列表里手改）：换掉正文与原始输出里的那段 <summary>，
+ * 别的一概不动——不重跑滤网、机括、状态栏，也不碰后面的轮。
+ */
+export function setMixTurnSummary(sessionId: string, turnId: string, summary: string): MixSession {
+    const current = getMixSession(sessionId);
+    if (!current) throw new ChatEngineError("对局不存在。");
+    const idx = current.turns.findIndex((t) => t.id === turnId && t.role === "assistant");
+    if (idx < 0) throw new ChatEngineError("消息不存在。");
+    const turn = current.turns[idx];
+    const edited: MixTurn = {
+        ...turn,
+        text: replaceMixSummary(turn.text, summary),
+        ...(turn.rawText !== undefined ? { rawText: replaceMixSummary(turn.rawText, summary) } : {}),
+    };
+    const updated: MixSession = { ...current, turns: current.turns.map((t, i) => (i === idx ? edited : t)) };
     saveMixSession(updated);
     return updated;
 }

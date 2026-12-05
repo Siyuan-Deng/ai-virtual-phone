@@ -197,6 +197,17 @@ export function saveMixMaterial(material: MixMaterial): void {
 }
 
 /**
+ * 别人的作品再次导入/入柜、要覆盖柜里同一件时用：玩家自己配过的封面留着，
+ * 新来的这份没带封面也沿用柜里那张——内容跟作者走，封面是玩家自己的。
+ */
+export function withKeptMixCover<T extends MixMaterial>(material: T): T {
+    const existing = getMixMaterial(material.id);
+    if (!existing?.cover) return material;
+    if (existing.localCover) return { ...material, cover: existing.cover, localCover: true };
+    return material.cover ? material : { ...material, cover: existing.cover };
+}
+
+/**
  * 云端同步成功后的记账：写 publishedId 并把 publishedAt 对齐当前 updatedAt。
  * 不能走 saveMixMaterial（它会重打 updatedAt，材料就永远显示"有未上架修改"）。
  */

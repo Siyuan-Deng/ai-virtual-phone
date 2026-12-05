@@ -17,6 +17,7 @@ import { loadBindingConfig, loadRegexes, resolveBinding } from "@/lib/settings-s
 import { getStatusRegionConfig, STATUS_REGION_SCHEME_TARGET } from "@/lib/chat-status-region";
 import { loadMascotSettings } from "@/lib/mascot-settings";
 import { loadReadingCustomCss } from "@/lib/reading-custom-css";
+import { loadMixAppCss, MIX_APP_CSS_SCHEME_TARGET } from "@/lib/mixology/app-css";
 import { readThemeProfile } from "@/lib/theme-storage";
 import { CALENDAR_THEMES } from "@/lib/calendar-storage";
 import { kvGet } from "@/lib/kv-db";
@@ -98,6 +99,7 @@ function buildAppSections(): SlotSection[] {
         { key: nightSlotKeys.calendar, label: "日历 CSS", kind: "css", schemeTarget: "calendar", dayValue: () => kvGet("calendar-custom-css") || "" },
         { key: nightSlotKeys.music, label: "音乐 CSS", kind: "css", schemeTarget: "music", dayValue: () => kvGet("music-custom-css") || "" },
         { key: nightSlotKeys.reading, label: "阅读 CSS", kind: "css", schemeTarget: "reading", dayValue: () => loadReadingCustomCss() },
+        { key: nightSlotKeys.mixology, label: "独家特调 CSS", kind: "css", schemeTarget: MIX_APP_CSS_SCHEME_TARGET, dayValue: () => loadMixAppCss() },
         { key: nightSlotKeys.mascot, label: "小卷聊天 CSS", kind: "css", schemeTarget: "chat_session", dayValue: () => loadMascotSettings().chatCustomCSS || "" },
     ];
     return [

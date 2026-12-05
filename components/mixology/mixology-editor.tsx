@@ -124,7 +124,7 @@ const TEXT_FIELD_COPY: Record<"preface" | "base" | "flavor" | "glass" | "strengt
 };
 
 /** 封面统一压到 900px 内的 JPEG dataURL，避免 kv 被大图撑爆 */
-async function readCoverFile(file: File): Promise<string> {
+export async function readCoverFile(file: File): Promise<string> {
     const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result));

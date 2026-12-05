@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-    Archive, ChevronLeft, Copy, Download, GlassWater, ImageDown, Martini, MoreHorizontal, Pencil, Play, Plug, Plus, RefreshCw, Share2, SlidersHorizontal, Trash2, Upload, Users, Wine, X } from "lucide-react";
+    Archive, ChevronLeft, Copy, Download, GlassWater, ImageDown, ImagePlus, Martini, MoreHorizontal, Palette, Pencil, Play, Plug, Plus, RefreshCw, Share2, SlidersHorizontal, Trash2, Upload, Users, Wine, X } from "lucide-react";
 import {
     clearMixMaterialPublished,
     clearMixRecipePublished,
@@ -51,7 +51,11 @@ import {
 import { fetchCurrentAccount } from "@/lib/account-client";
 import { MixHallGoneError, shareHallMaterial, shareHallRecipe, updateHallMaterial, updateHallRecipe } from "@/lib/mixology/hall-client";
 import { exportMixMaterial, exportMixMaterialPng, exportMixRecipeFile, importMixRecipePack, mixTrustedMechanismNames, parseMixMaterialsFromJson, parseMixMaterialsFromPng, parseMixRecipeFile } from "@/lib/mixology/transfer";
-import { MixMaterialEditor } from "./mixology-editor";
+import { MixMaterialEditor, readCoverFile } from "./mixology-editor";
+import { MixAppCssSheet } from "./app-css-sheet";
+import { SessionCustomCSS } from "@/components/ui/session-custom-css";
+import { nightSlotKeys } from "@/lib/night-mode";
+import { loadMixAppCss, MIX_APP_CSS_EVENT } from "@/lib/mixology/app-css";
 import { MixMatAutoCover, mixMatHasAutoCover } from "./mixology-preview";
 import { MixologyGame } from "./mixology-game";
 import { CommentThread, MixologyHall } from "./mixology-hall";
@@ -113,6 +117,16 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
     const [profileAvatar, setProfileAvatar] = useState("");
     const avatarFileRef = useRef<HTMLInputElement | null>(null);
     const [detail, setDetail] = useState<MixMaterial | null>(null);
+    // 导入的角色卡内容改不了，封面可以自己配一张（列表、对局背景都用它）
+    const detailCoverRef = useRef<HTMLInputElement | null>(null);
+    // 整个 App 的界面 CSS（日间一份，夜间搭配另配）；编辑面板在吧台/对局等页的右上角
+    const [appCss, setAppCss] = useState(() => loadMixAppCss());
+    const [cssOpen, setCssOpen] = useState(false);
+    useEffect(() => {
+        const onChange = (e: Event) => setAppCss(String((e as CustomEvent).detail ?? ""));
+        window.addEventListener(MIX_APP_CSS_EVENT, onChange);
+        return () => window.removeEventListener(MIX_APP_CSS_EVENT, onChange);
+    }, []);
     const [editor, setEditor] = useState<{ kind: MixMaterialKind; initial?: MixMaterial } | null>(null);
     const [barTab, setBarTab] = useState<"create" | "mine">("create");
     const [recipeMenu, setRecipeMenu] = useState<MixRecipe | null>(null);
@@ -565,6 +579,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
     if (playing) {
         return (
             <div className="mixology-app">
+                <SessionCustomCSS css={appCss} scope=".mixology-app" nightKey={nightSlotKeys.mixology} />
                 <MixologyGame
                     sessionId={playing}
                     onBack={() => { setPlaying(null); refresh(); }}
@@ -598,9 +613,14 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
 
     return (
         <div className="mixology-app">
+            <SessionCustomCSS css={appCss} scope=".mixology-app" nightKey={nightSlotKeys.mixology} />
             <div className="mix-header">
                 <button type="button" className="mix-icon-btn" onClick={onClose} aria-label="关闭"><ChevronLeft size={20} /></button>
                 <div className="mix-header-title">独家<em>特调</em></div>
+                {/* 酒柜页头部已经挤满（资料/连接器/导入），界面 CSS 入口放在其余各页 */}
+                {tab !== "cabinet" ? (
+                    <button type="button" className="mix-icon-btn mix-header-css" onClick={() => setCssOpen(true)} aria-label="界面 CSS" title="界面 CSS：自定义独家特调的样式"><Palette size={17} /></button>
+                ) : null}
                 {tab === "cabinet" ? (
                     <>
                         <button
@@ -1064,6 +1084,39 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                     <button type="button" className="mix-icon-btn" onClick={() => { setEditor({ kind: detail.kind, initial: detail }); setDetail(null); }} aria-label="编辑"><Pencil size={16} /></button>
                                 </>
                             ) : null}
+                            {detail.imported && detail.kind === "character" ? (
+                                <>
+                                    <button
+                                        type="button"
+                                        className="mix-icon-btn"
+                                        onClick={() => detailCoverRef.current?.click()}
+                                        aria-label={detail.cover ? "换封面" : "加封面"}
+                                        title={detail.cover ? "换封面（只改你这里，内容仍然改不了）" : "加封面（只改你这里，内容仍然改不了）"}
+                                    >
+                                        <ImagePlus size={16} />
+                                    </button>
+                                    <input
+                                        ref={detailCoverRef}
+                                        type="file"
+                                        accept="image/*"
+                                        style={{ display: "none" }}
+                                        onChange={(e) => {
+                                            const file = e.target.files?.[0];
+                                            e.target.value = "";
+                                            if (!file) return;
+                                            const target = detail;
+                                            void readCoverFile(file).then((cover) => {
+                                                const fresh = getMixMaterial(target.id) ?? target;
+                                                const next = { ...fresh, cover, localCover: true, updatedAt: Date.now() } as MixMaterial;
+                                                saveMixMaterial(next);
+                                                setDetail(next);
+                                                refresh();
+                                                showToast("封面已换好。");
+                                            }).catch(() => showToast("封面图读取失败，请换一张试试。"));
+                                        }}
+                                    />
+                                </>
+                            ) : null}
                             {!isMixBuiltinId(detail.id) ? (
                                 <button
                                     type="button"
@@ -1125,6 +1178,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
 
             {/* 创作者资料编辑 */}
             {connectorsOpen ? <MixConnectorSheet onClose={() => setConnectorsOpen(false)} onToast={showToast} /> : null}
+            {cssOpen ? <MixAppCssSheet onClose={() => setCssOpen(false)} onToast={showToast} /> : null}
             {profileOpen ? (
                 <div className="mix-sheet-mask" onClick={() => setProfileOpen(false)}>
                     <div className="mix-sheet" onClick={(e) => e.stopPropagation()}>
