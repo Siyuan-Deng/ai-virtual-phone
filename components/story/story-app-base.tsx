@@ -40,7 +40,7 @@ import { Avatar } from "@/components/ui/primitives";
 import { StoryHtmlRenderer, storyProseParagraphs } from "@/components/ui/story-html-renderer";
 import { StoryRoundJump } from "./story-round-jump";
 import { Eye, EyeOff } from "lucide-react";
-import { isStoryUserThoughtEnabled, isUserThoughtPeeking, saveStoryUserThoughtEnabled, storyUserThoughtKey, userThoughtLabel } from "@/lib/user-thought";
+import { isStoryUserThoughtButtonShown, isStoryUserThoughtEnabled, isStoryUserThoughtKeepOpen, isUserThoughtPeeking, saveStoryUserThoughtButtonShown, saveStoryUserThoughtEnabled, saveStoryUserThoughtKeepOpen, storyUserThoughtKey, userThoughtLabel } from "@/lib/user-thought";
 import { addMoment } from "@/lib/moment-storage";
 import { loadCharacters } from "@/lib/character-storage";
 import { maybeRunSummarization } from "@/lib/memory-summarizer";
@@ -378,7 +378,9 @@ const StoryComposer = memo(function StoryComposer({
   showCommandButton,
   quickCommands,
   onSendInstruction,
+  thoughtEnabled,
   showThoughtButton,
+  keepThoughtOpen,
   thoughtLabel,
   thoughtRequest,
 }: {
@@ -395,8 +397,12 @@ const StoryComposer = memo(function StoryComposer({
   quickCommands: string[];
   /** 指令模式下发出去的是一条系统指令（system） */
   onSendInstruction: (text: string) => void;
-  /** 「想法」按钮：正篇才有，番外没有 */
+  /** {{user}}思维链开着（正篇才有，番外没有）：能写想法，点头像也能打开 */
+  thoughtEnabled: boolean;
+  /** 输入栏的「想法」按钮：只管显示，藏了照样能点头像写 */
   showThoughtButton: boolean;
+  /** 想法框常开：进来就开着、发完不收，只有手动点「想法」或头像才收起 */
+  keepThoughtOpen: boolean;
   thoughtLabel: string;
   /** 点了正文里自己的头像：每点一次数字加一 */
   thoughtRequest: number | null;
@@ -407,18 +413,23 @@ const StoryComposer = memo(function StoryComposer({
   // {{user}}思维链：打开后输入框上面多一条想法，和这一段一起发出去；指令模式下不用
   const [thoughtMode, setThoughtMode] = useState(false);
   const [thoughtDraft, setThoughtDraft] = useState("");
-  const inThought = thoughtMode && showThoughtButton && !inCommand;
+  const inThought = thoughtMode && thoughtEnabled && !inCommand;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const lastAppendIdRef = useRef<number | null>(null);
   const thoughtInputRef = useRef<HTMLTextAreaElement | null>(null);
   // 刚挂上的时候不算点过（换会话重新挂上时，上一次的点击不重放）
   const lastThoughtRequestRef = useRef<number | null>(thoughtRequest);
 
+  // 想法框常开：进来时、刚把开关打开时自动打开；手动收起后不会被它又弹开（只在这两样变化时跑）
+  useEffect(() => {
+    if (keepThoughtOpen && thoughtEnabled) setThoughtMode(true);
+  }, [keepThoughtOpen, thoughtEnabled]);
+
   // 点正文里自己的头像：没开就打开「想法」；开着还没写字就收起；写了字就只把光标放回想法那一行
   useEffect(() => {
     if (thoughtRequest === null || thoughtRequest === lastThoughtRequestRef.current) return;
     lastThoughtRequestRef.current = thoughtRequest;
-    if (!showThoughtButton) return;
+    if (!thoughtEnabled) return;
     if (inThought) {
       if (thoughtDraft.trim()) {
         requestAnimationFrame(() => thoughtInputRef.current?.focus());
@@ -430,7 +441,7 @@ const StoryComposer = memo(function StoryComposer({
     }
     setCommandMode(false);
     setThoughtMode(true);
-  }, [thoughtRequest, showThoughtButton, inThought, thoughtDraft]);
+  }, [thoughtRequest, thoughtEnabled, inThought, thoughtDraft]);
 
   useEffect(() => {
     if (!appendRequest || appendRequest.id === lastAppendIdRef.current) return;
@@ -464,7 +475,8 @@ const StoryComposer = memo(function StoryComposer({
     }
     const thought = inThought ? thoughtDraft.trim() : "";
     if (inThought) {
-      setThoughtMode(false);
+      // 常开：只清空写过的想法，框留着；不常开就跟着这一句收起
+      if (!keepThoughtOpen) setThoughtMode(false);
       setThoughtDraft("");
     }
     onSend(text, thought || undefined);
@@ -530,7 +542,7 @@ const StoryComposer = memo(function StoryComposer({
           指令
         </button>
       ) : null}
-      {showThoughtButton ? (
+      {thoughtEnabled && showThoughtButton ? (
         <button
           type="button"
           className="story-command-toggle story-thought-toggle"
@@ -615,8 +627,14 @@ export function StoryApp({ onClose, onNotice }: StoryAppProps) {
   // 系统指令：快捷指令和「指令」按钮显不显示，所有角色共用
   const [quickCommands, setQuickCommands] = useState<string[]>([]);
   const [commandButtonVisible, setCommandButtonVisible] = useState(true);
-  // {{user}}思维链（侧栏开关，默认关）：关着不显示「想法」，请求里也不带
+  // {{user}}思维链（侧栏开关，默认关）：关着请求里不带，「想法」也用不了
   const [userThoughtEnabled, setUserThoughtEnabled] = useState(false);
+  // 输入栏的「想法」按钮（只管显示）：藏了照样能点头像写；思维链关着时跟着算关
+  const [thoughtButtonPref, setThoughtButtonPref] = useState(true);
+  const thoughtButtonShown = userThoughtEnabled && thoughtButtonPref;
+  // 想法框常开（默认关）：思维链关着时同样跟着算关
+  const [thoughtKeepOpenPref, setThoughtKeepOpenPref] = useState(false);
+  const thoughtKeepOpen = userThoughtEnabled && thoughtKeepOpenPref;
   // 点正文里自己的头像 = 打开/收起输入栏的「想法」（交给输入栏自己处理）
   const [thoughtRequest, setThoughtRequest] = useState<number | null>(null);
   // 顶部阅读卡的引言：点一下就地编辑
@@ -808,6 +826,8 @@ export function StoryApp({ onClose, onNotice }: StoryAppProps) {
       setQuickCommands(loadStoryQuickCommands());
       setCommandButtonVisible(loadStoryCommandButtonVisible());
       setUserThoughtEnabled(isStoryUserThoughtEnabled());
+      setThoughtButtonPref(isStoryUserThoughtButtonShown());
+      setThoughtKeepOpenPref(isStoryUserThoughtKeepOpen());
       setReady(true);
     });
   }, [loadAttempt]);
@@ -1759,21 +1779,56 @@ export function StoryApp({ onClose, onNotice }: StoryAppProps) {
 
         <div className="story-drawer-section">
           <div className="story-drawer-eyebrow">{storyThoughtLabel}</div>
-          <button
-            type="button"
-            className="story-template-toggle"
-            role="switch"
-            aria-checked={userThoughtEnabled}
-            data-on={userThoughtEnabled ? "true" : undefined}
-            onClick={() => {
-              const next = !userThoughtEnabled;
-              saveStoryUserThoughtEnabled(next);
-              setUserThoughtEnabled(next);
-            }}
-          >
-            <span>输入栏显示「想法」按钮</span>
-            <i aria-hidden="true" />
-          </button>
+          {/* 上面这个管提示词：关了请求里整个不带思维链；下面那个只管输入栏的按钮，思维链关着时跟着关、点不动 */}
+          <div className="story-thought-switches">
+            <button
+              type="button"
+              className="story-template-toggle"
+              role="switch"
+              aria-checked={userThoughtEnabled}
+              data-on={userThoughtEnabled ? "true" : undefined}
+              onClick={() => {
+                const next = !userThoughtEnabled;
+                saveStoryUserThoughtEnabled(next);
+                setUserThoughtEnabled(next);
+              }}
+            >
+              <span>开启</span>
+              <i aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="story-template-toggle"
+              role="switch"
+              aria-checked={thoughtButtonShown}
+              data-on={thoughtButtonShown ? "true" : undefined}
+              disabled={!userThoughtEnabled}
+              onClick={() => {
+                const next = !thoughtButtonPref;
+                saveStoryUserThoughtButtonShown(next);
+                setThoughtButtonPref(next);
+              }}
+            >
+              <span>输入栏显示「想法」按钮</span>
+              <i aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="story-template-toggle"
+              role="switch"
+              aria-checked={thoughtKeepOpen}
+              data-on={thoughtKeepOpen ? "true" : undefined}
+              disabled={!userThoughtEnabled}
+              onClick={() => {
+                const next = !thoughtKeepOpenPref;
+                saveStoryUserThoughtKeepOpen(next);
+                setThoughtKeepOpenPref(next);
+              }}
+            >
+              <span>思维链输入框常驻</span>
+              <i aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
         <div className="story-drawer-section">
@@ -2371,7 +2426,9 @@ export function StoryApp({ onClose, onNotice }: StoryAppProps) {
         showCommandButton={commandButtonVisible}
         quickCommands={quickCommands}
         onSendInstruction={(text) => { void handleSend(text, undefined, true); }}
-        showThoughtButton={!isExtra && userThoughtEnabled}
+        thoughtEnabled={!isExtra && userThoughtEnabled}
+        showThoughtButton={!isExtra && thoughtButtonShown}
+        keepThoughtOpen={!isExtra && thoughtKeepOpen}
         thoughtRequest={thoughtRequest}
         thoughtLabel={storyThoughtLabel}
       />

@@ -2328,6 +2328,16 @@
           transform: translateX(14px);
           background: var(--c-story-on-heading, var(--c-story-drawer-top, #ffffff));
         }
+        /* 思维链关着时「想法」按钮那一行跟着关、点不动，淡下去 */
+        .story-template-toggle:disabled {
+          opacity: 0.45;
+          cursor: default;
+        }
+        .story-thought-switches {
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+        }
         .story-template-send {
           flex-shrink: 0;
           height: 44px;

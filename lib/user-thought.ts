@@ -43,7 +43,7 @@ export function isUserThoughtPeeking(sessionId: string): boolean {
 
 const STORY_USER_THOUGHT_ENABLED_KEY = "ai_phone_story_user_thought_enabled_v1";
 
-/** 剧情的{{user}}思维链开关（侧栏，所有剧情共用，默认关）：关着就不显示「想法」，请求里也不带任何思维链的东西 */
+/** 剧情的{{user}}思维链开关（侧栏，所有剧情共用，默认关）：关着请求里不带任何思维链的东西，「想法」也用不了 */
 export function isStoryUserThoughtEnabled(): boolean {
     if (typeof window === "undefined") return false;
     return kvGet(STORY_USER_THOUGHT_ENABLED_KEY) === "1";
@@ -52,6 +52,35 @@ export function isStoryUserThoughtEnabled(): boolean {
 export function saveStoryUserThoughtEnabled(enabled: boolean): void {
     if (enabled) kvSet(STORY_USER_THOUGHT_ENABLED_KEY, "1");
     else kvRemove(STORY_USER_THOUGHT_ENABLED_KEY);
+}
+
+const STORY_USER_THOUGHT_BUTTON_HIDDEN_KEY = "ai_phone_story_user_thought_button_hidden_v1";
+
+/**
+ * 剧情输入栏的「想法」按钮显不显示：只管显示，不碰提示词（藏了照样能点头像写想法）。
+ * 默认显示；思维链开关关着时一律算关（开关重新打开，回到这里记的样子）。
+ */
+export function isStoryUserThoughtButtonShown(): boolean {
+    if (typeof window === "undefined") return false;
+    return kvGet(STORY_USER_THOUGHT_BUTTON_HIDDEN_KEY) !== "1";
+}
+
+export function saveStoryUserThoughtButtonShown(shown: boolean): void {
+    if (shown) kvRemove(STORY_USER_THOUGHT_BUTTON_HIDDEN_KEY);
+    else kvSet(STORY_USER_THOUGHT_BUTTON_HIDDEN_KEY, "1");
+}
+
+const STORY_USER_THOUGHT_KEEP_OPEN_KEY = "ai_phone_story_user_thought_keep_open_v1";
+
+/** 剧情的想法框常开（默认关）：进来就开着、发完不收，只有手动点「想法」或自己的头像才收起 */
+export function isStoryUserThoughtKeepOpen(): boolean {
+    if (typeof window === "undefined") return false;
+    return kvGet(STORY_USER_THOUGHT_KEEP_OPEN_KEY) === "1";
+}
+
+export function saveStoryUserThoughtKeepOpen(keepOpen: boolean): void {
+    if (keepOpen) kvSet(STORY_USER_THOUGHT_KEEP_OPEN_KEY, "1");
+    else kvRemove(STORY_USER_THOUGHT_KEEP_OPEN_KEY);
 }
 
 /** 剧情窗口的「看不看」记在 story:会话ID 下，和聊天的会话分开（剧情请求也用它当 sessionId 走 llm 钩子） */
