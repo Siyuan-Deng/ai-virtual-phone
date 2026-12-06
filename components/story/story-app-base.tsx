@@ -2314,8 +2314,9 @@ export function StoryApp({ onClose, onNotice }: StoryAppProps) {
                               {message.role === "user" && message.userThought ? (
                                 <details className="story-fold-block story-user-thought" data-seen={message.userThoughtSeen ? "true" : "false"}>
                                   <summary>
-                                    {storyThoughtLabel}
-                                    {/* 眼睛跟在名字后面，位置和角色思维链后面的翻译图标一样 */}
+                                    {/* 标题和角色那条一样写 think（样式统一转大写 = THINK），后面跟眼睛 */}
+                                    think
+                                    {/* 眼睛跟在标题后面，位置和角色思维链后面的翻译图标一样 */}
                                     <span className="story-fold-translate-icon story-user-thought-eye" aria-label={message.userThoughtSeen ? `${currentCharacter.name}已读` : `${currentCharacter.name}未读`}>
                                       {message.userThoughtSeen ? <Eye size={13} strokeWidth={1.8} aria-hidden="true" /> : <EyeOff size={13} strokeWidth={1.8} aria-hidden="true" />}
                                     </span>
