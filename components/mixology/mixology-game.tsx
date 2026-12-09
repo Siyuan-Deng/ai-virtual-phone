@@ -16,7 +16,7 @@ import { applyMixMacros, MIX_DEFAULT_USER_NAME } from "@/lib/mixology/assembler"
 import { buildMixConditionContext, pickActiveMixMaterials } from "@/lib/mixology/state";
 import { scopeMixCss } from "@/lib/mixology/css-scope";
 import { MIX_KIND_LABELS, MIX_SLOT_ORDER, mixEncoreRenderHtml, mixPanelLayoutOf, mixPanelSlotOf, mixSlotEntries, mixTurnEncoreBlocks, mixTurnTicketBlocks, type MixCharacterCard, type MixFilterRule, type MixMaterial, type MixMaterialKind, type MixMechanismMaterial, type MixPanelLayout, type MixSession, type MixSlotEntry, type MixState, type MixTicketMaterial, type MixTurn, type MixDialogueButton } from "@/lib/mixology/types";
-import { applyMixFilterRules, mixStreamText, placeMixBlocks } from "@/lib/mixology/prose";
+import { applyMixFilterRules, mixInsertMark, mixStreamText, placeMixBlocks } from "@/lib/mixology/prose";
 import { splitMixThinkStreaming } from "@/lib/mixology/think";
 import { MixProseView } from "./prose-view";
 import { MixRichText } from "./rich-text";
@@ -45,6 +45,8 @@ type GameProps = {
 
 /** 一轮里要渲染的一块（状态栏/小剧场）：皮 + 这一轮的原文 */
 type TurnFrame = { key: string; html: string; raw: string; kind: "ticket" | "encore" };
+/** 一轮的块分三组：正文前、正文中间（next 是紧跟其后的那句正文开头，用来找落点）、正文后 */
+type TurnFrames = { before: TurnFrame[]; inside: { frame: TurnFrame; next: string }[]; after: TurnFrame[] };
 
 /**
  * 旧轮次懒加载：进对局只渲染最近这么多条（一条 = 一句用户发言或一轮 AI 回复），
@@ -101,11 +103,28 @@ function TurnBlock({ frame, state }: { frame: TurnFrame; state?: MixState }) {
     );
 }
 
-function AssistantTurn({ turn, frames, filterRules, state, dialogue, opening }: { turn: MixTurn; frames: { before: TurnFrame[]; after: TurnFrame[] }; filterRules?: MixFilterRule[]; state?: MixState; dialogue?: MixProseDialogue; opening?: boolean }) {
+function AssistantTurn({ turn, frames, filterRules, state, dialogue, opening }: { turn: MixTurn; frames: TurnFrames; filterRules?: MixFilterRule[]; state?: MixState; dialogue?: MixProseDialogue; opening?: boolean }) {
     // 展示顺序跟模型的原文走：写在正文前的块画在正文前、写在正文后的画在正文后，
     // 同一侧按原文先后（状态栏和小剧场混排）；各块各自的皮各渲染各的
+    // 写在正文中间的块（比如小剧场后面还跟着正则画出来的状态栏）：在正文里找到紧跟它的那句，
+    // 前面插一行记号，正文渲染时就地画；找不到的退回正文后面
+    let text = turn.text;
+    const inserted: TurnFrame[] = [];
+    const unplaced: TurnFrame[] = [];
+    let from = 0;
+    for (const { frame, next } of frames.inside) {
+        const at = text.indexOf(next, from);
+        if (at < 0) {
+            unplaced.push(frame);
+            continue;
+        }
+        const mark = `\n\n${mixInsertMark(inserted.length)}\n\n`;
+        text = text.slice(0, at) + mark + text.slice(at);
+        inserted.push(frame);
+        from = at + mark.length;
+    }
     // 滤网「仅显示」模式在这里生效：存储不动，渲染前替换，历史消息也即时生效
-    const filtered = applyMixFilterRules(turn.text, filterRules, "display");
+    const filtered = applyMixFilterRules(text, filterRules, "display");
     // 剧情摘要：滤网没把它画进状态栏的话，从正文里拿出来，在这一轮末尾画成折叠条
     const hasSummary = filtered.includes("<summary>");
     const summary = hasSummary ? extractMixSummary(filtered) : "";
@@ -114,8 +133,14 @@ function AssistantTurn({ turn, frames, filterRules, state, dialogue, opening }: 
         <>
             {turn.think || !opening ? <ThinkFold text={turn.think ?? ""} /> : null}
             {frames.before.map((frame) => <TurnBlock frame={frame} state={state} key={frame.key} />)}
-            {shownText ? <MixProseView text={shownText} dialogue={dialogue} /> : null}
-            {frames.after.map((frame) => <TurnBlock frame={frame} state={state} key={frame.key} />)}
+            {shownText ? (
+                <MixProseView
+                    text={shownText}
+                    dialogue={dialogue}
+                    inserts={inserted.length ? inserted.map((frame) => <TurnBlock frame={frame} state={state} key={frame.key} />) : undefined}
+                />
+            ) : null}
+            {[...unplaced, ...frames.after].map((frame) => <TurnBlock frame={frame} state={state} key={frame.key} />)}
             {summary ? (
                 <details className="mix-summary-fold">
                     <summary>剧情摘要</summary>
@@ -1425,7 +1450,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
      * 这一轮的块按原文定位，分成正文前 / 正文后两组。原文里找不到的块
      * （老数据、机括改过内容）退回老摆法：状态栏排在正文前最上面、小剧场排在正文后最下面。
      */
-    const turnFrames = (turn: MixTurn): { before: TurnFrame[]; after: TurnFrame[] } => {
+    const turnFrames = (turn: MixTurn): TurnFrames => {
         const tickets = mixTurnTicketBlocks(turn);
         const encores = mixTurnEncoreBlocks(turn);
         const places = placeMixBlocks(turn.rawText, tickets, encores);
@@ -1439,9 +1464,11 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                 place: places.encores[i] ?? { before: false, order: 1e9 + i },
             })),
         ].filter((item) => item.frame.html && item.frame.raw).sort((a, b) => a.place.order - b.place.order);
+        const later = all.filter((item) => !item.place.before);
         return {
             before: all.filter((item) => item.place.before).map((item) => item.frame),
-            after: all.filter((item) => !item.place.before).map((item) => item.frame),
+            inside: later.flatMap((item) => ("next" in item.place && item.place.next ? [{ frame: item.frame, next: item.place.next }] : [])),
+            after: later.filter((item) => !("next" in item.place && item.place.next)).map((item) => item.frame),
         };
     };
 
