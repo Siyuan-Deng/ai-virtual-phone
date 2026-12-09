@@ -1053,8 +1053,8 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
             : regenerateMixTail(sessionId, signal, onDelta)));
     };
 
-    /** 要删掉的只有它自己的那条回复（或者最后一条角色回复本身）就不用问，和原来的「重说」按钮一样 */
-    const askRetell = (turnId: string) => {
+    /** 确认过的重说：最后一条角色回复走原来的重说（换掉它本身），其余的按 doRetell 截断再生成 */
+    const runRetell = (turnId: string) => {
         const target = session.turns.find((t) => t.id === turnId);
         if (!target) return;
         const isLast = session.turns[session.turns.length - 1]?.id === turnId;
@@ -1063,10 +1063,12 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
             void run((signal, _commit, onDelta) => rerollMixReply(sessionId, signal, onDelta));
             return;
         }
-        if (target.role === "user" && laterCount(turnId) <= 1) {
-            doRetell(turnId);
-            return;
-        }
+        doRetell(turnId);
+    };
+
+    /** 重说一律先弹窗问一句（长按菜单、输入栏上那颗都一样），手滑点到不至于把这轮冲掉 */
+    const askRetell = (turnId: string) => {
+        if (!session.turns.some((t) => t.id === turnId)) return;
         setConfirm({ type: "retell", turnId });
     };
 
@@ -1077,16 +1079,11 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
     const tailTurn = session.turns[session.turns.length - 1];
     const canQuickRetell = Boolean(tailTurn) && (tailTurn?.role === "user" || session.turns.length > 1);
     const quickRetell = () => {
-        if (!tailTurn || busy) return;
-        if (tailTurn.role === "user") {
-            stickRef.current = "bottom";
-            void run((signal, _commit, onDelta) => regenerateMixTail(sessionId, signal, onDelta));
-            return;
-        }
-        if (session.turns.length > 1) askRetell(tailTurn.id);
+        if (!tailTurn || busy || !canQuickRetell) return;
+        askRetell(tailTurn.id);
     };
 
-    /** 删除角色这条：它和之后的全删掉（中间抽掉一条，后面那些记住的值、机括存储就对不上了） */
+    /** 删除这条（角色的、你的都一样）：它和之后的全删掉（中间抽掉一条，后面那些记住的值、机括存储就对不上了） */
     const doDelete = (turnId: string) => {
         const keep = turnBefore(turnId);
         if (keep) doRewind(keep.id);
@@ -1142,8 +1139,11 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
         const copy: TurnMenuItem = { key: "copy", label: "复制", icon: <Copy size={17} />, onSelect: () => copyTurn(turn) };
         const edit: TurnMenuItem = { key: "edit", label: "编辑", icon: <Pencil size={17} />, onSelect: () => setEditing({ id: turn.id, draft: mixTurnRawText(turn) }) };
         const retell: TurnMenuItem = { key: "retell", label: "重说", icon: <RotateCcw size={17} />, onSelect: () => askRetell(turn.id) };
+        const del: TurnMenuItem = { key: "delete", label: "删除", icon: <Trash2 size={17} />, danger: true, onSelect: () => setConfirm({ type: "delete", turnId: turn.id }) };
         if (turn.role === "user") {
+            // 删你这句 = 留到它前一条为止；它前面一条都没有（没开场白的第一句）就不给删
             return [
+                ...(idx > 0 ? [del] : []),
                 copy,
                 ...(isLast ? [] : [{ key: "rewind", label: "回溯", icon: <History size={17} />, onSelect: () => setConfirm({ type: "rewind", turnId: turn.id }) }]),
                 edit,
@@ -1153,7 +1153,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
         // 开场白（第一条）不能删、不能重说；续写只接在最后一条后面
         const opening = idx === 0;
         return [
-            ...(opening ? [] : [{ key: "delete", label: "删除", icon: <Trash2 size={17} />, danger: true, onSelect: () => setConfirm({ type: "delete", turnId: turn.id }) }]),
+            ...(opening ? [] : [del]),
             ...(opening ? [] : [retell]),
             copy,
             edit,
@@ -2232,18 +2232,23 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
             ) : confirm ? (() => {
                 const target = session.turns.find((t) => t.id === confirm.turnId);
                 const later = laterCount(confirm.turnId);
-                // 删 / 重说角色回复：留到前一条为止，机括能退多少按前一条算
-                const keepId = target?.role === "assistant" ? turnBefore(confirm.turnId)?.id ?? confirm.turnId : confirm.turnId;
+                // 删除（谁的都一样）/ 重说角色回复：留到前一条为止，机括能退多少按前一条算
+                const keepId = confirm.type === "delete" || target?.role === "assistant" ? turnBefore(confirm.turnId)?.id ?? confirm.turnId : confirm.turnId;
+                const mine = target?.role === "user";
                 const copy = confirm.type === "rewind"
                     ? { title: "回溯到这条消息？", body: <>这条消息之后的 {later} 条内容将被删除。{mechanismRewindHint(confirm.turnId)}</>, ok: "回溯" }
                     : confirm.type === "delete"
-                        ? { title: "删除这条回复？", body: <>{later ? `这条回复和之后的 ${later} 条内容都会被删除。` : "这条回复会被删除。"}{mechanismRewindHint(keepId)}</>, ok: "删除" }
+                        ? {
+                            title: mine ? "删除这句？" : "删除这条回复？",
+                            body: <>{later ? `${mine ? "这句" : "这条回复"}和之后的 ${later} 条内容都会被删除。` : `${mine ? "这句" : "这条回复"}会被删除。`}{mechanismRewindHint(keepId)}</>,
+                            ok: "删除",
+                        }
                         : confirm.type === "retell"
                             ? {
                                 title: "重说？",
-                                body: target?.role === "user"
-                                    ? <>这句之后的 {later} 条内容会被删除，按这句重新生成回复。{mechanismRewindHint(keepId)}</>
-                                    : <>这条回复和之后的 {later} 条内容会被删除，然后重新生成。{mechanismRewindHint(keepId)}</>,
+                                body: mine
+                                    ? <>{later ? `这句之后的 ${later} 条内容会被删除，按这句重新生成回复。` : "按这句重新生成回复。"}{mechanismRewindHint(keepId)}</>
+                                    : <>{later ? `这条回复和之后的 ${later} 条内容会被删除，然后重新生成。` : "这条回复会被换掉，重新生成。"}{mechanismRewindHint(keepId)}</>,
                                 ok: "重说",
                             }
                             : { title: "保存修改？", body: <>保存后，这条消息之后的 {later} 条内容将被删除{target?.role === "user" ? "，并重新生成回复" : ""}。</>, ok: "保存" };
@@ -2259,7 +2264,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                             setConfirm(null);
                             if (current.type === "rewind") doRewind(current.turnId);
                             else if (current.type === "delete") doDelete(current.turnId);
-                            else if (current.type === "retell") doRetell(current.turnId);
+                            else if (current.type === "retell") runRetell(current.turnId);
                             else saveEdit();
                         }}
                     />
