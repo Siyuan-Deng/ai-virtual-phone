@@ -92,7 +92,7 @@ function MixPreviewBody({ target, guide = true }: { target: MixPreviewTarget; gu
                         ".mix-prose    正文容器（默认 14px / 行高 1.75）",
                         ".mix-para     普通段落（默认首行缩进 2em，不想缩写 text-indent: 0）",
                         ".mix-scene    场景过场行（【】）",
-                        ".mix-dialogue 对白（「」）",
+                        ".mix-dialogue 对白（「」；句中引用——前面紧挨着字的，比如 我「你」——带 data-inline）",
                         ".mix-thought  心声（* *）",
                         ".mix-accent   强调（~ ~）",
                         ".mix-narration 叙述",

@@ -167,7 +167,7 @@ export const MIX_CRAFT_PROMPTS: Record<MixMaterialKind, string> = {
 
     garnish: `请帮我写一份 AI 角色扮演对局界面的美化 CSS（只能是 CSS，会被限定在对局画面内生效）。整个对局画面都归你管，可用的官方类名分两组：
 
-正文语义类：.mix-prose 正文容器 / .mix-para 普通段落（默认首行缩进 2em）/ .mix-scene 场景过场行 / .mix-dialogue 对白 / .mix-thought 心声 / .mix-accent 强调 / .mix-narration 叙述
+正文语义类：.mix-prose 正文容器 / .mix-para 普通段落（默认首行缩进 2em）/ .mix-scene 场景过场行 / .mix-dialogue 对白（句中引用——「」前面紧挨着字的，比如 我「你」——带 data-inline，把对白画成气泡时可以单独放过它）/ .mix-thought 心声 / .mix-accent 强调 / .mix-narration 叙述
 
 界面部件类：.mix-game 对局画面根（写 body、html、:root 也等同于它）/ .mix-game-bg 封面背景层 / .mix-game-header 顶部标题栏 / .mix-game-title 标题文字 / .mix-icon-btn 图标按钮（标题栏，以及机括放在输入栏的按钮）/ .mix-game-scroll 对话滚动区 / .mix-user-turn 玩家轮容器 / .mix-user-bubble 玩家气泡 / .mix-assistant-turn AI 轮容器 / .mix-turn-menu 长按消息弹出的操作菜单 / .mix-turn-menu-item 菜单里的每一项 / .mix-game-quickbar 输入栏上面那排快捷键（默认隐藏，写 display: block 才出现）/ .mix-quick-chip 快捷键（data-kind="retell" 重说、data-kind="api" 本局 API）/ .mix-think 思维链折叠条（details，标签字写 --mix-think-label: "……"；这轮没有思维链的带 data-empty，默认藏着，写 display: block 就常驻、点开是空的）/ .mix-think-body 思维链正文 / .mix-game-inputbar 底部输入栏 / .mix-game-input 输入框（跟着字自动变高，最高到 max-height，改上限写 max-height）/ .mix-send-btn 发送按钮 / .mix-shortcut-key 输入框空着时发送键变成的闪电键 / .mix-shortcut-pop 点开后弹出的那串（第一颗「系统指令…」，修改方案里开了「输入栏常驻」才跟着这局的快捷指令）/ .mix-shortcut-chip 每一颗胶囊（data-kind="instruction" 系统指令、"shortcut" 快捷指令，data-label 是按钮上的字，data-pinned 表示开了输入栏常驻）/ .mix-game-inputbar[data-idle] 输入框空着（闪电键和发送键都在，默认按它只露一颗；美化可以让发送常驻、把闪电挪到别处）/ .mix-game-inputbar[data-instruct="true"] 指令模式下的输入栏 / .mix-instruct-strip 指令模式输入栏顶上那行 / .mix-instruct-card 对话里的系统指令卡 / .mix-instruct-card-title 卡上「系统指令」那行 / .mix-state-bar 记住值状态条 / .mix-state-chip 状态小芯片 / .mix-ticket-wrap 状态栏卡片外框 / .mix-encore-inline 小剧场容器 / .mix-game-thinking 生成中指示
 

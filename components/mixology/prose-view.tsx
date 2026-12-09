@@ -73,8 +73,10 @@ function renderParagraph(paragraph: MixProseParagraph, key: number, dialogue?: M
             {paragraph.segments.map((segment, i) => {
                 // 对白/心声里嵌着 ~强调~：外层类不变，强调以 .mix-accent 子 span 嵌套渲染
                 const quoted = segment.type === "dialogue";
+                // 句中引用（「」前面紧挨着字，比如 我「你」）带 data-inline：默认样式看不出区别，美化把对白画成气泡时可以单独放过它
+                const inline = quoted && segment.inline ? "true" : undefined;
                 const body = segment.inner ? (
-                    <span className={`mix-${segment.type}`} key={i}>
+                    <span className={`mix-${segment.type}`} data-inline={inline} key={i}>
                         {quoted ? "「" : null}
                         {segment.inner.map((run, j) =>
                             run.type === "accent"
@@ -84,7 +86,7 @@ function renderParagraph(paragraph: MixProseParagraph, key: number, dialogue?: M
                         {quoted ? "」" : null}
                     </span>
                 ) : (
-                    <span className={`mix-${segment.type}`} key={i}>{segment.text}</span>
+                    <span className={`mix-${segment.type}`} data-inline={inline} key={i}>{segment.text}</span>
                 );
                 if (!quoted || !dialogue?.actions.length) return body;
                 // 对白后面跟机括的按钮：文字去掉「」递给机括
