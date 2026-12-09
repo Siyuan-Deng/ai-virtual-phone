@@ -5923,3 +5923,8 @@
   gap: 6px;
   padding: 0 10px 8px;
 }
+/* 选人设：名字后面括号里的备注，浅灰色和名字分开 */
+.binding-sheet-option-hint {
+  color: color-mix(in srgb, var(--c-text, #6b7280) 65%, transparent);
+  font-weight: 400;
+}

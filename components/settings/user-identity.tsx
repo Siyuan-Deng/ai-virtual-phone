@@ -17,6 +17,8 @@ export type UserIdentity = {
     age: string;
     occupation: string;
     customSettings: string;
+    /** 备注：只在选人设的地方帮你分清同名的面具，不发给模型 */
+    note?: string;
 };
 
 const DEFAULT_IDENTITIES: UserIdentity[] = [
@@ -155,7 +157,7 @@ export function UserIdentitySettings() {
                         >
                             <div className="min-w-0 flex flex-col gap-1">
                                 <span className="truncate text-[calc(14.4px*var(--app-text-scale,1))] font-bold leading-tight text-[var(--c-text-title)]">{identity.name || "未命名身份"}</span>
-                                <span className="menu-desc truncate">{identity.occupation || identity.bio || identity.gender || "未填写身份信息"}</span>
+                                <span className="menu-desc truncate">{identity.note?.trim() || identity.occupation || identity.bio || identity.gender || "未填写身份信息"}</span>
                             </div>
                             <div className="flex items-end justify-between gap-2">
                                 {identity.avatarUrl ? (
@@ -275,6 +277,17 @@ export function UserIdentitySettings() {
                                                     <option value="其他">其他</option>
                                                 </select>
                                             </div>
+                                        </div>
+
+                                        <div className="flex flex-col gap-1">
+                                            <label className="menu-desc ml-1">备注（不进入上下文）</label>
+                                            <input
+                                                type="text"
+                                                value={identity.note ?? ""}
+                                                onChange={(e) => updateIdentity(identity.id, { note: e.target.value })}
+                                                placeholder="同名的面具靠它分，比如：现代都市、古风线"
+                                                className="ui-input"
+                                            />
                                         </div>
 
                                         <div className="flex gap-3">

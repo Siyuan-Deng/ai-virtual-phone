@@ -59,6 +59,7 @@ import {
 import { incrementEventCounter } from "@/lib/memory-storage";
 import { maybeRunSummarization } from "@/lib/memory-summarizer";
 import { loadUserIdentities, resolveUserIdentity } from "@/lib/settings-storage";
+import { userIdentityLabel } from "@/lib/user-identity-label";
 
 type Props = {
   onClose: () => void;
@@ -1134,7 +1135,7 @@ function SetupScreen({
             {userIdentities.length === 0 ? (
               <option value="" className="bg-stone-900">未绑定身份</option>
             ) : userIdentities.map((id) => (
-              <option key={id.id} value={id.id} className="bg-stone-900 text-white">{id.name}</option>
+              <option key={id.id} value={id.id} className="bg-stone-900 text-white">{userIdentityLabel(id, userIdentities)}</option>
             ))}
           </select>
         </section>
