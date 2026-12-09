@@ -5,10 +5,12 @@
 // 装饰材料的 CSS 以 <style> 注入本画面容器（认 .mix-* 官方语义类）。
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ChevronLeft, Copy, History, MoreHorizontal, Pencil, Plus, RotateCcw, Send, Sun, WandSparkles, X } from "lucide-react";
-import { continueMix, editMixTurn, generateMixReply, canReplayMixFrom, limitMixTurns, MIX_STORE_SNAPSHOT_TURNS, mixTurnRawText, recordMixPanelStore, refreshMixOpening, regenerateMixTail, rerollMixReply, rerunMixFilters, runMixEditSync, runMixSessionEnd, setMixTurnSummary, truncateMixAfterTurn } from "@/lib/mixology/engine";
+import { ChevronLeft, ChevronRight, Copy, History, MoreHorizontal, Pencil, Plus, RotateCcw, Send, Sun, WandSparkles, X } from "lucide-react";
+import { continueMix, resolveMixApiConfig, editMixTurn, generateMixReply, canReplayMixFrom, limitMixTurns, MIX_STORE_SNAPSHOT_TURNS, mixTurnRawText, recordMixPanelStore, refreshMixOpening, regenerateMixTail, rerollMixReply, rerunMixFilters, runMixEditSync, runMixSessionEnd, setMixTurnSummary, truncateMixAfterTurn } from "@/lib/mixology/engine";
 import { extractMixSummary, listMixSummaryRows, stripMixSummary, stripMixSummaryStreaming } from "@/lib/mixology/summary";
-import { findMixConnector, getMixMaterial, getMixSession, isMixBuiltinId, listMixPickables, MIX_CABINET_UPDATED_EVENT, resolveMixRecipeMaterials, saveMixMaterial, saveMixSession } from "@/lib/mixology/storage";
+import { findMixConnector, getMixMaterial, getMixSession, isMixBuiltinId, listMixPickables, MIX_CABINET_UPDATED_EVENT, patchMixSessionMeta, resolveMixRecipeMaterials, saveMixMaterial, saveMixSession } from "@/lib/mixology/storage";
+import { loadApiConfigs } from "@/lib/settings-storage";
+import { AppApiPickerDialog } from "@/components/settings/app-api-picker-dialog";
 import { applyMixMacros, MIX_DEFAULT_USER_NAME } from "@/lib/mixology/assembler";
 import { buildMixConditionContext, pickActiveMixMaterials } from "@/lib/mixology/state";
 import { scopeMixCss } from "@/lib/mixology/css-scope";
@@ -16,7 +18,7 @@ import { MIX_KIND_LABELS, MIX_SLOT_ORDER, mixEncoreRenderHtml, mixPanelLayoutOf,
 import { applyMixFilterRules, mixStreamText } from "@/lib/mixology/prose";
 import { MixProseView } from "./prose-view";
 import { MixRichText } from "./rich-text";
-import { KindGlyph, MixConfirm } from "./mixology-shared";
+import { KindGlyph, MixConfirm, MixKindAvatar } from "./mixology-shared";
 import { MixTicketFrame } from "./ticket-frame";
 import { audioToBlob, MixMechanismInline, MixMechanismPanel, sendMixDialogue } from "./mechanism-panel";
 import { MixTrustedSlot } from "./trusted-slot";
@@ -26,6 +28,7 @@ import { playMixAudio, primeMixAudio, stopMixAudio } from "@/lib/mixology/audio-
 
 import type { MixProseDialogue } from "./prose-view";
 import { MixSlotEditor } from "./slot-editor";
+import { StoryRoundJump } from "@/components/story/story-round-jump";
 import { MixMaterialEditor } from "./mixology-editor";
 import { disposeMixSandboxesForMaterial } from "@/lib/mixology/mechanism-runtime";
 
@@ -46,6 +49,9 @@ type TurnFrame = { key: string; html: string; raw: string };
  * 更早的收起来，顶上一颗「查看更早」按钮按批展开。
  * 每轮 AI 回复的状态栏/小剧场都是带脚本的沙盒 iframe，几十轮全挂着是手机上内存超限闪退的主因。
  */
+/** 选 API 弹窗、左滑打开的编辑页：换成特调这一套暗色（见 mixology.css 的 .mix-float-skin） */
+const MIX_API_SKIN = { className: "mix-float-skin", host: ".mixology-app" };
+
 const MIX_INITIAL_TURNS = 12;
 const MIX_LOAD_MORE_TURNS = 12;
 /** 回溯把轮次砍短后至少还露着几条（不足就把收起数往回让） */
@@ -190,6 +196,8 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
     }, [Boolean(editing)]);
     const [confirm, setConfirm] = useState<{ type: "rewind" | "edit"; turnId: string } | { type: "refilter" } | null>(null);
     const [recipeOpen, setRecipeOpen] = useState(false);
+    /** 这一局单独用的 API：选了只存在这一局上，不改全局默认 */
+    const [apiPickerOpen, setApiPickerOpen] = useState(false);
     /** 局内的叠层编辑：排序 / 生效条件 / 移除，和吧台同一套编辑器 */
     const [slotEdit, setSlotEdit] = useState<MixMaterialKind | null>(null);
     const [slotPick, setSlotPick] = useState<MixMaterialKind | null>(null);
@@ -1047,10 +1055,16 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
             .map((block, i) => ({ key: `e${i}`, html: blockSkin("encore", block.id, assets.aiEncores) ?? "", raw: block.raw }))
             .filter((f) => f.html && f.raw);
 
+    // 这一局的 API：单独选过、而且那条还在 = own；没选或被删了就跟全局默认走
+    const apiConfigs = loadApiConfigs();
+    const ownApi = session.apiConfigId ? apiConfigs.find((c) => c.id === session.apiConfigId) : undefined;
+    const globalApi = resolveMixApiConfig(null);
+    const apiName = (config: { name?: string; provider?: string } | null | undefined) => config ? config.name || config.provider || "未命名" : "";
+
     const lastTurn = session.turns[session.turns.length - 1];
     const canReroll = !busy && lastTurn?.role === "assistant" && session.turns.length > 1;
 
-    /** 背景观感微调：蒙版提亮（0=原样，100=无蒙版）与封面模糊，按局保存 */
+    /** 背景观感微调：背景透明（滑块往右封面越淡，最右只剩背景色；存的 mask 是它取反）与封面模糊，按局保存 */
     const [bgTuneOpen, setBgTuneOpen] = useState(false);
     const bgTune = session.bgTune ?? { mask: 0, blur: 0 };
     const setBgTune = (next: { mask: number; blur: number }) => {
@@ -1061,8 +1075,8 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
     const bgStyle: CSSProperties & Record<string, string> = {
         ...(assets.cover ? { backgroundImage: `url(${assets.cover})` } : {}),
         "--mix-bg-mask": String(Math.max(0, 1 - bgTune.mask / 100)),
-        // 负亮度 = 蒙版全开之外再压一层匀黑（-40 → 0.4），比默认三段蒙版更暗
-        "--mix-bg-dim": String(Math.max(0, -bgTune.mask) / 100),
+        // 比默认还浓 = 再盖一层背景色（-40 → 0.4，-100 → 整个盖住，看不到封面）
+        "--mix-bg-dim": String(Math.min(1, Math.max(0, -bgTune.mask) / 100)),
         "--mix-bg-blur": `${bgTune.blur}px`,
     };
 
@@ -1099,14 +1113,15 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                     <div className="mix-bgtune-mask" onClick={() => setBgTuneOpen(false)} />
                     <div className="mix-bgtune">
                         <label className="mix-bgtune-row">
-                            <span>蒙版亮度</span>
+                            <span>背景透明</span>
+                            {/* 往右越浓、拉到最右只剩背景色；存的 mask 是取反的（老局的值照旧） */}
                             <input
                                 type="range"
-                                min={-40}
+                                min={-100}
                                 max={100}
                                 step={1}
-                                value={bgTune.mask}
-                                onChange={(e) => setBgTune({ ...bgTune, mask: Number(e.target.value) })}
+                                value={-bgTune.mask}
+                                onChange={(e) => setBgTune({ ...bgTune, mask: -Number(e.target.value) })}
                             />
                         </label>
                         <label className="mix-bgtune-row">
@@ -1200,8 +1215,9 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                             key={`act-${turn.id}`}
                         />
                     );
+                    // data-mix-round：「上一轮 / 下一轮」的落点是你发出去的每一句（和剧情一样，开场白不算一轮，滚到顶就是它）
                     return turn.role === "user" ? (
-                        <div className="mix-user-turn" data-with-actions="true" data-turn-id={turn.id} key={turn.id}>
+                        <div className="mix-user-turn" data-with-actions="true" data-turn-id={turn.id} data-mix-round="true" key={turn.id}>
                             <div className="mix-user-bubble">{turn.text}</div>
                             {actions}
                         </div>
@@ -1341,6 +1357,23 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                     ))}
                 </div>
             ) : null}
+            {/* 右下角「上一轮 / 下一轮」：和剧情 App 同一个组件，滑动时出现、停下淡出；
+                往回翻到收起的轮次，先展开更早的一批再跳 */}
+            {session.turns.length > 1 ? (
+                <StoryRoundJump
+                    key={sessionId}
+                    scrollRef={scrollRef}
+                    revision={`${sessionId}:${hiddenTurnCount}:${session.turns.length}:${lastTurn?.id ?? ""}`}
+                    hiddenHasRound={session.turns.slice(0, hiddenTurnCount).some((turn) => turn.role === "user")}
+                    onLoadMore={loadMoreTurns}
+                    roundSelector="[data-mix-round]"
+                    composerSelector=".mix-game-inputbar"
+                    className="mix-round-jump"
+                    buttonClassName="mix-round-jump-btn"
+                    flashClassName="mix-round-flash"
+                    menuToggleClassName="mix-round-jump-menu-toggle"
+                />
+            ) : null}
             <div className="mix-game-inputbar">
                 {slotGroups["inputbar-left"].map(({ material, layout }) => (
                     <button
@@ -1407,6 +1440,22 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                 </button>
             </div>
 
+            {apiPickerOpen ? (
+                <AppApiPickerDialog
+                    title="这一局用哪个 API"
+                    skin={MIX_API_SKIN}
+                    custom={{
+                        selected: ownApi?.id,
+                        inheritLabel: globalApi ? `跟随全局：${apiName(globalApi)}` : "跟随全局",
+                        onPick: (id) => {
+                            patchMixSessionMeta(sessionId, { apiConfigId: id });
+                            setSession(getMixSession(sessionId));
+                        },
+                    }}
+                    onClose={() => setApiPickerOpen(false)}
+                />
+            ) : null}
+
             {/* 修改方案：换本局的槽位材料 */}
             {recipeOpen ? (
                 <div className="mix-sheet-mask" onClick={() => setRecipeOpen(false)}>
@@ -1416,6 +1465,13 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                             <button type="button" className="mix-icon-btn" onClick={() => setRecipeOpen(false)} aria-label="关闭"><X size={18} /></button>
                         </div>
                         <div className="mix-sheet-body">
+                            <button type="button" className="mix-api-row" onClick={() => setApiPickerOpen(true)}>
+                                <span className="mix-api-row-label">本局 API</span>
+                                <span className="mix-api-row-value" data-own={ownApi ? "true" : undefined}>
+                                    {ownApi ? apiName(ownApi) : globalApi ? `跟随全局 · ${apiName(globalApi)}` : "还没有 API"}
+                                </span>
+                                <ChevronRight size={15} />
+                            </button>
                             <div className="mix-struct-note">只改这一局，下一轮生成时生效，已写出的内容不变；不影响吧台里保存的方案。</div>
                             <div className="mix-panel-ops">
                                 {panels.length ? (
@@ -1506,11 +1562,11 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                                             <div className="mix-slot-body">
                                                 {mat ? (
                                                     <>
-                                                        {mat.cover ? (
+                                                        {mat.cover && mat.kind !== "persona" ? (
                                                             // eslint-disable-next-line @next/next/no-img-element
                                                             <img className="mix-slot-cover" src={mat.cover} alt={mat.name} />
                                                         ) : (
-                                                            <div className="mix-slot-glyph"><KindGlyph kind={kind} size={34} /></div>
+                                                            <div className="mix-slot-glyph"><MixKindAvatar kind={kind} avatar={mat.kind === "persona" ? mat.cover : undefined} size={34} avatarSize={96} /></div>
                                                         )}
                                                         <div className="mix-slot-name">{mat.name}{extra > 0 ? ` +${extra}` : ""}</div>
                                                         {mat.hook ? <div className="mix-slot-hook">{mat.hook}</div> : null}
@@ -1579,7 +1635,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                                 ) : null}
                                 {listMixPickables(slotPick).map((m) => (
                                     <div className="mix-mat-row" data-kind={m.kind} onClick={() => toggleSlotItem(slotPick, m.id)} key={m.id}>
-                                        <div className="mix-mat-row-glyph"><KindGlyph kind={m.kind} size={22} /></div>
+                                        <div className="mix-mat-row-glyph"><MixKindAvatar kind={m.kind} avatar={m.kind === "persona" ? m.cover : undefined} size={22} avatarSize={44} /></div>
                                         <div className="mix-mat-info">
                                             <div className="mix-mat-name">
                                                 <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{m.name}</span>

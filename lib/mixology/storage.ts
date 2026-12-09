@@ -188,9 +188,9 @@ export function saveMixMaterial(material: MixMaterial): void {
     const list = loadMixCabinet();
     const idx = list.findIndex((m) => m.id === material.id);
     const stamped = { ...material, updatedAt: Date.now() };
-    // 只有角色卡收封面：其余种类的列表海报由渲染缩样自动生成，
+    // 只有角色卡收封面、面具收头像：其余种类的列表海报由渲染缩样自动生成，
     // 老材料/导入文件残留的 cover 在落库这道总闸口洗掉，不再跟着材料到处走
-    if (stamped.kind !== "character") delete (stamped as { cover?: string }).cover;
+    if (stamped.kind !== "character" && stamped.kind !== "persona") delete (stamped as { cover?: string }).cover;
     if (idx >= 0) list[idx] = stamped;
     else list.push(stamped);
     writeJson(CABINET_KEY, list);
@@ -338,6 +338,22 @@ export function saveMixSession(session: MixSession): void {
     const stamped = { ...session, updatedAt: Date.now() };
     if (idx >= 0) list[idx] = stamped;
     else list.push(stamped);
+    writeJson(SESSIONS_KEY, list);
+}
+
+/**
+ * 只改对局的几个外围字段（备注、单独 API）：不动 updatedAt，
+ * 不然改个备注这一局就跳到列表最上面去了。
+ */
+export function patchMixSessionMeta(id: string, patch: Partial<Pick<MixSession, "note" | "apiConfigId">>): void {
+    const list = readJson<MixSession[]>(SESSIONS_KEY, []);
+    const idx = list.findIndex((s) => s.id === id);
+    if (idx < 0) return;
+    const next: MixSession = { ...list[idx], ...patch };
+    // 清空就把字段去掉，存档里不留空串
+    if (!next.note?.trim()) delete next.note;
+    if (!next.apiConfigId) delete next.apiConfigId;
+    list[idx] = next;
     writeJson(SESSIONS_KEY, list);
 }
 
