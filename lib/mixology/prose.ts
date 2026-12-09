@@ -65,7 +65,18 @@ export type MixProseParagraph =
     /** HTML 片段（模型直接写的标签，或 ```html 代码块）：沙盒框就地渲染 */
     | { type: "html"; html: string }
     /** 其他代码块：等宽显示，lang 是 ``` 后面写的语言名（可空） */
-    | { type: "code"; lang: string; code: string };
+    | { type: "code"; lang: string; code: string }
+    /** 写在正文中间的状态栏 / 小剧场的落点（界面在正文里插的记号，见 mixInsertMark）：渲染时就地画那一块 */
+    | { type: "insert"; index: number };
+
+/**
+ * 正文中间插块的记号：独占一行，私用区字符包着序号，模型写不出来、滤网也碰不到。
+ * 界面把它插进正文再交给渲染，解析到这一行就画第 index 块。
+ */
+export function mixInsertMark(index: number): string {
+    return `\uE000${index}\uE001`;
+}
+const INSERT_MARK_RE = /^\uE000(\d+)\uE001$/;
 
 export type MixProseParseOptions = {
     /** 流式过程中：没闭合的 HTML/代码块先按原文显示，闭合了再渲染，免得半截 HTML 闪来闪去 */
@@ -169,8 +180,8 @@ export function extractMixBlocks(rawInput: string): {
     return { text, ticketRaw: tickets[0]?.raw, encoreRaw: encores[0]?.raw, tickets, encores };
 }
 
-/** 原文里的一块：起点（在原文里的下标）与壳内原文 */
-type MixBlockSpan = { start: number; inner: string };
+/** 原文里的一块：起点、终点（闭合标签之后，都是原文里的下标）与壳内原文 */
+type MixBlockSpan = { start: number; end: number; inner: string };
 
 /** 同 pullFamily 的配对，但剥掉的地方换成等长空白，下标留在原文坐标上 */
 function spanFamily(text: string, tags: TagFamily): { text: string; spans: MixBlockSpan[] } {
@@ -182,14 +193,18 @@ function spanFamily(text: string, tags: TagFamily): { text: string; spans: MixBl
         if (!open) break;
         const end = close.index + close[0].length;
         const inner = text.slice(open.index + open[0].length, close.index).trim();
-        if (inner) spans.push({ start: open.index, inner });
+        if (inner) spans.push({ start: open.index, end, inner });
         text = text.slice(0, open.index) + " ".repeat(end - open.index) + text.slice(end);
     }
     return { text, spans };
 }
 
-/** 一块在这一轮里的位置：在正文前还是正文后，order 是它在原文里的先后 */
-export type MixBlockPlace = { before: boolean; order: number };
+/**
+ * 一块在这一轮里的位置：在正文前还是正文后，order 是它在原文里的先后。
+ * next：块写在正文中间时，紧跟在它后面的那段正文的开头（一行之内、最多 24 字）——
+ * 界面拿它去正文里找落点，把块就地画在那儿；块在正文末尾就没有。
+ */
+export type MixBlockPlace = { before: boolean; order: number; next?: string };
 
 /**
  * 按模型的原文给存下来的块定位，界面照输出顺序摆：写在正文前的画在正文前，
@@ -217,7 +232,7 @@ export function placeMixBlocks(
         const m = (pick === "t" ? tOpen : eOpen) as RegExpExecArray;
         const inner = rest.slice(m.index + m[0].length).trim();
         if (inner) {
-            (pick === "t" ? tSpans : eSpans).push({ start: m.index, inner });
+            (pick === "t" ? tSpans : eSpans).push({ start: m.index, end: rest.length, inner });
             rest = rest.slice(0, m.index);
         }
     }
@@ -229,7 +244,10 @@ export function placeMixBlocks(
             const span = spans.find((s) => !used.has(s) && s.inner === want);
             if (!span) return undefined;
             used.add(span);
-            return { before: firstProse < 0 || span.start < firstProse, order: span.start };
+            const before = firstProse < 0 || span.start < firstProse;
+            // 正文中间的块：记下紧跟其后的正文开头（中间夹着的别的块已经换成空白，自然跳过）
+            const next = before ? "" : rest.slice(span.end).trimStart().split("\n")[0].slice(0, 24).trimEnd();
+            return next ? { before, order: span.start, next } : { before, order: span.start };
         });
     };
     return { tickets: match(tickets, tSpans), encores: match(encores, eSpans) };
@@ -318,6 +336,11 @@ type OpenBlock =
 function pushTextLine(paragraphs: MixProseParagraph[], rawLine: string): void {
     const line = rawLine.trim();
     if (!line) return;
+    const insert = line.match(INSERT_MARK_RE);
+    if (insert) {
+        paragraphs.push({ type: "insert", index: Number(insert[1]) });
+        return;
+    }
     const scene = line.match(/^【(.+)】$/);
     if (scene) {
         paragraphs.push({ type: "scene", text: scene[1].trim() });
