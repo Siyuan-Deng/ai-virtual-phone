@@ -4,7 +4,7 @@
 
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronLeft, ChevronRight, ClipboardPaste, Eraser, Folder, Plus, Save, Trash2, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, ClipboardPaste, Eraser, Folder, Minus, Plus, Save, Trash2, X } from "lucide-react";
 import { Avatar } from "@/components/ui/primitives";
 import { useLongPressReorder } from "@/components/settings/use-long-press-reorder";
 import type { Character } from "@/lib/character-types";
@@ -38,8 +38,10 @@ import type {
   StorySession,
 } from "@/lib/story-storage";
 import {
+  STORY_EXTRA_MAX_ROUNDS,
   STORY_EXTRA_PERSONS,
   STORY_EXTRA_PRESETS_UPDATED_EVENT,
+  clampStoryExtraRounds,
   cleanStoryExtraScenes,
   deleteStoryExtraPreset,
   loadStoryExtraPresets,
@@ -909,7 +911,10 @@ export function StoryExtraOrderCard({
           <span>{order.userName || userName} · {template.userPerson}</span>
           {/* 早先的指令只定了 user 的人称 */}
           {order.charPerson ? <span>{order.charName || charName} · {template.charPerson}</span> : null}
-          {template.includePrevious ? <span>带上之前的番外</span> : null}
+          {template.includePrevious ? (
+            // 早先的指令没记轮数，那时是整个番外窗口都带
+            <span>{typeof (order as { previousRounds?: unknown }).previousRounds === "number" ? `历史番外 · 前 ${template.previousRounds} 轮` : "历史番外 · 全部"}</span>
+          ) : null}
         </div>
       )}
     </div>
@@ -1242,6 +1247,10 @@ export function StoryExtraTemplateSheet({
     }
     if (!fillFromInstruction(text)) setNotice({ text: "剪贴板里不是番外指令" });
   };
+  // 「前几轮」的数字框：打字时可以先删空，离开输入框再收回 1～99
+  const [roundsText, setRoundsText] = useState(String(draft.previousRounds));
+  useEffect(() => setRoundsText(String(draft.previousRounds)), [draft.previousRounds]);
+  const stepRounds = (delta: number) => set({ previousRounds: clampStoryExtraRounds(draft.previousRounds + delta) });
   const personRows = [
     { name: userName, value: draft.userPerson, pick: (value: StoryExtraPerson) => set({ userPerson: value }) },
     { name: charName, value: draft.charPerson, pick: (value: StoryExtraPerson) => set({ charPerson: value }) },
@@ -1366,17 +1375,55 @@ export function StoryExtraTemplateSheet({
             </div>
           ) : null}
         </div>
-        <button
-          type="button"
-          className="story-template-toggle"
-          role="switch"
-          aria-checked={draft.includePrevious}
-          data-on={draft.includePrevious ? "true" : undefined}
-          onClick={() => set({ includePrevious: !draft.includePrevious })}
-        >
-          <span>带上之前的番外内容</span>
-          <i aria-hidden="true" />
-        </button>
+        <div className="story-template-history">
+          <button
+            type="button"
+            className="story-template-toggle"
+            role="switch"
+            aria-checked={draft.includePrevious}
+            data-on={draft.includePrevious ? "true" : undefined}
+            onClick={() => set({ includePrevious: !draft.includePrevious })}
+          >
+            <span>历史番外进入上下文</span>
+            <i aria-hidden="true" />
+          </button>
+          {/* 开着才出现：带这次指令前面的几轮 */}
+          {draft.includePrevious ? (
+            <div className="story-template-toggle story-template-rounds">
+              <span className="story-template-stepper">
+                <span className="story-template-stepper-lead">带上前</span>
+                <button
+                  type="button"
+                  aria-label="少一轮"
+                  disabled={draft.previousRounds <= 1}
+                  onClick={() => stepRounds(-1)}
+                >
+                  <Minus size={13} />
+                </button>
+                <input
+                  value={roundsText}
+                  inputMode="numeric"
+                  aria-label="带上前几轮"
+                  onChange={(event) => {
+                    const digits = event.target.value.replace(/\D/g, "").slice(0, 2);
+                    setRoundsText(digits);
+                    if (digits) set({ previousRounds: clampStoryExtraRounds(digits) });
+                  }}
+                  onBlur={() => setRoundsText(String(draft.previousRounds))}
+                />
+                <button
+                  type="button"
+                  aria-label="多一轮"
+                  disabled={draft.previousRounds >= STORY_EXTRA_MAX_ROUNDS}
+                  onClick={() => stepRounds(1)}
+                >
+                  <Plus size={13} />
+                </button>
+                <span>轮</span>
+              </span>
+            </div>
+          ) : null}
+        </div>
       </div>
       <button
         type="button"

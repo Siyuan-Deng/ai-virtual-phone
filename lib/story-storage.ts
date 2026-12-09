@@ -26,8 +26,11 @@ export type StoryExtraTemplate = {
   userPerson: StoryExtraPerson;
   charPerson: StoryExtraPerson;
   extra: string;
-  /** 这一篇要不要带上之前的番外一起发给模型 */
+  /** 「历史番外进入上下文」：这一篇要不要带上之前的番外一起发给模型 */
   includePrevious: boolean;
+  /** 开着时带这次指令前面的几轮（一轮 = 到 TA 的一条回复为止）。
+   *  早先发出去的指令里没有这项，那时开着就是整个番外窗口都带 */
+  previousRounds: number;
 };
 
 /** 番外单独的绑定；没填的那项跟随剧情 */

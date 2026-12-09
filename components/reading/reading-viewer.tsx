@@ -21,7 +21,8 @@ import {
     DEFAULT_READING_INTERACTION_CONFIG,
     ensureReadingDbAlive,
 } from "@/lib/reading-storage";
-import { resolveUserIdentity } from "@/lib/settings-storage";
+import { loadApiConfigs, loadBindingConfig, resolveBinding, resolveUserIdentity } from "@/lib/settings-storage";
+import { AppApiPickerDialog } from "@/components/settings/app-api-picker-dialog";
 import { loadReadingMarks, saveReadingMark, deleteReadingMark, readingMarkGroup, readingMarkGroupId } from "@/lib/reading-marks";
 import {
     appendReadingAnnotationMemos,
@@ -372,6 +373,17 @@ export function ReadingViewer({ book, appearanceKey, onBack }: Props) {
     const [annotationBatchInput, setAnnotationBatchInput] = useState(String(isPdf ? 5 : 50));
     const [annotationDialogMode, setAnnotationDialogMode] = useState<AnnotationDialogMode | null>(null);
     const [showReadingSettings, setShowReadingSettings] = useState(false);
+    // 阅读设置里的「当前API」：改的是这个陪读角色的「阅读」API，和设置 → 绑定 → 角色 → 阅读是同一项
+    const [readingApiPickerOpen, setReadingApiPickerOpen] = useState(false);
+    const [readingApiRevision, setReadingApiRevision] = useState(0);
+    const readingApiName = useMemo(() => {
+        void readingApiRevision;
+        if (!companionId || !showReadingSettings) return "";
+        // 和批注、讨论时实际用的一样：全局 → 角色默认 → 应用默认 → 角色的阅读
+        const id = resolveBinding(loadBindingConfig(), companionId, "reading").apiConfigId;
+        const api = id ? loadApiConfigs().find(config => config.id === id) : undefined;
+        return api ? api.name || api.provider : "";
+    }, [companionId, showReadingSettings, readingApiRevision]);
     const [showTranslationDialog, setShowTranslationDialog] = useState(false);
     const [pdfRenderDraft, setPdfRenderDraft] = useState(() => ({
         pdfZoom: readingConfig.pdfZoom ?? 1,
@@ -3867,6 +3879,14 @@ export function ReadingViewer({ book, appearanceKey, onBack }: Props) {
                     <div className="reading-settings-grid">
                         <button
                             type="button"
+                            className="ui-btn ui-btn-outline reading-settings-api"
+                            onClick={() => setReadingApiPickerOpen(true)}
+                            disabled={!companionId}
+                        >
+                            当前API：{readingApiName || "未设置"}
+                        </button>
+                        <button
+                            type="button"
                             className="ui-btn ui-btn-outline"
                             onClick={() => { setShowReadingSettings(false); openAnnotationDialog("manual"); }}
                             disabled={generating || !companionId}
@@ -3991,6 +4011,17 @@ export function ReadingViewer({ book, appearanceKey, onBack }: Props) {
                     </div>
                 </ContentDialog>
             )}
+            {showReadingSettings && readingApiPickerOpen && companionId ? (
+                <AppApiPickerDialog
+                    characterId={companionId}
+                    appId="reading"
+                    title="选择阅读 API"
+                    onClose={() => {
+                        setReadingApiPickerOpen(false);
+                        setReadingApiRevision(value => value + 1);
+                    }}
+                />
+            ) : null}
             {showBookmarks && (
                 <ContentDialog
                     title="书签"
