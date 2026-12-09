@@ -157,7 +157,18 @@ export function UserIdentitySettings() {
                         >
                             <div className="min-w-0 flex flex-col gap-1">
                                 <span className="truncate text-[calc(14.4px*var(--app-text-scale,1))] font-bold leading-tight text-[var(--c-text-title)]">{identity.name || "未命名身份"}</span>
-                                <span className="menu-desc truncate">{identity.note?.trim() || identity.occupation || identity.bio || identity.gender || "未填写身份信息"}</span>
+                                {/* 第二行：职业（备注）。备注和职业一样大、一样的颜色；两段都能各自省略，备注不会被长简介挤没 */}
+                                {(() => {
+                                    const base = identity.occupation || identity.bio || identity.gender || "";
+                                    const note = identity.note?.trim();
+                                    if (!base && !note) return <span className="menu-desc truncate">未填写身份信息</span>;
+                                    return (
+                                        <span className="menu-desc flex min-w-0">
+                                            {base ? <span className="truncate" style={{ flex: "0 1 auto" }}>{base}</span> : null}
+                                            {note ? <span className="truncate" style={{ flex: "0 1 auto" }}>{base ? `（${note}）` : note}</span> : null}
+                                        </span>
+                                    );
+                                })()}
                             </div>
                             <div className="flex items-end justify-between gap-2">
                                 {identity.avatarUrl ? (
