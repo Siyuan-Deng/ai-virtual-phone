@@ -262,6 +262,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
     const [shortcutPopOpen, setShortcutPopOpen] = useState(false);
     const shortcutPopRef = useRef<HTMLDivElement | null>(null);
     const shortcutKeyRef = useRef<HTMLButtonElement | null>(null);
+    const inputRef = useRef<HTMLTextAreaElement | null>(null);
     /** 这一局单独用的 API：选了只存在这一局上，不改全局默认 */
     const [apiPickerOpen, setApiPickerOpen] = useState(false);
     /** 长按消息弹出的菜单：哪一条、按在画面上哪一点（相对 .mix-game） */
@@ -849,6 +850,27 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
     useEffect(() => {
         if (!shortcutKeyShown || busy) setShortcutPopOpen(false);
     }, [shortcutKeyShown, busy]);
+    /**
+     * 输入框跟着字变高：先缩回一行量出内容要多高，再撑到那么高；到 max-height（美化可改）为止，
+     * 再多就在框里滚。两边的键靠输入栏的 align-items: flex-end 留在底下。
+     * 正文本来就停在最底下的话，输入栏变高后接着贴底，最后一句不会被盖住。
+     */
+    useLayoutEffect(() => {
+        const el = inputRef.current;
+        if (!el) return;
+        const stage = scrollRef.current;
+        const atBottom = stage ? stage.scrollHeight - stage.scrollTop - stage.clientHeight < 4 : false;
+        el.style.height = "auto";
+        const cs = getComputedStyle(el);
+        const want = cs.boxSizing === "border-box"
+            ? el.scrollHeight + el.offsetHeight - el.clientHeight
+            : el.scrollHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+        const max = parseFloat(cs.maxHeight);
+        const capped = Number.isFinite(max) && want > max;
+        el.style.height = `${capped ? max : want}px`;
+        el.style.overflowY = capped ? "auto" : "hidden";
+        if (stage && atBottom) stage.scrollTop = stage.scrollHeight;
+    }, [input]);
     useEffect(() => {
         if (!shortcutPopOpen) return;
         // 点别处就收：不铺遮罩，点到正文、滚动都照常生效
@@ -1683,6 +1705,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                     </button>
                 ))}
                 <textarea
+                    ref={inputRef}
                     className="mix-game-input"
                     rows={1}
                     value={input}
@@ -1857,7 +1880,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                                         ))}
                                     </div>
                                 ) : (
-                                    <div className="mix-shortcut-empty">还没有：在槽位的「什么时候出现」里选「点快捷指令」</div>
+                                    <div className="mix-shortcut-empty">还没有快捷指令，在槽位的「什么时候出现」里选「点快捷指令」</div>
                                 )}
                             </div>
                             <div className="mix-panel-ops">

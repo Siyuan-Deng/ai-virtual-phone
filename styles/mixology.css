@@ -1844,12 +1844,13 @@
 }
 
 /* 跳到的那一轮：你那句气泡外面亮一圈再淡掉 */
+/* 跳到的那句亮一下就收：亮着停一小会儿，然后很快淡掉 */
 .mix-round-flash > .mix-user-bubble {
-    animation: mix-round-flash 1.1s ease;
+    animation: mix-round-flash 0.7s ease-out;
 }
 
 @keyframes mix-round-flash {
-    0% { box-shadow: 0 0 0 3px rgba(141, 123, 245, 0.45); }
+    0%, 40% { box-shadow: 0 0 0 3px rgba(141, 123, 245, 0.45); }
     100% { box-shadow: 0 0 0 3px transparent; }
 }
 
@@ -2107,10 +2108,11 @@
     }
 }
 
+/* 高度由脚本跟着字撑（一行起，最多到 max-height，再多就框内滚动） */
 .mix-game-input {
     flex: 1;
     min-width: 0;
-    max-height: 108px;
+    max-height: 142px;
     border: 1px solid var(--mix-line);
     border-radius: 18px;
     background: rgba(255, 255, 255, 0.05);
