@@ -368,12 +368,17 @@ export function ApiConfigEditorSheet({
     );
 }
 
-/** 各 App 里打开的编辑页：直接读写存着的 API 配置。挂到手机外壳上，侧栏、抽屉里打开也盖满整屏 */
-function ApiConfigQuickEditor({ configId, onSwitch, onClose }: { configId: string; onSwitch: (id: string) => void; onClose: () => void }) {
+/**
+ * 各 App 里打开的编辑页：直接读写存着的 API 配置。挂到手机外壳上，侧栏、抽屉里打开也盖满整屏。
+ * skin：有自己一套配色的 App（独家特调）挂到自己根上、套一层换颜色变量的类，不弹出一张白的
+ */
+function ApiConfigQuickEditor({ configId, skin, onSwitch, onClose }: { configId: string; skin?: ApiPickerSkin; onSwitch: (id: string) => void; onClose: () => void }) {
     const [configs, setConfigs] = useState<ApiConfig[]>(() => loadApiConfigs());
     const folders = useMemo(() => loadApiConfigFolders(), []);
     const [host, setHost] = useState<HTMLElement | null>(null);
-    useEffect(() => { setHost(document.querySelector<HTMLElement>(".phone-shell") ?? document.body); }, []);
+    useEffect(() => {
+        setHost((skin ? document.querySelector<HTMLElement>(skin.host) : null) ?? document.querySelector<HTMLElement>(".phone-shell") ?? document.body);
+    }, [skin]);
     const config = configs.find(c => c.id === configId);
 
     const persist = (next: ApiConfig[]) => {
@@ -385,7 +390,7 @@ function ApiConfigQuickEditor({ configId, onSwitch, onClose }: { configId: strin
     // portal 出去的点击、按下在 React 里还会冒泡回列表那边（弹窗遮罩点一下就关、抽屉拖动），这里挡住
     const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
     return createPortal(
-        <div style={{ display: "contents" }} onClick={stop} onPointerDown={stop} onTouchStart={stop}>
+        <div className={skin?.className} style={{ display: "contents" }} onClick={stop} onPointerDown={stop} onTouchStart={stop}>
         <ApiConfigEditorSheet
             key={configId}
             config={config}
@@ -409,13 +414,16 @@ function ApiConfigQuickEditor({ configId, onSwitch, onClose }: { configId: strin
 
 const API_SWIPE_WIDTH = 104; // 两个 52px 按钮
 
+/** 选 API 弹窗和编辑页换一身颜色：className 套在最外层（改 Float 的颜色变量），编辑页挂到 host 上 */
+export type ApiPickerSkin = { className: string; host: string };
+
 /**
  * 选 API 的列表（聊天 / 阅读 / 手记的弹窗、剧情侧栏、悬浮快捷键）共用：
  * wrap(id, 行) 包上左滑；行被点时先问 allowPick(id)（刚滑过或有一行开着就只收起，不算选）；
  * editor 放在列表旁边渲染；revision 在复制、编辑完之后变，列表拿它重新读名字。
- * flat：行是一条条分隔线的平铺列表（剧情侧栏、悬浮快捷键），不要圆角
+ * flat：行是一条条分隔线的平铺列表（剧情侧栏、悬浮快捷键），不要圆角；skin 见 ApiPickerSkin
  */
-export function useApiRowSwipe(options?: { flat?: boolean }) {
+export function useApiRowSwipe(options?: { flat?: boolean; skin?: ApiPickerSkin }) {
     const swipe = useSwipeActions(API_SWIPE_WIDTH, { squeeze: true });
     const [editingId, setEditingId] = useState<string | null>(null);
     const [revision, setRevision] = useState(0);
@@ -463,6 +471,7 @@ export function useApiRowSwipe(options?: { flat?: boolean }) {
     const editor = editingId ? (
         <ApiConfigQuickEditor
             configId={editingId}
+            skin={options?.skin}
             onSwitch={(id) => { setEditingId(id); setRevision(value => value + 1); }}
             onClose={() => { setEditingId(null); setRevision(value => value + 1); }}
         />
