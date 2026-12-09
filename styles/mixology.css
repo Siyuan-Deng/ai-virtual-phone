@@ -1421,9 +1421,12 @@
     border-style: dashed;
 }
 
+/* 和左边的「取消」一样大：底栏两颗是一对，主按钮靠紫色区分，不靠字号 */
 .mix-form-footer .mix-brew-btn {
     margin: 0;
-    letter-spacing: 0.08em;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
     flex: 1;
 }
 

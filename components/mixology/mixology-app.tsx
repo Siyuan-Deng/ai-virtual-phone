@@ -92,6 +92,18 @@ async function readAvatarFile(file: File): Promise<string> {
 
 type MixTab = "menu" | "hall" | "bar" | "cabinet" | "games";
 
+/**
+ * 酒局列表上的名字：「角色名 · 配方名」。配方名本身已经以角色名开头的
+ *（导入的「车哉煦 · 白页杂志」这种）就不再叠一次角色名。
+ */
+function mixSessionLabel(session: MixSession): string {
+    const charName = session.charName.trim();
+    const recipeName = session.recipe.name.trim();
+    if (!recipeName) return charName;
+    if (!charName || recipeName.startsWith(charName)) return recipeName;
+    return `${charName} · ${recipeName}`;
+}
+
 // ── 主组件 ──
 
 export function MixologyApp({ onClose }: { onClose: () => void }) {
@@ -912,7 +924,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                             sessions.map((session) => {
                                 const sessionCardId = mixSlotFirstId(session.recipe.slots, "character");
                                 const card = sessionCardId ? cabinet.find((m) => m.id === sessionCardId) : null;
-                                const label = `${session.charName} · ${session.recipe.name}`;
+                                const label = mixSessionLabel(session);
                                 const note = session.note?.trim();
                                 return (
                                     <div className="mix-session-row" key={session.id} onClick={() => setPlaying(session.id)}>
@@ -945,7 +957,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                                 e.stopPropagation();
                                                 setConfirm({
                                                     title: "删除这场酒局？",
-                                                    body: <>「{session.charName} · {session.recipe.name}」的 {mixRoundCount(session.turns)} 轮对话会一起消失，无法找回。</>,
+                                                    body: <>「{mixSessionLabel(session)}」的 {mixRoundCount(session.turns)} 轮对话会一起消失，无法找回。</>,
                                                     confirmText: "删除",
                                                     tone: "danger",
                                                     run: () => { deleteMixSession(session.id); refresh(); },
