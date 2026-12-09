@@ -1902,6 +1902,11 @@
     margin: 10px 0 4px;
 }
 
+/* 这一轮没有思维链：默认不画（美化可以写 display: block 让它常驻，点开是空的） */
+.mix-think[data-empty="true"] {
+    display: none;
+}
+
 .mix-think > summary {
     display: inline-flex;
     align-items: center;
@@ -3663,6 +3668,18 @@
 .mix-shortcut-chip:disabled {
     opacity: 0.4;
     cursor: default;
+}
+
+/* 输入框空着露闪电、打字露发送（两颗都在 DOM 里，按输入栏的 data-idle 切）。
+   美化想让发送键常驻：把这两条反过来写，闪电键另找地方放 */
+.mix-game-inputbar[data-idle="true"] > .mix-send-btn:not(.mix-shortcut-key),
+.mix-game-inputbar:not([data-idle="true"]) > .mix-shortcut-key {
+    display: none;
+}
+
+/* 没开「输入栏常驻」的快捷指令：在弹出的那串里藏着（修改方案里照样能点） */
+.mix-shortcut-pop .mix-shortcut-chip[data-kind="shortcut"]:not([data-pinned]) {
+    display: none;
 }
 
 /* 输入栏常驻：发送键空着时变成闪电，点开往上弹出一串胶囊（不套外框，一颗颗浮在正文上） */
