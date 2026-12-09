@@ -5,7 +5,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { BookOpen, FileText, Plus, Trash2 } from "lucide-react";
+import { BookOpen, FileText, Plus, Trash2, UserRound, X } from "lucide-react";
 import type {
     MixCardProfileMode,
     MixCharacterCard,
@@ -27,7 +27,9 @@ import {
     parseMixCardFreeformText,
 } from "@/lib/mixology/card-freeform";
 import { MixCraftSheet, MixPreviewInline, MixStructureSheet } from "./mixology-preview";
-import { MixConfirm } from "./mixology-shared";
+import { AuthorAvatar, MixConfirm, MixKindAvatar } from "./mixology-shared";
+import { loadUserIdentities } from "@/lib/settings-storage";
+import type { UserIdentity } from "@/components/settings/user-identity";
 
 const OPENING_SEPARATOR = "\n---\n";
 
@@ -123,8 +125,8 @@ const TEXT_FIELD_COPY: Record<"preface" | "base" | "flavor" | "glass" | "strengt
     },
 };
 
-/** 封面统一压到 900px 内的 JPEG dataURL，避免 kv 被大图撑爆 */
-export async function readCoverFile(file: File): Promise<string> {
+/** 封面统一压到 900px 内的 JPEG dataURL，避免 kv 被大图撑爆（面具头像给 320） */
+export async function readCoverFile(file: File, max = 900): Promise<string> {
     const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result));
@@ -137,7 +139,6 @@ export async function readCoverFile(file: File): Promise<string> {
         el.onerror = () => reject(new Error("图片解码失败"));
         el.src = dataUrl;
     });
-    const max = 900;
     const scale = Math.min(1, max / Math.max(img.width, img.height));
     if (scale >= 1 && dataUrl.length < 400_000) return dataUrl;
     const canvas = document.createElement("canvas");
@@ -145,6 +146,35 @@ export async function readCoverFile(file: File): Promise<string> {
     canvas.height = Math.round(img.height * scale);
     canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
     return canvas.toDataURL("image/jpeg", 0.85);
+}
+
+/** 面具头像上限：圆头像用不着大图 */
+const PERSONA_AVATAR_MAX = 320;
+
+/**
+ * 设置里的 user 头像搬过来：本身就小的 dataURL 原样用，太大的压一遍；
+ * 网址头像（http）原样留着，跨域图画不进 canvas，也没必要压
+ */
+async function takeIdentityAvatar(src: string | undefined): Promise<string> {
+    if (!src) return "";
+    if (!src.startsWith("data:") || src.length < 160_000) return src;
+    try {
+        const blob = await (await fetch(src)).blob();
+        return await readCoverFile(new File([blob], "avatar", { type: blob.type }), PERSONA_AVATAR_MAX);
+    } catch {
+        return src;
+    }
+}
+
+/** 设置里的 user 人设 → 面具的人设正文（名字走「你的名字」那一栏，正文里不重复） */
+function personaContentFromIdentity(identity: UserIdentity): string {
+    return [
+        identity.gender && identity.gender !== "保密" ? `性别：${identity.gender}` : "",
+        identity.age ? `年龄：${identity.age}` : "",
+        identity.occupation ? `职业：${identity.occupation}` : "",
+        identity.bio ? `简介：${identity.bio}` : "",
+        identity.customSettings?.trim() ?? "",
+    ].filter(Boolean).join("\n");
 }
 
 type EditorProps = {
@@ -291,10 +321,32 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
     const handleCoverFile = async (file: File | undefined) => {
         if (!file) return;
         try {
-            setCover(await readCoverFile(file));
+            setCover(await readCoverFile(file, kind === "persona" ? PERSONA_AVATAR_MAX : undefined));
         } catch {
-            setError("封面图读取失败，请换一张试试。");
+            setError(kind === "persona" ? "头像读取失败，请换一张试试。" : "封面图读取失败，请换一张试试。");
         }
+    };
+
+    // 面具：从设置里的 user 人设复制一份过来。复制完就是这件面具自己的，
+    // 在这里改不会动设置里那份，设置里再改也不会同步过来
+    const [identityPickOpen, setIdentityPickOpen] = useState(false);
+    const [identities, setIdentities] = useState<UserIdentity[]>([]);
+    const [identityOverwrite, setIdentityOverwrite] = useState<UserIdentity | null>(null);
+    const applyIdentity = async (identity: UserIdentity) => {
+        setIdentityOverwrite(null);
+        setIdentityPickOpen(false);
+        const identityName = identity.name.trim();
+        if (identityName) setName(identityName);
+        setPersonaUserName(identityName);
+        setHook((identity.bio ?? "").split("\n")[0].trim().slice(0, 60));
+        setContent(personaContentFromIdentity(identity));
+        setCover(await takeIdentityAvatar(identity.avatarUrl));
+        setError("");
+    };
+    const pickIdentity = (identity: UserIdentity) => {
+        const filled = name.trim() || hook.trim() || content.trim() || personaUserName.trim() || cover;
+        if (filled) setIdentityOverwrite(identity);
+        else void applyIdentity(identity);
     };
 
     const formValues = { baseInfo, personality, appearance, background, worldview, cognition, relations, plot, extra };
@@ -351,8 +403,8 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
             hook: hook.trim() || undefined,
             author: initial?.author,
             tags: tags.length ? tags : undefined,
-            // 只有角色卡收封面：其余种类连老材料残留的 cover 也在这一步洗掉
-            cover: isCharacter ? cover || undefined : undefined,
+            // 只有角色卡收封面、面具收头像：其余种类连老材料残留的 cover 也在这一步洗掉
+            cover: isCharacter || kind === "persona" ? cover || undefined : undefined,
             createdAt: initial?.createdAt ?? Date.now(),
             updatedAt: Date.now(),
         };
@@ -508,6 +560,38 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
                     </button>
                 </div>
             </div>
+            {kind === "persona" ? (
+                <button
+                    type="button"
+                    className="mix-pill-btn mix-persona-import"
+                    onClick={() => { setIdentities(loadUserIdentities()); setIdentityPickOpen(true); }}
+                >
+                    <UserRound size={14} />
+                    从设置里的 user 人设导入
+                </button>
+            ) : null}
+            {kind === "persona" ? (
+                <Field label="头像" hint="选填，局里暂时不显示，留给美化用">
+                    <div className="mix-cover-picker">
+                        <div className="mix-persona-avatar-preview">
+                            <MixKindAvatar kind="persona" avatar={cover || undefined} size={22} avatarSize={44} />
+                        </div>
+                        <div style={{ display: "flex", gap: 8 }}>
+                            <button type="button" className="mix-pill-btn" onClick={() => fileRef.current?.click()}>{cover ? "换一张" : "选择图片"}</button>
+                            {cover ? (
+                                <button type="button" className="mix-pill-btn" data-tone="ghost" onClick={() => setCover("")}>移除</button>
+                            ) : null}
+                        </div>
+                        <input
+                            ref={fileRef}
+                            type="file"
+                            accept="image/*"
+                            style={{ display: "none" }}
+                            onChange={(e) => { void handleCoverFile(e.target.files?.[0]); e.target.value = ""; }}
+                        />
+                    </div>
+                </Field>
+            ) : null}
             <Field label={isCharacter ? "角色名" : "名称"} hint="必填">
                 <input className="mix-input" value={name} onChange={(e) => setName(e.target.value)} placeholder={isCharacter ? "角色叫什么，就是提示词里的 {{char}}" : `给这件${MIX_KIND_LABELS[kind]}起个名，方便自己在吧台认出来`} />
             </Field>
@@ -1030,6 +1114,50 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
             ) : null}
             {structureOpen ? inOverlay(<MixStructureSheet highlight={kind} onClose={() => setStructureOpen(false)} />) : null}
             {craftOpen ? inOverlay(<MixCraftSheet kind={kind} onClose={() => setCraftOpen(false)} />) : null}
+            {identityPickOpen ? inOverlay(
+                <div className="mix-sheet-mask" onClick={() => setIdentityPickOpen(false)}>
+                    <div className="mix-sheet" onClick={(e) => e.stopPropagation()}>
+                        <div className="mix-sheet-head">
+                            <div className="mix-sheet-title">从 user 人设导入</div>
+                            <button type="button" className="mix-icon-btn" onClick={() => setIdentityPickOpen(false)} aria-label="关闭"><X size={18} /></button>
+                        </div>
+                        <div className="mix-sheet-body">
+                            <div className="mix-struct-note">复制一份过来填好名称、介绍、人设和头像。之后在这里改只改这件面具，不动设置里的 user 人设。</div>
+                            {identities.length === 0 ? (
+                                <div className="mix-empty">设置里还没有 user 人设。</div>
+                            ) : (
+                                <div className="mix-identity-list">
+                                    {identities.map((identity) => {
+                                        const facts = [
+                                            identity.gender && identity.gender !== "保密" ? identity.gender : "",
+                                            identity.age ? `${identity.age} 岁` : "",
+                                            identity.occupation,
+                                        ].filter(Boolean).join(" · ");
+                                        return (
+                                            <button type="button" className="mix-identity-row" onClick={() => pickIdentity(identity)} key={identity.id}>
+                                                <AuthorAvatar name={identity.name} avatar={identity.avatarUrl} size={40} />
+                                                <span className="mix-identity-text">
+                                                    <b>{identity.name || "未命名"}{identity.note ? <em>（{identity.note}）</em> : null}</b>
+                                                    <small>{facts || identity.bio || "没有填资料"}</small>
+                                                </span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>,
+            ) : null}
+            {identityOverwrite ? inOverlay(
+                <MixConfirm
+                    title={`用「${identityOverwrite.name || "未命名"}」覆盖？`}
+                    body="现在填的名称、一句话介绍、你的名字、用户人设和头像会换成这份 user 人设的内容；标签不动。"
+                    confirmText="覆盖"
+                    onConfirm={() => { void applyIdentity(identityOverwrite); }}
+                    onCancel={() => setIdentityOverwrite(null)}
+                />,
+            ) : null}
             {modeConfirm ? inOverlay(
                 <MixConfirm
                     title="切回分框填写？"

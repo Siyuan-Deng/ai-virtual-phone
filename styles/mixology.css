@@ -1142,6 +1142,81 @@
     padding: 14px 0 4px;
 }
 
+/* ── 面具：从设置里的 user 人设导入 + 头像 ── */
+.mix-persona-import {
+    width: 100%;
+    margin: 4px 0 2px;
+    padding: 10px 16px;
+}
+
+.mix-persona-avatar-preview {
+    flex: 0 0 auto;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--mix-violet);
+    background: var(--mix-panel-2);
+    overflow: hidden;
+}
+
+.mix-identity-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.mix-identity-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 11px 12px;
+    border: 1px solid var(--mix-line);
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--mix-text);
+    text-align: left;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.mix-identity-row:active {
+    transform: scale(0.98);
+}
+
+.mix-identity-text {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.mix-identity-text b {
+    font-size: 13.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.mix-identity-text em {
+    font-style: normal;
+    font-weight: 400;
+    color: var(--mix-dim);
+}
+
+.mix-identity-text small {
+    font-size: 11px;
+    color: var(--mix-faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .mix-form-footer .mix-brew-btn {
     margin: 0;
     letter-spacing: 0.08em;
@@ -1181,18 +1256,20 @@
     transform: scale(1.03);
 }
 
-/* 负亮度的追加压暗层：蒙版全开之外再匀压一层黑（--mix-bg-dim 0~0.4），
-   给"默认还不够暗"的亮封面用；在 ::after 之下叠加，互不干扰 */
+/* 比默认更浓的那一截：整层盖一层背景色（--mix-bg-dim 0~1），拉满就完全看不到封面。
+   叠在三段蒙版上面（z-index），拉满时连蒙版的渐变也盖掉，就是纯背景色；
+   默认配色里蒙版和背景是同一个颜色，叠在上面还是下面看起来一样 */
 .mix-game-bg::before {
     content: "";
     position: absolute;
     inset: 0;
-    background: rgb(11, 11, 16);
+    z-index: 1;
+    background: var(--mix-bg, rgb(11, 11, 16));
     opacity: var(--mix-bg-dim, 0);
 }
 
 /* 三段蒙版：顶部压暗保标题、中段轻纱、底部沉底保正文；
-   --mix-bg-mask 是提亮系数（1=原样，0=无蒙版），来自观感微调 */
+   --mix-bg-mask 是蒙版留多少（1=原样，0=无蒙版），来自观感微调 */
 .mix-game-bg::after {
     content: "";
     position: absolute;
@@ -1480,6 +1557,63 @@
     line-height: 1.7;
     white-space: pre-wrap;
     word-break: break-word;
+}
+
+/* ── 右下角「上一轮 / 下一轮」（和剧情 App 同一个组件），bottom 由组件按输入栏高度算 ── */
+.mix-round-jump {
+    position: absolute;
+    right: 12px;
+    z-index: 6;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    transition: opacity 0.25s ease;
+}
+
+.mix-round-jump[data-asleep="true"] {
+    opacity: 0;
+    pointer-events: none;
+}
+
+.mix-round-jump-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(21, 21, 29, 0.72);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    color: var(--mix-text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: opacity 0.2s ease, transform 0.15s ease;
+}
+
+.mix-round-jump-btn:active:not(:disabled) {
+    transform: scale(0.92);
+}
+
+.mix-round-jump-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+/* 给美化用的开关键：平时不显示。美化把它露出来，就能做成「点开才弹出上一轮 / 下一轮」的菜单
+   （点它在 .mix-round-jump 上切 data-menu-open，开着不淡出，点外面收起） */
+.mix-round-jump-menu-toggle {
+    display: none;
+}
+
+/* 跳到的那一轮：你那句气泡外面亮一圈再淡掉 */
+.mix-round-flash > .mix-user-bubble {
+    animation: mix-round-flash 1.1s ease;
+}
+
+@keyframes mix-round-flash {
+    0% { box-shadow: 0 0 0 3px rgba(141, 123, 245, 0.45); }
+    100% { box-shadow: 0 0 0 3px transparent; }
 }
 
 /* 小票：全宽，透明壳——卡片长什么样由作者的渲染代码全权决定，直接浮在底图上 */
@@ -2317,6 +2451,14 @@
     background: var(--mix-panel-2);
 }
 
+.mix-kind-avatar {
+    display: block;
+    flex: 0 0 auto;
+    /* 面具头像就是原来那一格：形状大小跟外面的格子走（列表 44px 圆角方块、槽位 96px） */
+    border-radius: inherit;
+    object-fit: cover;
+}
+
 .mix-mat-row[data-kind="strength"] .mix-mat-row-glyph {
     color: var(--mix-gold);
 }
@@ -2964,6 +3106,92 @@
 }
 
 /* 回传轮数调节行：和上面那排 chip、彼此之间都留出空隙，不黏在一起 */
+/* 独家特调里借用的 Float 弹窗（选 API 弹窗、左滑打开的 API 编辑页）：
+   把 Float 的颜色变量换成特调这一套，不在暗色画面上忽然弹出一张白的。
+   跟着 --mix-* 走，界面 CSS 改了特调的配色，这里一起变 */
+.mix-float-skin {
+    --c-page-body-bg: var(--mix-bg);
+    --c-panel: var(--mix-panel);
+    --c-panel-border: var(--mix-line);
+    --c-card: var(--mix-panel-2);
+    --c-card-border: var(--mix-line);
+    --c-text-title: var(--mix-text);
+    --c-text: var(--mix-dim);
+    --c-text-body: var(--mix-text);
+    --c-icon: var(--mix-dim);
+    --c-icon-active: var(--mix-violet);
+    --c-input: rgba(255, 255, 255, 0.06);
+    --c-input-border: var(--mix-line);
+    --c-border: var(--mix-line);
+    --c-overlay: rgba(0, 0, 0, 0.55);
+    /* 编辑页的「测试连接」、打开的开关原来是亮绿 */
+    --c-success: var(--mix-violet);
+    color-scheme: dark;
+}
+
+.mix-float-skin .ui-toggle:not([data-checked]) {
+    background: rgba(255, 255, 255, 0.12);
+}
+
+.mix-float-skin .binding-picker-dialog {
+    border: 1px solid var(--mix-line);
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+}
+
+.mix-float-skin .binding-sheet-option[data-selected="true"] {
+    background: rgba(141, 123, 245, 0.16);
+}
+
+.mix-float-skin .binding-sheet-option[data-selected="true"] .binding-sheet-check {
+    background: rgba(141, 123, 245, 0.22);
+}
+
+/* 左滑出来的「复制 / 编辑」：Float 原来的蓝、绿在暗色上太跳，换成特调的紫 */
+.mix-float-skin .api-row-swipe .ui-swipe-action[data-variant="api-copy"] { background: #3a3550; color: var(--mix-text); }
+.mix-float-skin .api-row-swipe .ui-swipe-action[data-variant="api-edit"] { background: var(--mix-violet); color: #fff; }
+
+/* 修改方案第一行：这一局用哪个 API（不改全局） */
+.mix-api-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    margin: 0 0 12px;
+    padding: 11px 12px 11px 14px;
+    border: 1px solid var(--mix-line);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--mix-dim);
+    font-family: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+    text-align: left;
+}
+
+.mix-api-row:active {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.mix-api-row-label {
+    flex: 0 0 auto;
+    color: var(--mix-text);
+    font-weight: 600;
+}
+
+.mix-api-row-value {
+    flex: 1;
+    min-width: 0;
+    text-align: right;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.mix-api-row-value[data-own="true"] {
+    color: var(--mix-violet);
+    font-weight: 600;
+}
+
 .mix-histlimit {
     display: flex;
     align-items: center;

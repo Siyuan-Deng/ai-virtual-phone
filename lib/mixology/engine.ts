@@ -2,7 +2,7 @@
 // 独家特调 · 对局运行时：开局、出杯（生成回复）、重说、继续。
 //
 // 特调不走聊天预设/正则管线——一杯特调自带全部提示词，正文协议由 App 自有解析器处理。
-// API 走全局默认接口配置（与角色绑定无关，特调对局是独立世界）。
+// API 默认走全局默认接口配置（与角色绑定无关，特调对局是独立世界）；某一局单独选了就用那一局的。
 
 import { ChatEngineError, sendLLMRequest, sendLLMStreamRequest } from "../chat-engine";
 import { collectPresetInstructions, type LLMMessage, type PresetInstructionBlocks } from "../llm-prompt-assembler";
@@ -51,10 +51,14 @@ import { disposeMixTrusted, runMixTrustedHook } from "./trusted-runtime";
 export const MIX_PROMPT_APP_ID = "mixology";
 const MIX_PROMPT_TAGS = ["mixology"];
 
-/** 对局用的 API 配置：全局默认接口 */
-export function resolveMixApiConfig(): ApiConfig | null {
-    const binding = loadBindingConfig();
+/** 对局用的 API 配置：这一局单独选的 → 全局默认接口 → 第一条 */
+export function resolveMixApiConfig(session?: Pick<MixSession, "apiConfigId"> | null): ApiConfig | null {
     const configs = loadApiConfigs();
+    if (session?.apiConfigId) {
+        const own = configs.find((c) => c.id === session.apiConfigId);
+        if (own) return own;
+    }
+    const binding = loadBindingConfig();
     const id = binding.globalDefaults.apiConfigId;
     if (id) {
         const found = configs.find((c) => c.id === id);
@@ -532,7 +536,7 @@ async function runMixGeneration(
     sections?: MixHookSection[],
     lastReply?: string,
 ): Promise<MixReplyResult> {
-    const apiConfig = resolveMixApiConfig();
+    const apiConfig = resolveMixApiConfig(session);
     if (!apiConfig) {
         throw new ChatEngineError("还没有配置 API 接口，请先到设置里添加。");
     }

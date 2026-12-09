@@ -47,6 +47,20 @@ export function KindGlyph({ kind, size = 26 }: { kind: MixMaterialKind; size?: n
 }
 
 /**
+ * 面具配了头像就画圆头像，没配（或图挂了）就是原来的线条图标。
+ * avatar 只给面具传：其它种类的 cover 是封面海报，不在这里画。
+ */
+export function MixKindAvatar({ kind, avatar, size = 26, avatarSize }: { kind: MixMaterialKind; avatar?: string; size?: number; avatarSize: number }) {
+    const [broken, setBroken] = useState(false);
+    useEffect(() => { setBroken(false); }, [avatar]);
+    if (avatar && !broken) {
+        // eslint-disable-next-line @next/next/no-img-element
+        return <img className="mix-kind-avatar" src={avatar} alt="" style={{ width: avatarSize, height: avatarSize }} onError={() => setBroken(true)} />;
+    }
+    return <KindGlyph kind={kind} size={size} />;
+}
+
+/**
  * 作者小头像：没有头像就用名字首字的圆片。线上详情、酒柜详情、创作者资料入口共用。
  * name 必须传"旁边实际显示的那个名字"（自己没起笔名就是「我」，别人没署名就是「匿名调酒师」），
  * 圆片里的字才不会和名字对不上。
@@ -167,7 +181,7 @@ export function MatCard({
 
     return (
         <div className="mix-mat-row" data-kind={kind} onClick={onClick}>
-            <div className="mix-mat-row-glyph"><KindGlyph kind={kind} size={22} /></div>
+            <div className="mix-mat-row-glyph"><MixKindAvatar kind={kind} avatar={kind === "persona" ? cover : undefined} size={22} avatarSize={44} /></div>
             <div className="mix-mat-info">
                 <div className="mix-mat-name">
                     <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{name}</span>

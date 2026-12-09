@@ -13,6 +13,7 @@ import {
     deleteMixMaterial,
     deleteMixRecipe,
     deleteMixSession,
+    patchMixSessionMeta,
     getMixBuiltin,
     getMixMaterial,
     isMixBuiltinId,
@@ -59,7 +60,7 @@ import { loadMixAppCss, MIX_APP_CSS_EVENT } from "@/lib/mixology/app-css";
 import { MixMatAutoCover, mixMatHasAutoCover } from "./mixology-preview";
 import { MixologyGame } from "./mixology-game";
 import { CommentThread, MixologyHall } from "./mixology-hall";
-import { AuthorAvatar, KindGlyph, MatCard, MaterialDetail, MixConfirm, MixTagList, SealedNote, formatMixTime } from "./mixology-shared";
+import { AuthorAvatar, KindGlyph, MatCard, MixKindAvatar, MaterialDetail, MixConfirm, MixTagList, SealedNote, formatMixTime } from "./mixology-shared";
 import { MixConnectorSheet } from "./connector-sheet";
 import { MixSlotEditor } from "./slot-editor";
 import { describeMixCondition } from "@/lib/mixology/state";
@@ -146,6 +147,8 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
     const [slotPicker, setSlotPicker] = useState<MixMaterialKind | null>(null);
     const [slotEditor, setSlotEditor] = useState<MixMaterialKind | null>(null);
     const [nameSheetOpen, setNameSheetOpen] = useState(false);
+    /** 对局列表上改某一局的备注 */
+    const [noteEdit, setNoteEdit] = useState<{ id: string; label: string; draft: string } | null>(null);
     const [recipeName, setRecipeName] = useState("");
     const [openingPicker, setOpeningPicker] = useState<MixRecipe | null>(null);
     const [playing, setPlaying] = useState<string | null>(null);
@@ -737,7 +740,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                                         // eslint-disable-next-line @next/next/no-img-element
                                                         <img className="mix-slot-cover" src={chosen.cover} alt={chosen.name} />
                                                     ) : (
-                                                        <div className="mix-slot-glyph"><KindGlyph kind={kind} size={34} /></div>
+                                                        <div className="mix-slot-glyph"><MixKindAvatar kind={kind} avatar={chosen.kind === "persona" ? chosen.cover : undefined} size={34} avatarSize={96} /></div>
                                                     )}
                                                     <div className="mix-slot-name">{chosen.name}{extra > 0 ? ` +${extra}` : ""}</div>
                                                     {stack.length > 1 ? (
@@ -864,7 +867,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                         name={material.name}
                                         hook={material.hook}
                                         tags={material.tags}
-                                        cover={material.kind === "character" ? material.cover : undefined}
+                                        cover={material.kind === "character" || material.kind === "persona" ? material.cover : undefined}
                                         preview={mixMatHasAutoCover(material) ? <MixMatAutoCover material={material} /> : undefined}
                                         badge={isMixBuiltinId(material.id)
                                             ? "官方"
@@ -895,6 +898,8 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                             sessions.map((session) => {
                                 const sessionCardId = mixSlotFirstId(session.recipe.slots, "character");
                                 const card = sessionCardId ? cabinet.find((m) => m.id === sessionCardId) : null;
+                                const label = `${session.charName} · ${session.recipe.name}`;
+                                const note = session.note?.trim();
                                 return (
                                     <div className="mix-session-row" key={session.id} onClick={() => setPlaying(session.id)}>
                                         {card?.cover ? (
@@ -904,9 +909,21 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                             <div className="mix-session-ava-fallback">{session.charName.slice(0, 1)}</div>
                                         )}
                                         <div className="mix-session-info">
-                                            <div className="mix-session-name">{session.charName} · {session.recipe.name}</div>
-                                            <div className="mix-session-sub">{mixRoundCount(session.turns)} 轮 · {formatMixTime(session.updatedAt)}</div>
+                                            {/* 写了备注：备注当标题，原来的「角色 · 特调名」挪到第二行 */}
+                                            <div className="mix-session-name">{note || label}</div>
+                                            <div className="mix-session-sub">{note ? `${label} · ` : ""}{mixRoundCount(session.turns)} 轮 · {formatMixTime(session.updatedAt)}</div>
                                         </div>
+                                        <button
+                                            type="button"
+                                            className="mix-icon-btn"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                setNoteEdit({ id: session.id, label, draft: session.note ?? "" });
+                                            }}
+                                            aria-label="编辑备注"
+                                        >
+                                            <Pencil size={16} />
+                                        </button>
                                         <button
                                             type="button"
                                             className="mix-icon-btn"
@@ -1351,7 +1368,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                             name={material.name}
                                             hook={material.hook}
                                             tags={material.tags}
-                                            cover={material.kind === "character" ? material.cover : undefined}
+                                            cover={material.kind === "character" || material.kind === "persona" ? material.cover : undefined}
                                             preview={mixMatHasAutoCover(material) ? <MixMatAutoCover material={material} /> : undefined}
                                             badge={isMixBuiltinId(material.id) ? "官方" : undefined}
                                             onClick={() => {
@@ -1381,6 +1398,43 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                     ))}
                                 </div>
                             )}
+                        </div>
+                    </div>
+                </div>
+            ) : null}
+
+            {/* 酒局备注：只改列表上这一行怎么显示，不动对局内容，也不把这一局顶到最上面 */}
+            {noteEdit ? (
+                <div className="mix-sheet-mask" onClick={() => setNoteEdit(null)}>
+                    <div className="mix-sheet" onClick={(e) => e.stopPropagation()}>
+                        <div className="mix-sheet-head">
+                            <div className="mix-sheet-title">酒局备注</div>
+                            <button type="button" className="mix-icon-btn" onClick={() => setNoteEdit(null)} aria-label="关闭"><X size={18} /></button>
+                        </div>
+                        <div className="mix-sheet-body">
+                            <input
+                                className="mix-input"
+                                value={noteEdit.draft}
+                                onChange={(e) => setNoteEdit({ ...noteEdit, draft: e.target.value })}
+                                placeholder={noteEdit.label}
+                                maxLength={60}
+                                autoFocus
+                            />
+                            <div className="mix-struct-note" style={{ marginTop: 8 }}>写了就显示在酒局列表上，原来的「{noteEdit.label}」挪到第二行；清空就改回去。</div>
+                            <div className="mix-form-footer">
+                                <button type="button" className="mix-ghost-btn" onClick={() => setNoteEdit(null)}>取消</button>
+                                <button
+                                    type="button"
+                                    className="mix-brew-btn"
+                                    onClick={() => {
+                                        patchMixSessionMeta(noteEdit.id, { note: noteEdit.draft.trim() || undefined });
+                                        setNoteEdit(null);
+                                        refresh();
+                                    }}
+                                >
+                                    保存
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>
