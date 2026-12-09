@@ -63,6 +63,7 @@ import { loadWorldBookFolders, loadWorldBookRootOrder, type WorldBookFolder } fr
 import { loadApiConfigFolders, loadApiConfigRootOrder, type ApiConfigFolder } from "@/lib/api-config-folders";
 import { BindingSheetFolderOptions } from "./folder-picker-options";
 import type { UserIdentity } from "@/components/settings/user-identity";
+import { userIdentityLabelParts } from "@/lib/user-identity-label";
 import { loadCharacters } from "@/lib/character-storage";
 import type { Character } from "@/lib/character-types";
 
@@ -475,7 +476,8 @@ export function BindingManager() {
         }
     };
 
-    const getBindingFieldOptions = (field: BindingField): { id: string; name: string }[] => {
+    /** hint：名字后面浅灰色括号里的那部分（同名人设靠它分） */
+    const getBindingFieldOptions = (field: BindingField): { id: string; name: string; hint?: string | null }[] => {
         switch (field) {
             case "apiConfigId":
                 return apiConfigs.map(c => ({ id: c.id, name: c.name || c.provider }));
@@ -484,7 +486,8 @@ export function BindingManager() {
             case "presetId":
                 return presets.map(p => ({ id: p.id, name: p.name }));
             case "userIdentityId":
-                return identities.map(i => ({ id: i.id, name: i.name }));
+                // 同名的面具带上备注（没备注就带职业/简介）才分得清
+                return identities.map(i => ({ id: i.id, ...userIdentityLabelParts(i, identities) }));
             case "worldBookIds":
                 return worldBooks.map(w => ({ id: w.id, name: w.name }));
             case "regexIds":
@@ -504,7 +507,8 @@ export function BindingManager() {
         }
         const value = slot[field];
         const selected = options.find(item => item.id === value);
-        return selected ? { text: selected.name, isEmpty: false } : { text: "", isEmpty: true };
+        if (!selected) return { text: "", isEmpty: true };
+        return { text: selected.hint ? `${selected.name}（${selected.hint}）` : selected.name, isEmpty: false };
     };
 
     const getInheritedFieldLabel = (field: BindingField, fallback: string): string => {
@@ -804,7 +808,10 @@ export function BindingManager() {
                                             }}
                                         >
                                             <span className="binding-sheet-check">{selected && <Check size={15} />}</span>
-                                            <span className="binding-sheet-option-text">{option.name}</span>
+                                            <span className="binding-sheet-option-text">
+                                                {option.name}
+                                                {option.hint ? <span className="binding-sheet-option-hint">（{option.hint}）</span> : null}
+                                            </span>
                                         </button>
                                     );
                                 })
@@ -931,7 +938,10 @@ export function BindingManager() {
                                             }}
                                         >
                                             <span className="binding-sheet-check">{selected && <Check size={15} />}</span>
-                                            <span className="binding-sheet-option-text">{option.name}</span>
+                                            <span className="binding-sheet-option-text">
+                                                {option.name}
+                                                {option.hint ? <span className="binding-sheet-option-hint">（{option.hint}）</span> : null}
+                                            </span>
                                         </button>
                                     );
                                 })
