@@ -1582,11 +1582,12 @@
     transition: none;
 }
 
-/* 底下留白比快捷键那排高一点：滚到底时最后一行不压在「重说」下面 */
+/* 底下留一点白：滚到底时最后一行不贴着输入栏。
+   美化把输入框上面那排快捷键（.mix-game-quickbar）放出来时，记得把这里加高到 44px 左右 */
 .mix-game-scroll::after {
     content: "";
     display: block;
-    height: 44px;
+    height: 24px;
 }
 
 /* 旧轮次懒加载：顶上一颗「查看更早」 */
@@ -1955,8 +1956,10 @@
 }
 
 /* ── 输入栏上面那排快捷键（重说 / 本局 API）──
-   零高度的一行：键浮在正文最底下，不占版面。美化想藏就写 .mix-game-quickbar { display: none; } */
+   默认藏着：重说在长按消息里、API 在修改方案里都有。这排只是留给美化的入口，
+   想用就写 .mix-game-quickbar { display: block; }（零高度，键浮在正文最底下，不占版面） */
 .mix-game-quickbar {
+    display: none;
     position: relative;
     z-index: 7;
     flex: 0 0 auto;
@@ -3580,6 +3583,107 @@
 .mix-api-row-value[data-own="true"] {
     color: var(--mix-violet);
     font-weight: 600;
+}
+
+/* 修改方案里背景图下面：快捷指令。顶上一行标题 + 「输入栏常驻」开关，下面一颗颗点了就发 */
+.mix-shortcut-box {
+    margin: -4px 0 12px;
+    padding: 10px 12px 12px 14px;
+    border: 1px solid var(--mix-line);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.04);
+    font-size: 12.5px;
+    color: var(--mix-dim);
+}
+
+.mix-shortcut-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.mix-shortcut-pin {
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--mix-faint);
+}
+
+.mix-shortcut-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+}
+
+.mix-shortcut-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    height: 30px;
+    padding: 0 12px;
+    border: 1px solid rgba(141, 123, 245, 0.35);
+    border-radius: 15px;
+    background: rgba(141, 123, 245, 0.12);
+    color: var(--mix-text);
+    font-family: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+    transition: transform 0.15s, opacity 0.2s;
+}
+
+.mix-shortcut-chip svg {
+    flex: 0 0 auto;
+    color: var(--mix-violet);
+}
+
+.mix-shortcut-chip span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.mix-shortcut-chip:active:not(:disabled) {
+    transform: scale(0.95);
+}
+
+.mix-shortcut-chip:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+/* 输入栏常驻：发送键空着时变成闪电，点开往上弹出一串胶囊（不套外框，一颗颗浮在正文上） */
+.mix-shortcut-pop {
+    position: absolute;
+    right: 12px;
+    bottom: calc(100% + 8px);
+    z-index: 8;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+    max-width: calc(100% - 24px);
+    animation: mixShortcutPopIn 0.16s ease-out;
+}
+
+.mix-shortcut-pop .mix-shortcut-chip {
+    height: 34px;
+    padding: 0 14px;
+    background: rgba(24, 24, 32, 0.92);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+}
+
+@keyframes mixShortcutPopIn {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+.mix-shortcut-empty {
+    margin-top: 8px;
+    font-size: 11.5px;
+    color: var(--mix-faint);
 }
 
 /* 修改方案第二行：这一局自己的背景图（整行点了选图，传过的右边多个「恢复」） */

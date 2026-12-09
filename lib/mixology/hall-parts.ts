@@ -17,7 +17,8 @@ export type PartCondition =
     | { type: "turn"; after: number }
     | { type: "var"; name: string; op: string; value: string }
     | { type: "keyword"; words: string[]; within?: number }
-    | { type: "chance"; percent: number };
+    | { type: "chance"; percent: number }
+    | { type: "shortcut"; label: string };
 
 export type RecipePartRef = {
     id: string;
@@ -63,6 +64,11 @@ export function normalizePartCondition(value: unknown): PartCondition | undefine
         const percent = Math.floor(Number(record.percent));
         if (!Number.isFinite(percent) || percent < 0 || percent > 100) return undefined;
         return { type: "chance", percent };
+    }
+    if (type === "shortcut") {
+        const label = cleanText(record.label, 20);
+        if (!label) return undefined;
+        return { type: "shortcut", label };
     }
     return undefined;
 }

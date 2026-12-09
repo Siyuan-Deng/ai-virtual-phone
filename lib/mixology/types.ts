@@ -679,7 +679,13 @@ export type MixCondition =
     /** 最近 within 轮里提到过其中任一个词（默认只看最近 1 轮） */
     | { type: "keyword"; words: string[]; within?: number }
     /** 随机 percent% 的轮次生效 */
-    | { type: "chance"; percent: number };
+    | { type: "chance"; percent: number }
+    /**
+     * 点快捷指令「label」发出的那一轮生效：气泡上只有按钮上的字，
+     * 这件材料（比如写着整套微博模板的尾调）只跟着这一轮进提示词。
+     * 方案里所有这种条件的 label 去重后，就是对局里能点的快捷指令。
+     */
+    | { type: "shortcut"; label: string };
 
 /** 配方里的一条材料：材料 id + 生效条件 */
 export type MixSlotEntry = {
@@ -750,6 +756,8 @@ export type MixTurnBlock = {
 export type MixTurn = {
     id: string;
     role: "user" | "assistant";
+    /** 点快捷指令发出的那一句（user 侧）：按钮上的字。生效条件「点快捷指令」认的就是它，重说这一轮也还认 */
+    shortcut?: string;
     /** 正文（assistant 侧已剥离小票块） */
     text: string;
     /**
@@ -872,6 +880,8 @@ export type MixSession = {
      * 回传窗口（historyLimit）之外的轮只把摘要合成「前情提要」发给模型。见 summary.ts。
      */
     summaryMemory?: boolean;
+    /** 快捷指令常驻在输入栏附近（修改方案里的开关）：默认收着，在修改方案里照样能点 */
+    shortcutsPinned?: boolean;
     /**
      * 背景观感微调（对局页右上角亮度按钮）：mask -100~100（0 为默认三段蒙版原样，
      * 正值往无蒙版提亮、100 为完全无蒙版；负值再盖一层背景色、-100 就只剩背景色看不到封面）。

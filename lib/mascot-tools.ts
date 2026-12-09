@@ -897,12 +897,12 @@ const MIX_SAVE_RECIPE_SCHEMA = {
                     material: { type: "string", description: "材料名或 id" },
                     when: {
                         type: "object",
-                        description: "可选生效条件（character/persona 不可设）：{type:'turn',after:N} / {type:'var',name,op,value} / {type:'keyword',words:[…],within?} / {type:'chance',percent:N}",
+                        description: "可选生效条件（character/persona 不可设）：{type:'turn',after:N} / {type:'var',name,op,value} / {type:'keyword',words:[…],within?} / {type:'chance',percent:N} / {type:'shortcut',label}（点快捷指令「label」那一轮才生效）",
                         properties: {
-                            type: { type: "string", enum: ["turn", "var", "keyword", "chance"] },
+                            type: { type: "string", enum: ["turn", "var", "keyword", "chance", "shortcut"] },
                             after: { type: "number" }, name: { type: "string" }, op: { type: "string" },
                             value: { type: "string" }, words: { type: "array", items: { type: "string" } },
-                            within: { type: "number" }, percent: { type: "number" },
+                            within: { type: "number" }, percent: { type: "number" }, label: { type: "string" },
                         },
                         required: ["type"],
                     },

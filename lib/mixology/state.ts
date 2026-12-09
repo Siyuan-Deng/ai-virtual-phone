@@ -118,6 +118,8 @@ export type MixConditionContext = {
     state: MixState;
     /** 最近若干轮的正文（含玩家这一句），下标 0 是最近的一轮 */
     recentTexts: string[];
+    /** 最近一轮是点快捷指令发的：按钮上的字（最近一轮是角色回复、或是打字发的就没有） */
+    shortcut?: string;
     /** 随机源，注入是为了让测试可复现 */
     random?: () => number;
 };
@@ -137,6 +139,8 @@ export function matchMixCondition(when: MixCondition | undefined, ctx: MixCondit
             const haystack = ctx.recentTexts.slice(0, within).join("\n").toLowerCase();
             return words.some((word) => haystack.includes(word));
         }
+        case "shortcut":
+            return Boolean(ctx.shortcut) && ctx.shortcut === when.label.trim();
         case "chance": {
             const percent = Math.max(0, Math.min(100, when.percent));
             if (percent <= 0) return false;
@@ -153,10 +157,12 @@ const MIX_KEYWORD_MAX_LOOKBACK = 10;
 
 /** 从对局取出判定现场（下标 0 是最近的一轮） */
 export function buildMixConditionContext(session: MixSession): MixConditionContext {
+    const last = session.turns[session.turns.length - 1];
     return {
         turnCount: session.turns.length,
         state: session.state ?? {},
         recentTexts: session.turns.slice(-MIX_KEYWORD_MAX_LOOKBACK).reverse().map((t) => t.text),
+        shortcut: last?.role === "user" ? last.shortcut?.trim() || undefined : undefined,
     };
 }
 
@@ -198,6 +204,8 @@ export function describeMixCondition(when: MixCondition | undefined): string {
             const scope = within > 1 ? `最近 ${within} 轮内` : "";
             return `${scope}提到「${words.join("、") || "…"}」的时候`;
         }
+        case "shortcut":
+            return `点快捷指令「${when.label.trim() || "…"}」的时候`;
         case "chance":
             return `随机 ${Math.max(0, Math.min(100, when.percent))}% 的时候`;
         default:
