@@ -8,6 +8,10 @@ export const ICON_LAYOUT_STORAGE_KEY = "ai_phone_icon_layout_v2";
 export const ICON_LAYOUT_STORAGE_KEY_V1 = "ai_phone_icon_layout_v1";
 export const DOCK_LAYOUT_STORAGE_KEY = "ai_phone_dock_layout_v1";
 export const DESKTOP_FOLDERS_STORAGE_KEY = "ai_phone_desktop_folders_v1";
+/** 在桌面编辑态点 × 移除的图标（app 本体和数据都还在，「添加 → 应用」里能加回来） */
+export const DESKTOP_HIDDEN_ICONS_STORAGE_KEY = "ai_phone_desktop_hidden_icons_v1";
+/** 设置永远留在桌面上，不然移除后连「恢复默认」都点不到 */
+export const UNREMOVABLE_DESKTOP_ICON_IDS: ReadonlySet<string> = new Set(["settings"]);
 
 /** Max icons the dock can hold. Dragging a page icon in is rejected once full. */
 export const DOCK_MAX = 4;
@@ -16,6 +20,26 @@ registerKvMigration(ICON_LAYOUT_STORAGE_KEY);
 registerKvMigration(ICON_LAYOUT_STORAGE_KEY_V1);
 registerKvMigration(DOCK_LAYOUT_STORAGE_KEY);
 registerKvMigration(DESKTOP_FOLDERS_STORAGE_KEY);
+registerKvMigration(DESKTOP_HIDDEN_ICONS_STORAGE_KEY);
+
+/**
+ * 从桌面移除的图标。桌面的兜底（默认图标哪儿都不在就补回页面）和导入主题包时补自定义 app 图标
+ * 都会跳过这些——不然刚移除，下次打开又自己回来了。设置不在其中。
+ */
+export function loadHiddenDesktopIcons(): Set<DesktopIconId> {
+  try {
+    const parsed = JSON.parse(kvGet(DESKTOP_HIDDEN_ICONS_STORAGE_KEY) || "[]") as unknown;
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((id): id is DesktopIconId => typeof id === "string" && !UNREMOVABLE_DESKTOP_ICON_IDS.has(id)));
+  } catch {
+    return new Set();
+  }
+}
+
+export function writeHiddenDesktopIcons(ids: Iterable<DesktopIconId>): void {
+  const list = Array.from(new Set(ids)).filter(id => !UNREMOVABLE_DESKTOP_ICON_IDS.has(id));
+  kvSet(DESKTOP_HIDDEN_ICONS_STORAGE_KEY, JSON.stringify(list));
+}
 
 export type DesktopPageKey = `page${number}`;
 
@@ -199,7 +223,8 @@ export function appendMissingCustomAppIcons(
   for (const icon of getDesktopIconLayoutItems(layout)) {
     present.add(icon.id);
   }
-  const missing = Array.from(getInstalledCustomIconIds()).filter((id) => !present.has(id)) as DesktopIconId[];
+  const hidden = loadHiddenDesktopIcons();
+  const missing = Array.from(getInstalledCustomIconIds()).filter((id) => !present.has(id) && !hidden.has(id as DesktopIconId)) as DesktopIconId[];
   if (missing.length === 0) {
     return layout;
   }

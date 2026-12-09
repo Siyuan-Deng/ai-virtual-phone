@@ -84,6 +84,7 @@ import {
   CUSTOM_APP_PLACE_DESKTOP_EVENT,
   loadCustomAppIconStyles,
   loadInstalledCustomApps,
+  uninstallCustomAppAsync,
   type CustomAppIconStyle,
 } from "@/lib/custom-app-storage";
 import {
@@ -131,6 +132,9 @@ import {
   writeDesktopFolders,
   DOCK_LAYOUT_STORAGE_KEY,
   DOCK_MAX,
+  UNREMOVABLE_DESKTOP_ICON_IDS,
+  loadHiddenDesktopIcons,
+  writeHiddenDesktopIcons,
   type DesktopFolderMap,
   type DesktopIconLayout,
   type DesktopPageKey,
@@ -547,8 +551,10 @@ function normalizeLayout(raw: unknown, widgets: WidgetInstance[], dockIds: Set<D
   }
   const allDefaults = [...PAGE_1_DEFAULT, ...PAGE_2_DEFAULT, ...PAGE_3_DEFAULT, ...DOCK_DEFAULT];
 
+  // 编辑态里点 × 从桌面移除的不补（设置除外，loadHiddenDesktopIcons 里就排除了）
+  const hiddenIds = loadHiddenDesktopIcons();
   for (const id of allDefaults) {
-    if (allPlaced.has(id) || dockIds.has(id)) continue;
+    if (allPlaced.has(id) || dockIds.has(id) || hiddenIds.has(id)) continue;
     const primaryPage = PAGE_1_DEFAULT.includes(id) ? 1 : PAGE_2_DEFAULT.includes(id) ? 2 : PAGE_3_DEFAULT.includes(id) ? 3 : 1;
     // placeIconOnAvailablePage 页满会顺延到下一页乃至新开一页——
     // 曾经这里只在现有页里找空格，页面被图标和组件占满时就静默放弃，
@@ -1281,7 +1287,9 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     return [...WIDGET_CATALOG, ...diyEntries];
   }, [diyTemplates]);
 
-  const [widgetPickerTab, setWidgetPickerTab] = useState<"standard" | "freestyle">("standard");
+  const [widgetPickerTab, setWidgetPickerTab] = useState<"standard" | "freestyle" | "apps">("standard");
+  // 编辑态点了图标右上角的 ×：等确认（自定义 app 还能选卸载）
+  const [removeIconTarget, setRemoveIconTarget] = useState<DesktopIconId | null>(null);
   const [showDesktopCustomizer, setShowDesktopCustomizer] = useState(false);
   const pageKeys = useMemo(() => getDesktopPageKeysForState(layout, widgets), [layout, widgets]);
   const pageCount = pageKeys.length;
@@ -2375,6 +2383,127 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
 
   const activeIcon = activeApp ? getDesktopIconMeta(activeApp) : null;
 
+  /** 编辑态点 × 确认后：图标从桌面页面 / dock 上拿掉，记进「已移除」。app 本体和数据都不动 */
+  const removeIconFromDesktop = (iconId: DesktopIconId) => {
+    if (UNREMOVABLE_DESKTOP_ICON_IDS.has(iconId)) return;
+    const hiddenIds = loadHiddenDesktopIcons();
+    hiddenIds.add(iconId);
+    writeHiddenDesktopIcons(hiddenIds);
+    if (dockRef.current.includes(iconId)) {
+      const nextDock = dockRef.current.filter(id => id !== iconId);
+      dockRef.current = nextDock;
+      setDock(nextDock);
+      writeDockLayout(nextDock);
+    }
+    const widgetsNow = widgetsRef.current;
+    const next = cloneDesktopLayout(layoutRef.current, widgetsNow);
+    for (const pageKey of getDesktopPageKeysForState(next, widgetsNow)) {
+      next[pageKey] = (next[pageKey] ?? []).filter(icon => icon.id !== iconId);
+    }
+    const trimmed = trimEmptyTrailingPages(next, widgetsNow);
+    layoutRef.current = trimmed;
+    setLayout(trimmed);
+    kvSet(ICON_LAYOUT_STORAGE_KEY, JSON.stringify(trimmed));
+  };
+
+  /** 自定义 app 在桌面上直接卸载（和应用市场里的卸载是同一个） */
+  const uninstallFromDesktop = async (app: InstalledCustomApp, deleteData: boolean) => {
+    setRemoveIconTarget(null);
+    try {
+      await uninstallCustomAppAsync(app.id, { deleteData });
+      const hiddenIds = loadHiddenDesktopIcons();
+      if (hiddenIds.delete(toCustomAppIconId(app.id))) writeHiddenDesktopIcons(hiddenIds);
+      setNotice(deleteData ? `已卸载「${app.name}」并删除数据` : `已卸载「${app.name}」`);
+    } catch (err) {
+      setNotice(`卸载失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  /** 「添加 → 应用」里点一个：放回当前页（满了顺延到后面的页），不再算「已移除」 */
+  const addIconBackToDesktop = (iconId: DesktopIconId) => {
+    const hiddenIds = loadHiddenDesktopIcons();
+    if (hiddenIds.delete(iconId)) writeHiddenDesktopIcons(hiddenIds);
+    const widgetsNow = widgetsRef.current;
+    const next = cloneDesktopLayout(layoutRef.current, widgetsNow);
+    const startPage = getDesktopPageNumber(pageKeys[boundedCurrentPageIndex] ?? "page1") || 1;
+    placeIconOnAvailablePage(next, widgetsNow, { id: iconId, row: 1, col: 1 }, startPage);
+    layoutRef.current = next;
+    setLayout(next);
+    kvSet(ICON_LAYOUT_STORAGE_KEY, JSON.stringify(next));
+    const nextKeys = getDesktopPageKeysForState(next, widgetsNow);
+    const placedIndex = nextKeys.findIndex(key => (next[key] ?? []).some(icon => icon.id === iconId));
+    if (placedIndex >= 0) setCurrentPageIndex(placedIndex);
+    setShowWidgetPicker(false);
+  };
+
+  /** 能加回桌面的：默认的内置应用和装了的自定义 app 里，页面、dock、文件夹哪儿都没有的 */
+  const getMissingDesktopApps = (): DesktopIconId[] => {
+    const placed = new Set<DesktopIconId>([
+      ...getDesktopIconLayoutItems(layout).map(icon => icon.id),
+      ...dock,
+      ...Object.values(folders).flatMap(folder => folder.icons),
+    ]);
+    const candidates = Array.from(new Set<DesktopIconId>([
+      ...PAGE_1_DEFAULT, ...PAGE_2_DEFAULT, ...PAGE_3_DEFAULT, ...DOCK_DEFAULT,
+      ...customApps.map(app => toCustomAppIconId(app.id)),
+    ]));
+    return candidates.filter(id => !placed.has(id) && Boolean(getDesktopIconMeta(id)));
+  };
+
+  /** 「添加 → 应用」列表里的图标：和桌面上画法一样（皮肤 / 自定义图标优先） */
+  const renderPickerAppIcon = (iconId: DesktopIconId) => {
+    const meta = getDesktopIconMeta(iconId);
+    if (!meta) return null;
+    const skinId = activeIconSkins[iconId];
+    const skinUrl = skinId ? themeAssets[skinId] ?? null : null;
+    const customUrl = meta.customApp && customAppIconStyles[meta.customApp.id] !== "global"
+      ? meta.customApp.iconDataUrl ?? null
+      : null;
+    const imageUrl = skinUrl || customUrl;
+    return (
+      <span
+        className={imageUrl ? "icon-glyph-box icon-glyph-box-skin" : "icon-glyph-box"}
+        style={imageUrl ? undefined : { "--icon-tone": meta.tone } as CSSProperties}
+        aria-hidden
+      >
+        {imageUrl ? (
+          <span className="icon-skin-layer" style={{ backgroundImage: `url("${imageUrl}")` }} />
+        ) : meta.customApp ? (
+          <CustomAppGlyph seed={meta.customApp.name} className="icon-glyph" />
+        ) : (
+          <IconGlyph id={meta.id as IconId} className={meta.id === "music" ? "icon-glyph icon-glyph-music" : "icon-glyph"} />
+        )}
+      </span>
+    );
+  };
+
+  /** 编辑态图标右上角的 ×（设置没有）。放在按钮里但不触发拖拽 */
+  const renderRemoveIconButton = (iconId: DesktopIconId, label: string) => {
+    if (UNREMOVABLE_DESKTOP_ICON_IDS.has(iconId)) return null;
+    return (
+      <span
+        role="button"
+        tabIndex={0}
+        className="desktop-icon-remove"
+        aria-label={`移除${label}`}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          setRemoveIconTarget(iconId);
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" && e.key !== " ") return;
+          e.preventDefault();
+          e.stopPropagation();
+          setRemoveIconTarget(iconId);
+        }}
+      >
+        ×
+      </span>
+    );
+  };
+
   // 文件夹 tile 里的迷你图标：皮肤/自定义图标优先，否则画小号 glyph。
   // 底板样式全靠 CSS 变量，跟随图标材质调节。
   const renderFolderMini = (memberId: DesktopIconId) => {
@@ -2529,6 +2658,8 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
 
   const handleInstallCustomAppToDesktop = useCallback((app: InstalledCustomApp) => {
     const iconId = toCustomAppIconId(app.id);
+    const hiddenIds = loadHiddenDesktopIcons();
+    if (hiddenIds.delete(iconId)) writeHiddenDesktopIcons(hiddenIds);
     setCustomApps(loadInstalledCustomApps());
     let placedPageNumber: number | null = null;
     setLayout(prev => {
@@ -4884,6 +5015,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                                     ) : null}
                                   </span>
                                   <span className="icon-label">{icon.label}</span>
+                                  {editMode && !isDragging ? renderRemoveIconButton(iconId, icon.label) : null}
                                 </button>
                               );
                             })}
@@ -5019,6 +5151,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                           )}
                         </span>
                         <span className="icon-label">{icon.label}</span>
+                        {editMode && !isDragging ? renderRemoveIconButton(iconId, icon.label) : null}
                       </button>
                     );
                   })}
@@ -5044,10 +5177,11 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                     {[
                       { id: "standard", label: "全局套件" },
                       { id: "freestyle", label: "自由艺术" },
+                      { id: "apps", label: "应用" },
                     ].map(tab => (
                       <button
                         key={tab.id}
-                        onClick={() => setWidgetPickerTab(tab.id as "standard" | "freestyle")}
+                        onClick={() => setWidgetPickerTab(tab.id as "standard" | "freestyle" | "apps")}
                         className={`flex-1 flex justify-center py-1.5 rounded-full text-[calc(13px*var(--app-text-scale,1))] font-medium transition-colors ${widgetPickerTab === tab.id ? 'bg-gray-800 text-white' : 'bg-gray-100 text-gray-600'}`}
                       >
                         {tab.label}
@@ -5128,9 +5262,82 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                       </div>
                     );
                   })}
+                    {/* 从桌面移除过的应用（和没摆出来的自定义 app），点一下放回当前页 */}
+                    {widgetPickerTab === "apps" && (() => {
+                      const missing = getMissingDesktopApps();
+                      if (missing.length === 0) {
+                        return <div className="desktop-picker-apps-empty">桌面上已经有全部应用了。在编辑状态点图标右上角的 × 可以把它从桌面移除，之后在这里加回来。</div>;
+                      }
+                      return (
+                        <div className="desktop-picker-apps">
+                          {missing.map(iconId => {
+                            const meta = getDesktopIconMeta(iconId);
+                            if (!meta) return null;
+                            return (
+                              <button
+                                key={iconId}
+                                type="button"
+                                className="desktop-picker-app"
+                                aria-label={`把${meta.label}加回桌面`}
+                                onClick={() => addIconBackToDesktop(iconId)}
+                              >
+                                {renderPickerAppIcon(iconId)}
+                                <span className="desktop-picker-app-label">{meta.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               )}
+              {/* 编辑态点了图标的 ×：内置应用只能从桌面移除；自定义 app 还能直接卸载 */}
+              {removeIconTarget && (() => {
+                const meta = getDesktopIconMeta(removeIconTarget);
+                if (!meta) return null;
+                const customApp = meta.customApp;
+                const close = () => setRemoveIconTarget(null);
+                return (
+                  <div className="modal-overlay" data-ui="modal" onClick={close}>
+                    <div className="modal-dialog" data-ui="modal-dialog" onClick={(e) => e.stopPropagation()}>
+                      <div className="modal-header" data-ui="modal-header">
+                        <h3 className="modal-title">移除「{meta.label}」？</h3>
+                      </div>
+                      <div className="modal-body" data-ui="modal-body">
+                        <p>
+                          {customApp
+                            ? "从桌面移除只是拿掉图标，App 和数据都还在，之后可以在「添加 → 应用」里加回来；卸载会把这个 App 删掉。"
+                            : "只是从桌面拿掉图标，App 和里面的数据都还在。之后可以在「添加 → 应用」里加回来。"}
+                        </p>
+                      </div>
+                      <div className="modal-footer desktop-remove-actions" data-ui="modal-footer">
+                        <button
+                          type="button"
+                          className="ui-btn ui-btn-primary"
+                          onClick={() => {
+                            removeIconFromDesktop(removeIconTarget);
+                            close();
+                          }}
+                        >
+                          从桌面移除
+                        </button>
+                        {customApp ? (
+                          <>
+                            <button type="button" className="ui-btn ui-btn-outline" onClick={() => void uninstallFromDesktop(customApp, false)}>
+                              卸载并保留数据
+                            </button>
+                            <button type="button" className="ui-btn ui-btn-danger" onClick={() => void uninstallFromDesktop(customApp, true)}>
+                              卸载并删除数据
+                            </button>
+                          </>
+                        ) : null}
+                        <button type="button" className="ui-btn ui-btn-ghost" onClick={close}>取消</button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
               {showDesktopCustomizer && (
                 <DesktopCustomizer
                   draft={draftTheme}

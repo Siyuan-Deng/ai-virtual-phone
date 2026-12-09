@@ -1455,3 +1455,72 @@
 .folder-dots .dot.active {
   background: color-mix(in srgb, var(--c-home-label, #ffffff) 85%, transparent);
 }
+
+/* ── 编辑态：图标右上角的 ×（点了从桌面移除；设置没有） ── */
+.edit-mode .icon-item {
+  position: relative;
+}
+.desktop-icon-remove {
+  position: absolute;
+  z-index: 6;
+  top: -6px;
+  /* 贴着图标方块的右上角：方块宽 min(58px, 格子宽)，在格子里居中 */
+  left: calc(50% + min(29px, var(--slot-size, 58px) / 2) - 15px);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: calc(15px*var(--app-text-scale,1));
+  line-height: 1;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+}
+/* 移除确认框：按钮竖着排，自定义 app 有四个 */
+.desktop-remove-actions {
+  flex-direction: column;
+}
+.desktop-remove-actions .ui-btn {
+  width: 100%;
+}
+/* 「添加 → 应用」：没在桌面上的应用 */
+.desktop-picker-apps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px 8px;
+  padding: 4px 16px 20px;
+}
+.desktop-picker-app {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+.desktop-picker-app-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: calc(12px*var(--app-text-scale,1));
+  color: var(--c-text-title, #1f2937);
+}
+.desktop-picker-apps-empty {
+  padding: 24px 20px 32px;
+  text-align: center;
+  font-size: calc(13px*var(--app-text-scale,1));
+  line-height: 1.6;
+  color: var(--c-text, #6b7280);
+}
+/* 桌面图标默认是毛玻璃，颜色靠后面的壁纸透出来；放在白色的添加面板里就看不见了，这里用 app 自己的色调垫底 */
+.desktop-picker-app .icon-glyph-box:not(.icon-glyph-box-skin) {
+  background: var(--icon-tone, #94a3b8);
+  /* 色调本身带透明度（玻璃效果用），这里去掉透明度，白色图形才看得清 */
+  background: rgb(from var(--icon-tone, #94a3b8) r g b);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
