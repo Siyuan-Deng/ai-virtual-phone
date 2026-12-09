@@ -169,6 +169,7 @@ const PRIMARY_DATA_MODULES: DataModuleDefinition[] = [
           "music-custom-css",
           "calendar-custom-css",
           "mixology-custom-css",
+          "mixology-hall-enabled",
           "moments_cover_asset_v1",
           "moments_cover_asset_id",
           "moments_signature",

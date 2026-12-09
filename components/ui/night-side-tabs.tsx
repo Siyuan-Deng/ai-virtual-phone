@@ -77,12 +77,14 @@ export function useNightDraft(slotKey: string, pickScheme?: (css: string) => str
 }
 
 /** 编辑框顶上的「日间模式 | 某套 ▾」，右边那侧下面一行说明那套现在用的是什么 */
-export function NightSideTabs({ state, dayValue, nightNote, hideSwitch }: {
+export function NightSideTabs({ state, dayValue, nightNote, hideSwitch, hideEditingHint }: {
     state: NightDraftState;
     dayValue: string;
     nightNote?: string;
     /** 切换条已经放在别处（日历、剧情的主题面板顶上），这里只要说明那一行 */
     hideSwitch?: boolean;
+    /** 搭配那份已经写了内容时不出「现在改的是……清空就跟随日间」那行（独家特调） */
+    hideEditingHint?: boolean;
 }) {
     const { side, setSide, target, setTarget, draft, touched, schemeName } = state;
     const name = lookSetName(target);
@@ -99,7 +101,7 @@ export function NightSideTabs({ state, dayValue, nightNote, hideSwitch }: {
                     ) : null}
                 </>
             );
-        } else {
+        } else if (!hideEditingHint) {
             hint = <>现在改的是{name}那份。清空就是{name}跟随日间。</>;
         }
     }
