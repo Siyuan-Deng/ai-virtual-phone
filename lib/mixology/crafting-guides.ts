@@ -7,7 +7,7 @@
 // 默认让 AI 按编辑器的框逐段输出（贴回来最稳）；每段末尾都附了改要 JSON 的口令，
 // 想一步到位的作者可以让 AI 直接产出能从酒柜导入的 .json 文件内容。
 //
-// 覆盖必须与编辑器的框一一对应（含所有种类共有的名称/一句话介绍/标签），
+// 覆盖必须与编辑器的框一一对应（含所有种类共有的名称/简介/标签），
 // 机制描述必须与真实实现一致（壳标记、注入变量、mix.* API、各项上限、
 // 开场白的 --- 分隔）。改了编辑器或协议记得回来改这份文案——
 // 委托词撒谎或缺框，AI 产出的东西就贴不进来。
@@ -19,7 +19,7 @@ export const MIX_CRAFT_PROMPTS: Record<MixMaterialKind, string> = {
 
 请按下面的框逐段输出，段与段之间用【框名】隔开（没有内容的框可省略）：
 【角色名】角色叫什么
-【一句话介绍】给读者看的一行钩子文案
+【简介】给读者看的一行钩子文案
 【标签】3~8 个短词，用顿号隔开，例：现代都市、暗恋、久别重逢
 【基础信息】年龄/身高/职业等，键值行
 【性格】具体的性格，带行为例证
@@ -36,7 +36,7 @@ export const MIX_CRAFT_PROMPTS: Record<MixMaterialKind, string> = {
 
 ▍写作要求（每一框都照此执行）：
 - 用具体的行为与细节说话，不堆形容词：「工作人员叫错他的餐，他通常自己吃掉」胜过「温和隐忍」；
-- 一句话介绍要有时间差或转折的张力，让人想点开；
+- 简介要有时间差或转折的张力，让人想点开；
 - 世界观写这个世界实际如何运转的规则与代价，不写口号；
 - 初始认知写清楚{{char}}知道{{user}}什么、不知道什么——边界感就是代入感；
 - 关系与身份给 2~3 个不同的可代入入口，各配一句该入口下的相处基调；
@@ -70,7 +70,7 @@ export const MIX_CRAFT_PROMPTS: Record<MixMaterialKind, string> = {
 
 请分段输出：
 【材料名】给这份人设起个名，方便在酒柜里认出来
-【一句话介绍】一行说清这是个什么人
+【简介】一行说清这是个什么人
 【标签】2~6 个短词，用顿号隔开
 【你的名字】一个合适的名字
 【用户人设】人设正文
@@ -83,7 +83,7 @@ export const MIX_CRAFT_PROMPTS: Record<MixMaterialKind, string> = {
 
 请分段输出：
 【材料名】给这段序言起个名
-【一句话介绍】一行说清它的取向
+【简介】一行说清它的取向
 【标签】2~6 个短词，用顿号隔开
 【序言】可直接使用的序言正文，两三句为宜，不要另加解释
 
@@ -95,7 +95,7 @@ export const MIX_CRAFT_PROMPTS: Record<MixMaterialKind, string> = {
 
 请分段输出：
 【材料名】给这份总纲起个名
-【一句话介绍】一行说清它的取向
+【简介】一行说清它的取向
 【标签】2~6 个短词，用顿号隔开
 【扮演总纲】结合我的想法给 5~8 条这样的规则（可用 ### 加小标题），不要另加解释
 
@@ -107,7 +107,7 @@ export const MIX_CRAFT_PROMPTS: Record<MixMaterialKind, string> = {
 
 请分段输出：
 【材料名】给这份文风起个名
-【一句话介绍】一行说清它的味道
+【简介】一行说清它的味道
 【标签】2~6 个短词，用顿号隔开
 【文风】可直接使用的文风指令，条目式或短段落均可，不要另加解释
 
@@ -121,7 +121,7 @@ export const MIX_CRAFT_PROMPTS: Record<MixMaterialKind, string> = {
 
 请分段输出：
 【材料名】给这份输出要求起个名
-【一句话介绍】一行说清它的形态
+【简介】一行说清它的形态
 【标签】2~6 个短词，用顿号隔开
 【正文输出要求】可直接使用的要求正文
 
@@ -133,7 +133,7 @@ export const MIX_CRAFT_PROMPTS: Record<MixMaterialKind, string> = {
 
 请分段输出：
 【材料名】给它起个名
-【一句话介绍】一行说清它守什么
+【简介】一行说清它守什么
 【标签】2~4 个短词，用顿号隔开
 【最高优先级要求】一到两条，直接可用，不要解释
 
@@ -154,7 +154,7 @@ export const MIX_CRAFT_PROMPTS: Record<MixMaterialKind, string> = {
 
 请分段输出：
 【材料名】给这张状态栏起个名
-【一句话介绍】一行说清它跟踪什么、什么风格
+【简介】一行说清它跟踪什么、什么风格
 【标签】2~6 个短词，用顿号隔开
 【输出契约】
 【渲染代码】完整 HTML
@@ -169,13 +169,13 @@ export const MIX_CRAFT_PROMPTS: Record<MixMaterialKind, string> = {
 
 正文语义类：.mix-prose 正文容器 / .mix-para 普通段落（默认首行缩进 2em）/ .mix-scene 场景过场行 / .mix-dialogue 对白 / .mix-thought 心声 / .mix-accent 强调 / .mix-narration 叙述
 
-界面部件类：.mix-game 对局画面根（写 body、html、:root 也等同于它）/ .mix-game-bg 封面背景层 / .mix-game-header 顶部标题栏 / .mix-game-title 标题文字 / .mix-icon-btn 图标按钮（标题栏，以及机括放在输入栏的按钮）/ .mix-game-scroll 对话滚动区 / .mix-user-turn 玩家轮容器 / .mix-user-bubble 玩家气泡 / .mix-assistant-turn AI 轮容器 / .mix-turn-menu 长按消息弹出的操作菜单 / .mix-turn-menu-item 菜单里的每一项 / .mix-game-quickbar 输入栏上面那排快捷键（默认隐藏，写 display: block 才出现）/ .mix-quick-chip 快捷键（data-kind="retell" 重说、data-kind="api" 本局 API）/ .mix-think 思维链折叠条（details，标签字写 --mix-think-label: "……"）/ .mix-think-body 思维链正文 / .mix-game-inputbar 底部输入栏 / .mix-game-input 输入框（跟着字自动变高，最高到 max-height，改上限写 max-height）/ .mix-send-btn 发送按钮 / .mix-shortcut-key 输入框空着时发送键变成的快捷指令键（修改方案里开了「输入栏常驻」才有）/ .mix-shortcut-pop 点开后弹出的那串 / .mix-shortcut-chip 每一条快捷指令 / .mix-state-bar 记住值状态条 / .mix-state-chip 状态小芯片 / .mix-ticket-wrap 状态栏卡片外框 / .mix-encore-inline 小剧场容器 / .mix-game-thinking 生成中指示
+界面部件类：.mix-game 对局画面根（写 body、html、:root 也等同于它）/ .mix-game-bg 封面背景层 / .mix-game-header 顶部标题栏 / .mix-game-title 标题文字 / .mix-icon-btn 图标按钮（标题栏，以及机括放在输入栏的按钮）/ .mix-game-scroll 对话滚动区 / .mix-user-turn 玩家轮容器 / .mix-user-bubble 玩家气泡 / .mix-assistant-turn AI 轮容器 / .mix-turn-menu 长按消息弹出的操作菜单 / .mix-turn-menu-item 菜单里的每一项 / .mix-game-quickbar 输入栏上面那排快捷键（默认隐藏，写 display: block 才出现）/ .mix-quick-chip 快捷键（data-kind="retell" 重说、data-kind="api" 本局 API）/ .mix-think 思维链折叠条（details，标签字写 --mix-think-label: "……"）/ .mix-think-body 思维链正文 / .mix-game-inputbar 底部输入栏 / .mix-game-input 输入框（跟着字自动变高，最高到 max-height，改上限写 max-height）/ .mix-send-btn 发送按钮 / .mix-shortcut-key 输入框空着时发送键变成的闪电键 / .mix-shortcut-pop 点开后弹出的那串（第一颗「系统指令…」，修改方案里开了「输入栏常驻」才跟着这局的快捷指令）/ .mix-shortcut-chip 每一颗胶囊 / .mix-game-inputbar[data-instruct="true"] 指令模式下的输入栏 / .mix-instruct-strip 指令模式输入栏顶上那行 / .mix-instruct-card 对话里的系统指令卡 / .mix-instruct-card-title 卡上「系统指令」那行 / .mix-state-bar 记住值状态条 / .mix-state-chip 状态小芯片 / .mix-ticket-wrap 状态栏卡片外框 / .mix-encore-inline 小剧场容器 / .mix-game-thinking 生成中指示
 
 注意：标题栏可以换装但不能藏（返回按钮在里面，应用会强制它可见可点）；输入栏别挤出屏幕；字体可用 @font-face 引入外链字体（写好系统兜底栈；@import 会被清理器丢弃，不要用）；图片禁止编造外链，经图床上传得到的真实 URL 可以用；注意文字在深色界面上的可读性。一套好外观通常正文与部件一起做——气泡、输入栏、标题栏与正文同一个气质。
 
 请分段输出：
 【材料名】给这套外观起个名
-【一句话介绍】一行说清它的气质
+【简介】一行说清它的气质
 【标签】2~6 个短词，用顿号隔开
 【外观 CSS】一份完整 CSS，不要解释
 
@@ -196,7 +196,7 @@ export const MIX_CRAFT_PROMPTS: Record<MixMaterialKind, string> = {
 
 请分段输出：
 【材料名】给这出小剧场起个名
-【一句话介绍】一行说清它演什么
+【简介】一行说清它演什么
 【标签】2~6 个短词，用顿号隔开
 【输出契约】（纯静态小品则写"无"）
 【渲染代码】完整 HTML
@@ -210,7 +210,7 @@ export const MIX_CRAFT_PROMPTS: Record<MixMaterialKind, string> = {
 
 请分段输出：
 【材料名】给这份清单起个名
-【一句话介绍】一行说清它管什么
+【简介】一行说清它管什么
 【标签】2~4 个短词，用顿号隔开
 【输出格式检查】第一行写「每轮回复发出前逐项核对：」，下面每条一行、以 - 开头，不要另加解释
 
@@ -225,7 +225,7 @@ export const MIX_CRAFT_PROMPTS: Record<MixMaterialKind, string> = {
 
 请分段输出：
 【材料名】给这张滤网起个名
-【一句话介绍】一行说清它洗什么
+【简介】一行说清它洗什么
 【标签】2~4 个短词，用顿号隔开
 【清洗规则】每条一行，按「查找 → 替换 → 模式 → 一句话说明」排列；查找与替换直接给字符本体，不要用反引号、引号或斜杠包裹；某条的替换是删除时写「（删除）」两个字，不要写（空）之类容易被照抄的占位；注意正则别误伤正常标点
 
@@ -272,7 +272,7 @@ sections 只在 onBeforeSend 里有效，形如 [{ at: "world", text: "## 记忆
 
 请分段输出：
 【材料名】给这件机括起个名
-【一句话介绍】一行说清它是什么玩法
+【简介】一行说清它是什么玩法
 【标签】2~6 个短词，用顿号隔开
 【玩法方案】一两句话：这件机括怎么玩，钩子和界面各负责什么
 【需要的连接器】用到外部接口才写，逗号隔开的名字（如 tts）并说明玩家该配什么接口、mix.call 传什么参数；不需要则写"无"
@@ -296,7 +296,7 @@ sections 只在 onBeforeSend 里有效，形如 [{ at: "world", text: "## 记忆
 /** 每类材料的工具字段对照（工具版规格专用，委托词不含） */
 const MIX_CRAFT_FIELD_NOTES: Record<MixMaterialKind, string> = {
     character: `—— 工具字段对照 ——
-name＝角色名（同时是卡名）；hook＝一句话介绍；tags＝字符串数组（3~8 个短词）；
+name＝角色名（同时是卡名）；hook＝简介（一句话）；tags＝字符串数组（3~8 个短词）；
 baseInfo/personality/appearance/background/worldview/cognition/relations/plot/extra 对应基础信息/性格/外貌/背景/世界观/初始认知/关系与身份/当前剧情/附加设定；
 （另一种写法：profileMode＝"freeform" 时资料改为一框式——profileText＝「角色资料」整段正文、worldText＝「世界与剧情」整段正文，段内用 ## 小节自己分（如 ## 性格），角色名不用写进去；此时上面九个分框字段不再使用。用户的卡是哪种写法，查看材料 会说明，更新时沿用同一种。）
 openings＝字符串数组，每个元素是一条完整开场白，至少两条供玩家挑选（不需要 --- 分隔符）；
@@ -304,40 +304,40 @@ examples＝数组 [{"role":"user"|"char","text":"…"}]，至少 2 轮（4 条�
 质量要求：开场白写满 2~3 条、每条四五百字起步且用正文标记书写（「」对白、*…*心声、【】场景行、~…~强调），示例对话写满 3~5 轮；画布按上方规格完整制作，不要缩水成一张简单信息卡交差。
 图片细则：画布里禁止编造图片外链；经图床上传得到的真实 URL 可以用，没有图床就留可替换占位框。`,
     persona: `—— 工具字段对照 ——
-name＝材料名；hook＝一句话介绍；tags＝字符串数组；userName＝你的名字；content＝人设正文。`,
+name＝材料名；hook＝简介（一句话）；tags＝字符串数组；userName＝你的名字；content＝人设正文。`,
     preface: `—— 工具字段对照 ——
-name＝材料名；hook＝一句话介绍；tags＝字符串数组；content＝序言正文（提示词第一段，两三句为宜，建议保留优先级声明）；
+name＝材料名；hook＝简介（一句话）；tags＝字符串数组；content＝序言正文（提示词第一段，两三句为宜，建议保留优先级声明）；
 sectionTitles＝选填对象，覆写各分段标题让全篇措辞贴合序言基调，键为 base/character/persona/world/flavor/glass/ticket/encore/examples/checklist（对应默认标题 扮演总纲/角色资料/用户资料/世界与剧情/文风/正文输出要求/状态栏/小剧场/示例对话/输出格式检查），只写要改的键，提示词里的交叉引用会跟着换。`,
     base: `—— 工具字段对照 ——
-name＝材料名；hook＝一句话介绍；tags＝字符串数组；content＝扮演总纲正文。`,
+name＝材料名；hook＝简介（一句话）；tags＝字符串数组；content＝扮演总纲正文。`,
     flavor: `—— 工具字段对照 ——
-name＝材料名；hook＝一句话介绍；tags＝字符串数组；content＝文风正文。`,
+name＝材料名；hook＝简介（一句话）；tags＝字符串数组；content＝文风正文。`,
     glass: `—— 工具字段对照 ——
-name＝材料名；hook＝一句话介绍；tags＝字符串数组；content＝正文输出要求。`,
+name＝材料名；hook＝简介（一句话）；tags＝字符串数组；content＝正文输出要求。`,
     strength: `—— 工具字段对照 ——
-name＝材料名；hook＝一句话介绍；tags＝字符串数组；content＝最高优先级要求（一到两条）。`,
+name＝材料名；hook＝简介（一句话）；tags＝字符串数组；content＝最高优先级要求（一到两条）。`,
     ticket: `—— 工具字段对照 ——
-name＝材料名；hook＝一句话介绍；tags＝字符串数组；contract＝输出契约；renderHtml＝渲染代码完整 HTML；
+name＝材料名；hook＝简介（一句话）；tags＝字符串数组；contract＝输出契约；renderHtml＝渲染代码完整 HTML；
 previewRaw＝预览示例数据：壳内原文本身，只有契约定义的内容，不带 [状态栏] 标记、不带正文；
 vars＝要跨轮记住的变量，数组 [{"name":"好感度","initial":"50"}]，键名不带引号反引号；
 historyFeed＝历史回传（选填）："latest"（默认）只把最近一轮的状态栏原文回传给模型——状态接续与格式示范都够用，长局不费 token；"all" 全部轮次回传，仅当契约需要引用往期状态栏内容时才用；"none" 完全不回传，纯展示型状态栏最省 token。
 列表封面由渲染效果自动生成（渲染代码 + 预览示例数据），不收 cover。
 图片细则：渲染代码里禁止编造图片外链；经图床上传得到的真实 URL 可以用。`,
     garnish: `—— 工具字段对照 ——
-name＝材料名；hook＝一句话介绍；tags＝字符串数组；css＝完整 CSS。`,
+name＝材料名；hook＝简介（一句话）；tags＝字符串数组；css＝完整 CSS。`,
     encore: `—— 工具字段对照 ——
-name＝材料名；hook＝一句话介绍；tags＝字符串数组；contract＝输出契约（纯静态小品不传）；
+name＝材料名；hook＝简介（一句话）；tags＝字符串数组；contract＝输出契约（纯静态小品不传）；
 renderHtml＝渲染代码完整 HTML；previewRaw＝壳内原文本身，不带 [小剧场] 标记、不带正文（纯静态不传）；
 historyFeed＝历史回传（选填）："latest"（默认）只把最近一轮的小剧场原文回传给模型——格式示范够用，长局不费 token；"all" 全部轮次回传，仅当契约需要衔接往期小剧场剧情时才用；"none" 完全不回传，每出独立、不需要接续时最省 token。
 列表封面由渲染效果自动生成，不收 cover。
 图片细则：渲染代码里禁止编造图片外链；经图床上传得到的真实 URL 可以用。`,
     checklist: `—— 工具字段对照 ——
-name＝材料名；hook＝一句话介绍；tags＝字符串数组；content＝输出格式检查正文（系统提示词最后一节的收尾核对清单，槽里没装就没有这一段，官方出厂件可选；每轮必须出现的东西逐条列出，含机括要求的输出块）。`,
+name＝材料名；hook＝简介（一句话）；tags＝字符串数组；content＝输出格式检查正文（系统提示词最后一节的收尾核对清单，槽里没装就没有这一段，官方出厂件可选；每轮必须出现的东西逐条列出，含机括要求的输出块）。`,
     filter: `—— 工具字段对照 ——
-name＝材料名；hook＝一句话介绍；tags＝字符串数组；
+name＝材料名；hook＝简介（一句话）；tags＝字符串数组；
 rules＝数组 [{"find":"正则本体（不带斜杠定界符）","replace":"替换文本（删除传空串）","mode":"display"|"context"}]。`,
     mechanism: `—— 工具字段对照 ——
-name＝材料名；hook＝一句话介绍；tags＝字符串数组；script＝钩子逻辑纯 JS（可不传）；
+name＝材料名；hook＝简介（一句话）；tags＝字符串数组；script＝钩子逻辑纯 JS（可不传）；
 panelHtml＝常驻界面完整 HTML（可不传）；script 与 panelHtml 至少传一个；
 layout＝摆放对象（选填）：{"slot":"float|header|inputbar-left|inputbar-right|flow-top|flow-bottom|hidden","icon":"🎲","x":3,"y":62,"w":94,"h":20,"autoHeight":true,…}——slot 不写为自由悬浮；按钮位（header/inputbar-*）配 icon 一两个 emoji，宿主画按钮点击开合；流内位（flow-top/flow-bottom）嵌进滚动流随内容滚动。
 对白按钮不是字段：界面代码里 window.mix.dialogueButton({"icon":"speaker","title":"朗读这句"})（信任模式 mix.dialogueButton）登记，宿主在每句对白后画这颗图标（icon 用内置名字 speaker/play/translate/note/bookmark/star/heart/quote/spark），点击递进界面 window.onMixDialogue({id,text,turnId})，界面 mix.mark(id, "busy"|"playing"|"") 回报状态、mix.play(id, 音频) 让宿主放、mix.toast(text) 提示玩家；layout.slot 可写 "hidden" 表示不画面板只在后台跑；

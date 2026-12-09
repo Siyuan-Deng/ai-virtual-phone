@@ -247,7 +247,7 @@ export function SealedNote({ hook, canvas, charName }: { hook?: string; canvas?:
         const filled = applyMixMacros(canvas, charName ?? "", MIX_DEFAULT_USER_NAME, undefined, { escapeHtml: true });
         return <div className="mix-canvas-block"><MixRichText text={filled} /></div>;
     }
-    return <DetailField label="一句话介绍" value={hook} />;
+    return <DetailField label="简介" value={hook} />;
 }
 
 export function DetailField({ label, value, code }: { label: string; value?: string; code?: boolean }) {
@@ -265,7 +265,7 @@ export function MaterialDetail({ material }: { material: MixMaterial }) {
         const card = material as MixCharacterCard;
         return (
             <>
-                <DetailField label="一句话介绍" value={card.hook} />
+                <DetailField label="简介" value={card.hook} />
                 {isMixCardFreeform(card) ? (
                     // 一框式：两段正文各一块，作者自己排的 ## 小节原样展示
                     <>
@@ -292,7 +292,7 @@ export function MaterialDetail({ material }: { material: MixMaterial }) {
     if (material.kind === "persona") {
         return (
             <>
-                <DetailField label="一句话介绍" value={material.hook} />
+                <DetailField label="简介" value={material.hook} />
                 <DetailField label="你的名字" value={material.userName} />
                 <DetailField label="用户人设" value={material.content} />
             </>
@@ -301,7 +301,7 @@ export function MaterialDetail({ material }: { material: MixMaterial }) {
     if (material.kind === "ticket") {
         return (
             <>
-                <DetailField label="一句话介绍" value={material.hook} />
+                <DetailField label="简介" value={material.hook} />
                 {/* 详情页先看效果再看字段：用作者留的示例数据就地渲染一遍 */}
                 <MixPreviewInline
                     label="预览小票"
@@ -317,7 +317,7 @@ export function MaterialDetail({ material }: { material: MixMaterial }) {
     if (material.kind === "garnish") {
         return (
             <>
-                <DetailField label="一句话介绍" value={material.hook} />
+                <DetailField label="简介" value={material.hook} />
                 <MixPreviewInline
                     label="试穿看看"
                     guide={false}
@@ -332,7 +332,7 @@ export function MaterialDetail({ material }: { material: MixMaterial }) {
         const encoreHtml = mixEncoreRenderHtml(material);
         return (
             <>
-                <DetailField label="一句话介绍" value={material.hook} />
+                <DetailField label="简介" value={material.hook} />
                 <MixPreviewInline
                     label="跑一下"
                     guide={false}
@@ -347,7 +347,7 @@ export function MaterialDetail({ material }: { material: MixMaterial }) {
     if (material.kind === "filter") {
         return (
             <>
-                <DetailField label="一句话介绍" value={material.hook} />
+                <DetailField label="简介" value={material.hook} />
                 <MixPreviewInline
                     label="试跑规则"
                     guide={false}
@@ -368,7 +368,7 @@ export function MaterialDetail({ material }: { material: MixMaterial }) {
         const layout = mixPanelLayoutOf(material);
         return (
             <>
-                <DetailField label="一句话介绍" value={material.hook} />
+                <DetailField label="简介" value={material.hook} />
                 {/* 试摆跑在与编辑器同一块假对局舞台上：界面能拖能点，钩子能当场跑一遍 */}
                 <MixPreviewInline
                     label="试摆一下"
@@ -405,7 +405,7 @@ export function MaterialDetail({ material }: { material: MixMaterial }) {
     }
     return (
         <>
-            <DetailField label="一句话介绍" value={material.hook} />
+            <DetailField label="简介" value={material.hook} />
             <DetailField label={`${MIX_KIND_LABELS[material.kind]}内容`} value={material.content} />
         </>
     );

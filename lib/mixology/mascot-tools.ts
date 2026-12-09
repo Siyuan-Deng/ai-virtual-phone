@@ -119,7 +119,7 @@ function findMaterial(args: Record<string, unknown>): { ok?: MixMaterial; err?: 
 function describeMaterial(material: MixMaterial): string {
     const lines: string[] = [];
     lines.push(`[${material.id}] ${MIX_KIND_LABELS[material.kind]}「${material.name}」（${originOf(material)}）`);
-    if (material.hook) lines.push(`一句话介绍：${material.hook}`);
+    if (material.hook) lines.push(`简介：${material.hook}`);
     if (material.tags?.length) lines.push(`标签：${material.tags.join("、")}`);
     const field = (label: string, value: string | undefined) => {
         if (value?.trim()) lines.push(`【${label}】\n${value}`);
@@ -183,7 +183,7 @@ export function mixToolReadMaterial(args: Record<string, unknown>): ToolResult {
     if (isSealed(r.ok)) {
         return {
             name: NAME, success: true,
-            data: `[${r.ok.id}] 角色卡「${r.ok.name}」是从酒材页入柜的他人作品，正文封存（与酒柜界面同规矩），不可读取或修改。${r.ok.hook ? `\n一句话介绍：${r.ok.hook}` : ""}`,
+            data: `[${r.ok.id}] 角色卡「${r.ok.name}」是从酒材页入柜的他人作品，正文封存（与酒柜界面同规矩），不可读取或修改。${r.ok.hook ? `\n简介：${r.ok.hook}` : ""}`,
         };
     }
     return { name: NAME, success: true, data: describeMaterial(r.ok) };

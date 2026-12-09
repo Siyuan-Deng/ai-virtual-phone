@@ -83,6 +83,7 @@ export function listMixSummaryRows(turns: MixTurn[], windowTurns: MixTurn[]): Mi
             round += 1;
             continue;
         }
+        if (turn.role !== "assistant") continue;
         const label = round === 0 ? "开场白" : `第 ${round} 轮${round === lastRound ? "（续）" : ""}`;
         lastRound = round;
         rows.push({ turnId: turn.id, label, summary: extractMixSummary(turn.text), inWindow: inWindow.has(turn.id) });

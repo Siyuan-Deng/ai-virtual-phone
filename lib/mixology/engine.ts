@@ -220,6 +220,15 @@ function buildMixMessages(
     for (const [i, turn] of turns.entries()) {
         const isLast = i === lastAssistantIdx;
         messages.push(...atDepth(turns.length - i));
+        // 系统指令：原位发一条 system，单独成条不和前后合并；{{char}}/{{user}} 照常换成名字
+        if (turn.role === "system") {
+            messages.push({
+                role: "system",
+                content: applyMixMacros(turn.text, session.charName, session.userName || MIX_DEFAULT_USER_NAME, session.state),
+                _debugMeta: { marker: "mixology_instruction", _fromHistory: true, _standalone: true },
+            });
+            continue;
+        }
         messages.push({
             role: turn.role,
             // 机括落杯前改写过最近一条 assistant：发给模型的整条换成它给的（只改请求，不落库）
@@ -812,8 +821,9 @@ export async function rerollMixReply(sessionId: string, signal?: AbortSignal, on
     const trimmedSession = withRolledBackState(current, current.turns.slice(0, -1));
     saveMixSession(trimmedSession);
     const beforeLast = trimmedSession.turns[trimmedSession.turns.length - 1];
-    // 上一条也是 assistant（继续产生的），补一个不落库的推进指令避免连续 assistant 消息
-    const nudge = beforeLast?.role === "assistant"
+    // 上一条不是玩家发言（续写出来的回复、或者一条系统指令），补一个不落库的推进指令，
+    // 免得请求停在 assistant / system 上没人开口
+    const nudge = beforeLast && beforeLast.role !== "user"
         ? "（请接着上文继续推进剧情，换一个写法，不要重复。）"
         : undefined;
     return runMixGeneration(trimmedSession, nudge, signal, false, onDelta);
@@ -967,7 +977,8 @@ export function editMixTurn(sessionId: string, turnId: string, newText: string):
     // 把这一轮连同后面每一轮按原文重画一遍（"换掉这一笔，后面的笔重画"）。
     // 重画不了（后面有更新前的老轮次没存原文，或这一轮之前没留快照）才截掉：
     // 它们的记住的值与机括存储都是从这一轮累积算出来的，重算不了就只能作废。
-    const later = canReplayMixFrom(current, idx) ? current.turns.slice(idx + 1) : [];
+    // 系统指令只改它自己：它不影响记住的值和机括，后面的一条不动
+    const later = current.turns[idx].role === "system" || canReplayMixFrom(current, idx) ? current.turns.slice(idx + 1) : [];
     const updated = withRolledBackState(current, [...kept, edited, ...later]);
     saveMixSession(updated);
     return updated;
@@ -1162,6 +1173,30 @@ export async function regenerateMixTail(sessionId: string, signal?: AbortSignal,
     const current = getMixSession(sessionId);
     if (!current) throw new ChatEngineError("对局不存在。");
     return runMixGeneration(current, undefined, signal, false, onDelta);
+}
+
+/** 发一条系统指令：只落库、不生成，等下一次开口（或续写）时随历史一起发给模型 */
+export function addMixInstruction(sessionId: string, text: string): MixSession {
+    const current = getMixSession(sessionId);
+    if (!current) throw new ChatEngineError("对局不存在。");
+    const trimmed = text.trim();
+    if (!trimmed) throw new ChatEngineError("指令不能为空。");
+    const updated: MixSession = {
+        ...current,
+        turns: [...current.turns, { id: createMixId("mixturn"), role: "system", text: trimmed, createdAt: Date.now() }],
+    };
+    saveMixSession(updated);
+    return updated;
+}
+
+/** 删一条系统指令：只删它自己（它不带记住的值和机括存档，抽掉不影响前后） */
+export function deleteMixInstruction(sessionId: string, turnId: string): MixSession {
+    const current = getMixSession(sessionId);
+    if (!current) throw new ChatEngineError("对局不存在。");
+    if (!current.turns.some((t) => t.id === turnId && t.role === "system")) throw new ChatEngineError("消息不存在。");
+    const updated: MixSession = { ...current, turns: current.turns.filter((t) => t.id !== turnId) };
+    saveMixSession(updated);
+    return updated;
 }
 
 /** 撤回最后一轮：删掉最后一条玩家发言及其后的全部回复 */
