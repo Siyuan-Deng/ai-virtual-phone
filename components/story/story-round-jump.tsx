@@ -57,7 +57,9 @@ export function StoryRoundJump({
   const navRef = useRef<HTMLDivElement | null>(null);
   // 平滑滚动还没停时连点：以正要去的位置为准，不然会一直跳回同一轮
   const headingRef = useRef<{ top: number; at: number } | null>(null);
-  const pendingPrevRef = useRef<{ fromBottom: number } | null>(null);
+  // before：展开前最上面那一轮。展开后跳它前面那一轮——停在最顶上时滚动位置被夹成 0，
+  // 按位置找会把「当前这一轮」自己当成上一轮（展开后它的落点比原来的位置靠上）
+  const pendingPrevRef = useRef<{ fromBottom: number; before: HTMLElement | null } | null>(null);
   const sleepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 什么时候之前的滚动算「人在滑」：生成时自动贴底、内容变高也会触发滚动，那种不该把键叫出来
   const userScrollUntilRef = useRef(0);
@@ -130,7 +132,7 @@ export function StoryRoundJump({
     // 上面已经没有了：更早的还没加载，先加载，列表一变再接着找。
     // 记的是离底部多远：加载完顶上多出一截，按离底部的距离换算回来才是原来那个位置
     if (hiddenHasRoundRef.current) {
-      pendingPrevRef.current = { fromBottom: stage.scrollHeight - now };
+      pendingPrevRef.current = { fromBottom: stage.scrollHeight - now, before: stops()[0]?.el ?? null };
       onLoadMore();
     }
   }, [currentTop, jumpTo, onLoadMore, scrollRef, stops]);
@@ -157,10 +159,22 @@ export function StoryRoundJump({
     const stage = scrollRef.current;
     if (pending && stage) {
       pendingPrevRef.current = null;
-      goPrev(stage.scrollHeight - pending.fromBottom);
+      const list = stops();
+      const at = pending.before ? list.findIndex((stop) => stop.el === pending.before) : -1;
+      if (at > 0) {
+        jumpTo(list[at - 1]);
+      } else if (at === 0) {
+        // 这一批里没有新的一轮：还有更早的就接着展开
+        if (hiddenHasRoundRef.current) {
+          pendingPrevRef.current = pending;
+          onLoadMore();
+        }
+      } else {
+        goPrev(stage.scrollHeight - pending.fromBottom);
+      }
     }
     refresh();
-  }, [revision, goPrev, refresh, scrollRef]);
+  }, [revision, goPrev, jumpTo, onLoadMore, refresh, scrollRef, stops]);
 
   useEffect(() => {
     const stage = scrollRef.current;
