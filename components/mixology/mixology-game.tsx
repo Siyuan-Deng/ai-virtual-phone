@@ -1483,7 +1483,13 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                             <button type="button" className="mix-icon-btn" onClick={() => setRecipeOpen(false)} aria-label="关闭"><X size={18} /></button>
                         </div>
                         <div className="mix-sheet-body">
-                            {recipeNoteOpen ? <div className="mix-struct-note mix-recipe-note">只改这一局，下一轮生成时生效，已写出的内容不变；不影响吧台里保存的方案。</div> : null}
+                            {recipeNoteOpen ? (
+                                <div className="mix-struct-note mix-recipe-note">
+                                    只改这一局，下一轮生成时生效，已写出的内容不变；不影响吧台里保存的方案。
+                                    <br />
+                                    下面的槽位左右滑动切换，点槽位整理材料、顺序与生效条件。
+                                </div>
+                            ) : null}
                             <button type="button" className="mix-api-row" onClick={() => setApiPickerOpen(true)}>
                                 <span className="mix-api-row-label">本局 API</span>
                                 <span className="mix-api-row-value" data-own={ownApi ? "true" : undefined}>
@@ -1583,7 +1589,6 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                                     </button>
                                 </div>
                             ) : null}
-                            <div className="mix-bar-hint">左右滑动切换槽位 · 点击槽位整理材料、顺序与生效条件</div>
                             <div className="mix-wheel" ref={wheelRef} onScroll={handleWheelScroll}>
                                 {MIX_SLOT_ORDER.map((kind) => {
                                     const stack = mixSlotEntries(session.recipe.slots, kind);
