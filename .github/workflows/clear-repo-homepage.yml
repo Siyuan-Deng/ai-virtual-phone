@@ -1,6 +1,8 @@
 name: Clear repo website
 
-# 部署平台（Vercel）会把正式网址写回仓库 About 的 Website 栏；这里定时把它清空。
+# 部署平台（Vercel）会把正式网址写回仓库 About 的 Website 栏；这里每次推送后把它清空。
+# 不加定时触发：GitHub 会把带定时 workflow 的 fork 整个停掉（10-22、12-06 各停过一次），
+# 之后推送也不跑。漏清的话手动跑一次，或者等下次推送。
 # 需要仓库 Secret REPO_ADMIN_TOKEN：只授权本仓库、Repository permissions → Administration 读写的 fine-grained token。
 # 没配这个 Secret 的仓库（同步过去的别人的 fork）直接跳过，什么都不做。
 # 仓库是公开的，Actions 日志谁都能看：日志里只说清没清，不打印网址。
@@ -8,8 +10,6 @@ name: Clear repo website
 on:
   push:
     branches: [dev, main]
-  schedule:
-    - cron: "17 * * * *"
   workflow_dispatch:
 
 permissions: {}
