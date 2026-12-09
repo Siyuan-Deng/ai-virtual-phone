@@ -31,7 +31,7 @@ import { playMixAudio, primeMixAudio, stopMixAudio } from "@/lib/mixology/audio-
 import type { MixProseDialogue } from "./prose-view";
 import { MixSlotEditor } from "./slot-editor";
 import { StoryRoundJump } from "@/components/story/story-round-jump";
-import { MixMaterialEditor, readCoverFile } from "./mixology-editor";
+import { MixGuideToggle, MixMaterialEditor, readCoverFile } from "./mixology-editor";
 import { disposeMixSandboxesForMaterial } from "@/lib/mixology/mechanism-runtime";
 
 /** 当前真正挂着的对局：严格模式的重复挂载靠它区分「真退出」与「假卸载」 */
@@ -304,6 +304,9 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
      * 不用退出对局回酒柜改。slot 有值 = 从某格的「+」新建，保存后顺手放进那一格。
      */
     const [matEditor, setMatEditor] = useState<{ kind: MixMaterialKind; initial?: MixMaterial; slot?: MixMaterialKind } | null>(null);
+    // 编辑弹窗标题旁 ⓘ 的开合，同酒柜：每次打开都从收起开始
+    const [matGuideOpen, setMatGuideOpen] = useState(false);
+    useEffect(() => { setMatGuideOpen(false); }, [matEditor]);
     const [wheelIndex, setWheelIndex] = useState(0);
     /**
      * 酒柜外部变更计数：小卷（吉祥物工具）改完材料会广播这个事件，对局里的
@@ -2306,13 +2309,17 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                 <div className="mix-sheet-mask">
                     <div className="mix-sheet" style={{ maxHeight: "92%" }} onClick={(e) => e.stopPropagation()}>
                         <div className="mix-sheet-head">
-                            <div className="mix-sheet-title">{matEditor.initial ? "编辑" : "自建"}{MIX_KIND_LABELS[matEditor.kind]}</div>
+                            <div className="mix-sheet-title">
+                                {matEditor.initial ? "编辑" : "自建"}{MIX_KIND_LABELS[matEditor.kind]}
+                                <MixGuideToggle open={matGuideOpen} onToggle={() => setMatGuideOpen((v) => !v)} />
+                            </div>
                             <button type="button" className="mix-icon-btn" onClick={() => setMatEditor(null)} aria-label="关闭"><X size={18} /></button>
                         </div>
                         <div className="mix-sheet-body">
                             <MixMaterialEditor
                                 key={matEditor.initial?.id ?? "new"}
                                 kind={matEditor.kind}
+                                guideOpen={matGuideOpen}
                                 initial={matEditor.initial}
                                 onSave={(material) => {
                                     // 编辑器不经手发布记账字段，保存时从原件带回来，别把云端关联弄丢

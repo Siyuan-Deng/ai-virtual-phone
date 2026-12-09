@@ -3982,6 +3982,12 @@
     color: var(--mix-violet);
 }
 
+/* 材料编辑弹窗标题旁的 ⓘ：默认不出现，说明模块照常摊在表单最上面。
+ * 给美化留的口子：显示 .mix-guide-toggle，再藏掉 .mix-guide[data-fold="closed"]，说明就收进 ⓘ 里，点开再展开 */
+.mix-title-info.mix-guide-toggle {
+    display: none;
+}
+
 .mix-recipe-note {
     margin: 0 0 12px;
 }

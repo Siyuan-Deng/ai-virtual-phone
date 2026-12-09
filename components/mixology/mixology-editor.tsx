@@ -5,7 +5,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { BookOpen, FileText, Library, Link2, Plus, Regex, Trash2, UserRound, X } from "lucide-react";
+import { BookOpen, FileText, Info, Library, Link2, Plus, Regex, Trash2, UserRound, X } from "lucide-react";
 import type {
     MixCardProfileMode,
     MixCharacterCard,
@@ -195,7 +195,29 @@ type EditorProps = {
     initial?: MixMaterial;
     onSave: (material: MixMaterial) => void;
     onCancel: () => void;
+    /** 标题旁 ⓘ 的开合（MixGuideToggle）。传了就在说明模块上标 data-fold，美化可以据此把说明收进 ⓘ；
+     *  不传就不标，说明照常摊开 */
+    guideOpen?: boolean;
 };
+
+/** 编辑弹窗标题旁的 ⓘ。默认不出现（mixology.css 里 display: none），说明模块照常摊在表单最上面；
+ *  给美化留的口子：把 .mix-guide-toggle 显示出来、再藏掉 .mix-guide[data-fold="closed"]，
+ *  说明就收进 ⓘ 里，点一下展开、再点收起 */
+export function MixGuideToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+    return (
+        <button
+            type="button"
+            className="mix-title-info mix-guide-toggle"
+            data-on={open ? "true" : undefined}
+            aria-expanded={open}
+            aria-label="填写说明"
+            title="填写说明"
+            onClick={onToggle}
+        >
+            <Info size={15} />
+        </button>
+    );
+}
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
     return (
@@ -209,7 +231,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
     );
 }
 
-export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorProps) {
+export function MixMaterialEditor({ kind, initial, onSave, onCancel, guideOpen }: EditorProps) {
     const isCharacter = kind === "character";
     const initialCard = isCharacter && initial?.kind === "character" ? (initial as MixCharacterCard) : null;
 
@@ -628,7 +650,7 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
 
     return (
         <div>
-            <div className="mix-guide">
+            <div className="mix-guide" data-fold={guideOpen === undefined ? undefined : guideOpen ? "open" : "closed"}>
                 <div className="mix-guide-what">{guide.what}</div>
                 <div className="mix-guide-where">{guide.where}</div>
                 {HEADING_NOTE_KINDS.includes(kind) ? <div className="mix-guide-level">{HEADING_NOTE}</div> : null}

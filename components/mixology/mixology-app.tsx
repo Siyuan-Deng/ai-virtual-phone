@@ -52,7 +52,7 @@ import {
 import { fetchCurrentAccount } from "@/lib/account-client";
 import { MixHallGoneError, shareHallMaterial, shareHallRecipe, updateHallMaterial, updateHallRecipe } from "@/lib/mixology/hall-client";
 import { exportMixMaterial, exportMixMaterialPng, exportMixRecipeFile, importMixRecipePack, mixTrustedMechanismNames, parseMixMaterialsFromJson, parseMixMaterialsFromPng, parseMixRecipeFile } from "@/lib/mixology/transfer";
-import { MixMaterialEditor, readCoverFile } from "./mixology-editor";
+import { MixGuideToggle, MixMaterialEditor, readCoverFile } from "./mixology-editor";
 import { MixAppCssSheet } from "./app-css-sheet";
 import { MixSettingsSheet } from "./settings-sheet";
 import { SessionCustomCSS } from "@/components/ui/session-custom-css";
@@ -153,6 +153,9 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
         return () => window.removeEventListener(MIX_APP_CSS_EVENT, onChange);
     }, []);
     const [editor, setEditor] = useState<{ kind: MixMaterialKind; initial?: MixMaterial } | null>(null);
+    // 编辑弹窗标题旁 ⓘ 的开合：每次打开编辑器都从收起开始（ⓘ 默认不显示，只有美化打开它才有用）
+    const [editorGuideOpen, setEditorGuideOpen] = useState(false);
+    useEffect(() => { setEditorGuideOpen(false); }, [editor]);
     const [barTab, setBarTab] = useState<"create" | "mine">("create");
     const [recipeMenu, setRecipeMenu] = useState<MixRecipe | null>(null);
     const [confirm, setConfirm] = useState<{
@@ -1303,7 +1306,10 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                 <div className="mix-sheet-mask">
                     <div className="mix-sheet" style={{ maxHeight: "92%" }}>
                         <div className="mix-sheet-head">
-                            <div className="mix-sheet-title">{editor.initial ? "编辑" : "自建"}{MIX_KIND_LABELS[editor.kind]}</div>
+                            <div className="mix-sheet-title">
+                                {editor.initial ? "编辑" : "自建"}{MIX_KIND_LABELS[editor.kind]}
+                                <MixGuideToggle open={editorGuideOpen} onToggle={() => setEditorGuideOpen((v) => !v)} />
+                            </div>
                             {/* 上传替换：改现成的件时先问一声，表单里已经有内容了 */}
                             <button
                                 type="button"
@@ -1328,6 +1334,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                             <MixMaterialEditor
                                 key={`${editor.kind}-${editorSeq}`}
                                 kind={editor.kind}
+                                guideOpen={editorGuideOpen}
                                 initial={editor.initial}
                                 onSave={(material) => {
                                     // 编辑器不经手发布记账字段，保存时从原件带回来，别把云端关联弄丢；
