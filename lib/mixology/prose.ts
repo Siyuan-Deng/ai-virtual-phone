@@ -167,6 +167,72 @@ export function extractMixBlocks(rawInput: string): {
     return { text, ticketRaw: tickets[0]?.raw, encoreRaw: encores[0]?.raw, tickets, encores };
 }
 
+/** 原文里的一块：起点（在原文里的下标）与壳内原文 */
+type MixBlockSpan = { start: number; inner: string };
+
+/** 同 pullFamily 的配对，但剥掉的地方换成等长空白，下标留在原文坐标上 */
+function spanFamily(text: string, tags: TagFamily): { text: string; spans: MixBlockSpan[] } {
+    const spans: MixBlockSpan[] = [];
+    for (;;) {
+        const close = lastMatch(tags.close, text);
+        if (!close) break;
+        const open = lastMatch(tags.open, text.slice(0, close.index));
+        if (!open) break;
+        const end = close.index + close[0].length;
+        const inner = text.slice(open.index + open[0].length, close.index).trim();
+        if (inner) spans.push({ start: open.index, inner });
+        text = text.slice(0, open.index) + " ".repeat(end - open.index) + text.slice(end);
+    }
+    return { text, spans };
+}
+
+/** 一块在这一轮里的位置：在正文前还是正文后，order 是它在原文里的先后 */
+export type MixBlockPlace = { before: boolean; order: number };
+
+/**
+ * 按模型的原文给存下来的块定位，界面照输出顺序摆：写在正文前的画在正文前，
+ * 写在正文后的画在正文后，同一侧的几块按原文先后。
+ * 返回值与传入的 tickets / encores 一一对应；对不上的（老数据没存原文、
+ * 机括改过块内容）给 undefined，调用方退回默认摆法（状态栏在前、小剧场在后）。
+ */
+export function placeMixBlocks(
+    raw: string | undefined,
+    tickets: { raw: string }[],
+    encores: { raw: string }[],
+): { tickets: (MixBlockPlace | undefined)[]; encores: (MixBlockPlace | undefined)[] } {
+    const none = { tickets: tickets.map(() => undefined), encores: encores.map(() => undefined) };
+    if (!raw) return none;
+    // 剥的顺序与 extractMixBlocks 一致：先小剧场、再状态栏、最后兜没闭合的那半块
+    const encoreSpans = spanFamily(raw, ENCORE_TAGS);
+    const ticketSpans = spanFamily(encoreSpans.text, TICKET_TAGS);
+    let rest = ticketSpans.text;
+    const tSpans = ticketSpans.spans;
+    const eSpans = encoreSpans.spans;
+    const tOpen = lastMatch(TICKET_TAGS.openLine, rest);
+    const eOpen = lastMatch(ENCORE_TAGS.openLine, rest);
+    const pick = tOpen && eOpen ? (tOpen.index > eOpen.index ? "t" : "e") : tOpen ? "t" : eOpen ? "e" : null;
+    if (pick) {
+        const m = (pick === "t" ? tOpen : eOpen) as RegExpExecArray;
+        const inner = rest.slice(m.index + m[0].length).trim();
+        if (inner) {
+            (pick === "t" ? tSpans : eSpans).push({ start: m.index, inner });
+            rest = rest.slice(0, m.index);
+        }
+    }
+    const firstProse = rest.search(/\S/);
+    const match = (blocks: { raw: string }[], spans: MixBlockSpan[]) => {
+        const used = new Set<MixBlockSpan>();
+        return blocks.map((block) => {
+            const want = block.raw.trim();
+            const span = spans.find((s) => !used.has(s) && s.inner === want);
+            if (!span) return undefined;
+            used.add(span);
+            return { before: firstProse < 0 || span.start < firstProse, order: span.start };
+        });
+    };
+    return { tickets: match(tickets, tSpans), encores: match(encores, eSpans) };
+}
+
 /** 兼容旧调用：只关心状态栏 */
 export function extractMixTicket(raw: string): { text: string; ticketRaw?: string } {
     const result = extractMixBlocks(raw);

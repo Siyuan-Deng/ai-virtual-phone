@@ -19,6 +19,7 @@ import {
     isMixBuiltinId,
     listMixPickables,
     MIX_CABINET_UPDATED_EVENT,
+    getMixRecipe,
     loadMixCabinet,
     loadMixProfile,
     loadMixRecipes,
@@ -137,7 +138,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
     const [appCss, setAppCss] = useState(() => loadMixAppCss());
     const [cssOpen, setCssOpen] = useState(false);
     const [settingsOpen, setSettingsOpen] = useState(false);
-    // 酒材 / 配方页开关（界面外观里，默认关）：关着时这两页和分享、创作者资料、评论的入口都收起
+    // 酒材 / 配方页开关（设置里，默认关）：关着时这两页和分享、创作者资料、评论的入口都收起
     const [hallOn, setHallOn] = useState(() => loadMixHallEnabled());
     useEffect(() => {
         const onChange = (e: Event) => setHallOn(Boolean((e as CustomEvent).detail));
@@ -158,6 +159,8 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
     useEffect(() => { setEditorGuideOpen(false); }, [editor]);
     const [barTab, setBarTab] = useState<"create" | "mine">("create");
     const [recipeMenu, setRecipeMenu] = useState<MixRecipe | null>(null);
+    /** 改名：⋯ 菜单里点「改名」打开的小弹层（draft 是正在输入的新名字） */
+    const [renaming, setRenaming] = useState<{ recipe: MixRecipe; draft: string } | null>(null);
     const [confirm, setConfirm] = useState<{
         title: string;
         body?: ReactNode;
@@ -1547,6 +1550,17 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                 <SlidersHorizontal size={17} />
                                 <span>装载到吧台<i>{recipeMenu.imported ? "换用哪件材料可以改，存杯存回这杯" : "把这杯的材料放回槽位，改一改再存"}</i></span>
                             </button>
+                            <button
+                                type="button"
+                                className="mix-action-row"
+                                onClick={() => {
+                                    setRenaming({ recipe: recipeMenu, draft: recipeMenu.name });
+                                    setRecipeMenu(null);
+                                }}
+                            >
+                                <Pencil size={17} />
+                                <span>改名<i>只改这杯的名字，搭配不动</i></span>
+                            </button>
                             {recipeMenu.imported ? null : (
                             <button
                                 type="button"
@@ -1651,6 +1665,48 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                 <Trash2 size={17} />
                                 <span>删除这杯<i>材料还在酒柜里，只删配方本身</i></span>
                             </button>
+                        </div>
+                    </div>
+                </div>
+            ) : null}
+
+            {/* 配方改名 */}
+            {renaming ? (
+                <div className="mix-sheet-mask" onClick={() => setRenaming(null)}>
+                    <div className="mix-sheet" onClick={(e) => e.stopPropagation()}>
+                        <div className="mix-sheet-head">
+                            <div className="mix-sheet-title">改名</div>
+                            <button type="button" className="mix-icon-btn" onClick={() => setRenaming(null)} aria-label="关闭"><X size={18} /></button>
+                        </div>
+                        <div className="mix-sheet-body">
+                            <input
+                                className="mix-input"
+                                value={renaming.draft}
+                                autoFocus
+                                onChange={(e) => setRenaming({ ...renaming, draft: e.target.value })}
+                                placeholder="特调名"
+                            />
+                            <div className="mix-form-footer">
+                                <button type="button" className="mix-ghost-btn" onClick={() => setRenaming(null)}>取消</button>
+                                <button
+                                    type="button"
+                                    className="mix-brew-btn"
+                                    disabled={!renaming.draft.trim()}
+                                    onClick={() => {
+                                        const name = renaming.draft.trim();
+                                        if (!name) return;
+                                        const fresh = getMixRecipe(renaming.recipe.id) ?? renaming.recipe;
+                                        saveMixRecipe({ ...fresh, name, updatedAt: Date.now() });
+                                        // 这杯正装在吧台上改着：存杯时别把旧名字写回去
+                                        if (barEditing?.id === fresh.id) setBarEditing({ ...barEditing, name });
+                                        setRenaming(null);
+                                        refresh();
+                                        showToast(`已改名为「${name}」。`);
+                                    }}
+                                >
+                                    保存
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>
