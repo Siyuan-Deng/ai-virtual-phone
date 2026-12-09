@@ -17,6 +17,7 @@ import {
 } from "@/lib/app-api-binding";
 import { loadWorldBookFolders, loadWorldBookRootOrder } from "@/lib/worldbook-folders";
 import { loadApiConfigFolders, loadApiConfigRootOrder } from "@/lib/api-config-folders";
+import { useApiRowSwipe } from "@/components/settings/api-config-editor";
 import { buildPickerEntries } from "@/lib/item-folders";
 import {
   DEFAULT_STORY_CONTINUE_PROMPT,
@@ -521,7 +522,10 @@ export function StoryBindingPicker({
   /** 剧情正篇（设置里那一格）：多选一个都不勾就是继承上一级，不是「不用」 */
   emptyFollows?: boolean;
 }) {
-  const options = useMemo(() => bindingOptions(kind), [kind]);
+  // API 那一页：一行左滑出「复制 / 编辑」（和聊天设置里选 API 一样）；复制、编辑完重新读名字
+  const rowSwipe = useApiRowSwipe({ flat: true });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const options = useMemo(() => bindingOptions(kind), [kind, rowSwipe.revision]);
   const multi = kind === "worldBooks" || kind === "regexes";
   const selected = selectedBindingIds(kind, bindings);
   const label = BINDING_LABELS[kind];
@@ -538,13 +542,14 @@ export function StoryBindingPicker({
 
   const optionRow = (option: Option) => {
     const on = Boolean(selected?.includes(option.id));
-    return (
+    const row = (
       <button
         key={option.id}
         type="button"
         className="story-option-row"
         data-active={on ? "true" : undefined}
         onClick={() => {
+          if (!rowSwipe.allowPick()) return;
           if (!multi) {
             setIds([option.id]);
             onClose();
@@ -559,6 +564,7 @@ export function StoryBindingPicker({
         {on ? <Check size={15} /> : null}
       </button>
     );
+    return kind === "api" ? rowSwipe.wrap(option.id, row) : row;
   };
 
   const folderRow = (folder: { id: string; name: string }) => {
@@ -593,7 +599,7 @@ export function StoryBindingPicker({
                 type="button"
                 className="story-option-row"
                 data-active={selected === undefined ? "true" : undefined}
-                onClick={() => { setIds(undefined); if (!multi) onClose(); }}
+                onClick={() => { if (!rowSwipe.allowPick()) return; setIds(undefined); if (!multi) onClose(); }}
               >
                 <span>{followLabel}</span>
                 {selected === undefined ? <Check size={15} /> : null}
@@ -610,6 +616,7 @@ export function StoryBindingPicker({
           ) : null}
         </div>
       </div>
+      {rowSwipe.editor}
     </div>
   );
 }

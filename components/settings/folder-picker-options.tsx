@@ -20,6 +20,7 @@ export function BindingSheetFolderOptions({
     onPick,
     unsetRow,
     emptyRow,
+    wrapItem,
 }: {
     items: FolderPickerItem[];
     folders: ItemFolder[];
@@ -33,12 +34,14 @@ export function BindingSheetFolderOptions({
     unsetRow?: ReactNode;
     /** 一项都没有时显示的 */
     emptyRow?: ReactNode;
+    /** 给每一项外面再包一层（选 API 的列表包左滑「复制 / 编辑」）；包了以后 key 由外层带 */
+    wrapItem?: (id: string, row: ReactNode) => ReactNode;
 }) {
     const entries = buildPickerEntries(items, folders, rootOrder);
 
     const itemRow = (item: FolderPickerItem) => {
         const selected = isSelected(item.id);
-        return (
+        const row = (
             <button
                 key={item.id}
                 type="button"
@@ -51,6 +54,7 @@ export function BindingSheetFolderOptions({
                 <span className="binding-sheet-option-text">{item.name}</span>
             </button>
         );
+        return wrapItem ? wrapItem(item.id, row) : row;
     };
 
     if (!entries) {

@@ -5,6 +5,7 @@ import { BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, Code2, Folder,
 import { loadWorldBookFolders, loadWorldBookRootOrder, type WorldBookFolder } from "@/lib/worldbook-folders";
 import { loadApiConfigFolders, loadApiConfigRootOrder, type ApiConfigFolder } from "@/lib/api-config-folders";
 import { buildPickerEntries } from "@/lib/item-folders";
+import { useApiRowSwipe } from "@/components/settings/api-config-editor";
 import { CHAT_APP_SETTINGS_UPDATED_EVENT, loadChatAppSettings } from "@/lib/chat-storage";
 import {
     getFloatingDockState,
@@ -71,6 +72,11 @@ export function QuickActionFloat() {
     const [wbOpenFolderId, setWbOpenFolderId] = useState<string | null>(null);
     const [apiConfigFolders, setApiConfigFolders] = useState<ApiConfigFolder[]>([]);
     const [apiOpenFolderId, setApiOpenFolderId] = useState<string | null>(null);
+    // API 一行左滑出「复制 / 编辑」（和聊天设置里选 API 一样）；复制、编辑完重新读 API 列表
+    const apiRowSwipe = useApiRowSwipe();
+    useEffect(() => {
+        if (apiRowSwipe.revision > 0) setApiConfigs(loadApiConfigs());
+    }, [apiRowSwipe.revision]);
     const [characters, setCharacters] = useState<Character[]>([]);
     const [floatingPosition, setFloatingPosition] = useState<FloatingPosition | null>(null);
     const [popoverPosition, setPopoverPosition] = useState<PopoverPosition | null>(null);
@@ -534,19 +540,19 @@ export function QuickActionFloat() {
                                     // 有文件夹就分层，和 API 设置页一样：置顶的在最前，然后文件夹和配置按拖出来的顺序混排，点文件夹进去选
                                     const entries = buildPickerEntries(apiConfigs, apiConfigFolders, loadApiConfigRootOrder());
                                     const openFolder = entries && apiOpenFolderId ? apiConfigFolders.find(folder => folder.id === apiOpenFolderId) : undefined;
-                                    const apiRow = (api: ApiConfig) => (
+                                    const apiRow = (api: ApiConfig) => apiRowSwipe.wrap(api.id, (
                                         <button
                                             type="button"
                                             key={api.id}
                                             className="quick-action-option"
                                             data-selected={currentSlot.apiConfigId === api.id}
                                             disabled={characterDisabled}
-                                            onClick={() => updateApiConfig(api.id)}
+                                            onClick={() => { if (apiRowSwipe.allowPick()) updateApiConfig(api.id); }}
                                         >
                                             <span>{api.name || api.defaultModel || api.provider}</span>
                                             {currentSlot.apiConfigId === api.id ? <Check size={15} /> : null}
                                         </button>
-                                    );
+                                    ));
                                     if (openFolder) {
                                         return (
                                             <>
@@ -568,7 +574,7 @@ export function QuickActionFloat() {
                                                 className="quick-action-option"
                                                 data-selected={!currentSlot.apiConfigId}
                                                 disabled={characterDisabled}
-                                                onClick={() => updateApiConfig(undefined)}
+                                                onClick={() => { if (apiRowSwipe.allowPick()) updateApiConfig(undefined); }}
                                             >
                                                 <span>{inheritApiLabel}</span>
                                                 {!currentSlot.apiConfigId ? <Check size={15} /> : null}
@@ -690,6 +696,7 @@ export function QuickActionFloat() {
                     </div>
                 </div>
             ) : null}
+            {apiRowSwipe.editor}
         </div>
     );
 }

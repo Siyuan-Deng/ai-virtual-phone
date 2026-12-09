@@ -4339,6 +4339,17 @@
 .ui-swipe-action[data-variant="more"] { background: var(--c-icon); }
 .ui-swipe-action:active { filter: brightness(0.9); }
 .ui-swipe-action:disabled { opacity: 0.4; cursor: default; filter: none; }
+/* 选 API 的列表（聊天 / 阅读 / 手记的弹窗、剧情侧栏、悬浮快捷键）：左滑「复制 / 编辑」。
+   行从右边变窄露出按钮（名字留在左边），按钮比条目列表的窄一点，颜色用图标色板里的蓝、绿 */
+.api-row-swipe { border-radius: 14px; }
+.api-row-swipe[data-swiping="true"] { background: var(--c-input); }
+.api-row-swipe > .ui-swipe-content { overflow: hidden; }
+.api-row-swipe .ui-swipe-action { width: 52px; gap: 2px; font-size: calc(10.5px * var(--app-text-scale, 1)); }
+.api-row-swipe .ui-swipe-action[data-variant="api-copy"] { background: #5B8FB9; }
+.api-row-swipe .ui-swipe-action[data-variant="api-edit"] { background: #5DA87A; }
+/* 剧情侧栏那种一条条分隔线的平铺列表：不要圆角，滑开时底色跟着文字色淡淡一层 */
+.api-row-swipe-flat { border-radius: 0; }
+.api-row-swipe-flat[data-swiping="true"] { background: color-mix(in srgb, currentColor 6%, transparent); }
 .ui-entry-icon {
   flex-shrink: 0;
   color: var(--c-text);

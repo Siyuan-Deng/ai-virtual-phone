@@ -22,7 +22,12 @@ interface SwipeGesture {
     onSwipeRight: (() => void) | null;
 }
 
-export function useSwipeActions(width = DEFAULT_ACTIONS_WIDTH) {
+/**
+ * squeeze：行不整行左移，而是从右边变窄露出按钮（行左边的名字留在原地，省略号截断）。
+ * 窄的弹窗里用：整行左移会把名字整个推出去
+ */
+export function useSwipeActions(width = DEFAULT_ACTIONS_WIDTH, options?: { squeeze?: boolean }) {
+    const squeeze = options?.squeeze === true;
     const [swipingId, setSwipingId] = useState<string | null>(null);
     const [openId, setOpenId] = useState<string | null>(null);
     const gestureRef = useRef<SwipeGesture | null>(null);
@@ -35,6 +40,17 @@ export function useSwipeActions(width = DEFAULT_ACTIONS_WIDTH) {
 
     const getContent = (wrapper: HTMLElement) =>
         wrapper.querySelector(":scope > .ui-swipe-content") as HTMLElement | null;
+
+    /** 把行放到某个位置：offset 是负的就是往左露出按钮 */
+    const place = (content: HTMLElement, offset: number, animate: boolean) => {
+        if (squeeze) {
+            content.style.transition = animate ? "width 0.2s ease" : "none";
+            content.style.width = offset < 0 ? `calc(100% - ${-offset}px)` : "100%";
+            return;
+        }
+        content.style.transition = animate ? "transform 0.2s ease" : "none";
+        content.style.transform = `translateX(${offset}px)`;
+    };
 
     const onPointerDown = (e: React.PointerEvent<HTMLDivElement>, id: string, opts?: { left?: boolean; right?: boolean; onSwipeRight?: () => void }) => {
         suppressClickRef.current = false;
@@ -76,8 +92,7 @@ export function useSwipeActions(width = DEFAULT_ACTIONS_WIDTH) {
         g.offset = g.direction === "right"
             ? Math.min(width, Math.max(0, g.base + dx))
             : Math.min(0, Math.max(-width, g.base + dx));
-        content.style.transition = "none";
-        content.style.transform = `translateX(${g.offset}px)`;
+        place(content, g.offset, false);
     };
 
     const onPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -90,10 +105,7 @@ export function useSwipeActions(width = DEFAULT_ACTIONS_WIDTH) {
         // 右滑超过阈值 → 触发右滑回调（多选选中），随后回弹
         if (g.direction === "right" && g.offset > width / 2) {
             const onRight = g.onSwipeRight;
-            if (content) {
-                content.style.transition = "transform 0.2s ease";
-                content.style.transform = "translateX(0px)";
-            }
+            if (content) place(content, 0, true);
             const id = g.id;
             setOpenId(null);
             window.setTimeout(() => setSwipingId(cur => (cur === id ? null : cur)), 220);
@@ -101,10 +113,7 @@ export function useSwipeActions(width = DEFAULT_ACTIONS_WIDTH) {
             return;
         }
         const open = g.offset < -width / 2;
-        if (content) {
-            content.style.transition = "transform 0.2s ease";
-            content.style.transform = `translateX(${open ? -width : 0}px)`;
-        }
+        if (content) place(content, open ? -width : 0, true);
         if (open) {
             setOpenId(g.id);
         } else {
@@ -124,6 +133,7 @@ export function useSwipeActions(width = DEFAULT_ACTIONS_WIDTH) {
 
     return {
         width,
+        squeeze,
         openId,
         swipingId,
         close,
@@ -138,9 +148,10 @@ export function useSwipeActions(width = DEFAULT_ACTIONS_WIDTH) {
 
 export type SwipeActionsController = ReturnType<typeof useSwipeActions>;
 
-export function SwipeActionRow({ controller, id, disabled, actions, onTouchStart, onSwipeRight, rightSwipeEnabled = false, leftSwipeDisabled = false, children }: {
+export function SwipeActionRow({ controller, id, disabled, actions, onTouchStart, onSwipeRight, rightSwipeEnabled = false, leftSwipeDisabled = false, className, children }: {
     controller: SwipeActionsController;
     id: string;
+    className?: string;
     disabled?: boolean;
     actions: ReactNode;
     onTouchStart?: (e: React.TouchEvent<HTMLDivElement>) => void;
@@ -151,8 +162,9 @@ export function SwipeActionRow({ controller, id, disabled, actions, onTouchStart
 }) {
     return (
         <div
-            className="ui-swipe-wrap"
+            className={className ? `ui-swipe-wrap ${className}` : "ui-swipe-wrap"}
             data-swipe-id={id}
+            data-swiping={controller.isRevealed(id) ? "true" : undefined}
             onTouchStart={onTouchStart}
             onPointerDown={disabled ? undefined : (e) => controller.onPointerDown(e, id, { left: !leftSwipeDisabled, right: rightSwipeEnabled, onSwipeRight })}
             onPointerMove={disabled ? undefined : controller.onPointerMove}
@@ -162,7 +174,10 @@ export function SwipeActionRow({ controller, id, disabled, actions, onTouchStart
             {controller.isRevealed(id) && <div className="ui-swipe-actions">{actions}</div>}
             <div
                 className="ui-swipe-content"
-                style={{
+                style={controller.squeeze ? {
+                    width: controller.isOpen(id) ? `calc(100% - ${controller.width}px)` : "100%",
+                    transition: "width 0.2s ease",
+                } : {
                     transform: `translateX(${controller.isOpen(id) ? -controller.width : 0}px)`,
                     transition: "transform 0.2s ease",
                 }}
