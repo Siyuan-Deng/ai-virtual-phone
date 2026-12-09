@@ -13,6 +13,7 @@ import { applyMixMacros, assembleMixPrompt, MIX_DEFAULT_USER_NAME, MIX_ENCORE_CL
 import { applyMixFilterRules, extractMixBlocks, type MixExtractedBlock } from "./prose";
 import { buildMixRecap, MIX_SUMMARY_RULE, replaceMixSummary } from "./summary";
 import { splitMixThink } from "./think";
+import { loadMixFloatPresetOn, loadMixSummaryDefault } from "./prefs";
 import {
     getMixMaterial,
     getMixSession,
@@ -70,7 +71,9 @@ export function resolveMixApiConfig(session?: Pick<MixSession, "apiConfigId"> | 
 
 /**
  * 对局用的预设：全局默认预设（和接口一样只认全局默认）。
- * 只带预设自己写的指令条目和生成参数；人设、世界书、记忆这些标记条目不带——特调有自己的角色卡和材料。
+ * 生成参数（温度、长度这些）一直用它的；它自己写的指令条目只有在独家特调「设置」里打开
+ * 「Float 预设」才带（默认关：方案自带整套提示词，两套叠在一起容易打架）。
+ * 人设、世界书、记忆这些标记条目从来不带——特调有自己的角色卡和材料。
  */
 export function resolveMixPreset(): PresetConfig | null {
     const id = loadBindingConfig().globalDefaults.presetId;
@@ -277,6 +280,8 @@ export function startMixSession(
         openingIndex,
         turns: [],
         state: initialMixState(ticketMats),
+        // 设置里「新对局默认开剧情摘要」：只管开局这一下，之后在修改方案里照常开关
+        ...(loadMixSummaryDefault() ? { summaryMemory: true } : {}),
         createdAt: Date.now(),
         updatedAt: Date.now(),
     };
@@ -568,7 +573,7 @@ async function runMixGeneration(
     const { prompt: assembled, tickets, encores, active } = assembleFromSession(working, hookSections);
     const meta = { characterName: working.charName, userName: working.userName || MIX_DEFAULT_USER_NAME };
     const preset = resolveMixPreset();
-    const presetBlocks = preset
+    const presetBlocks = preset && loadMixFloatPresetOn()
         ? collectPresetInstructions(preset, {
             activeTags: MIX_PROMPT_TAGS,
             charName: meta.characterName,
