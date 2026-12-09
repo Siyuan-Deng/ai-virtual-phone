@@ -273,29 +273,59 @@
 /* ── 滤网编辑器：规则行 + 试跑结果 ── */
 .mix-filter-rule {
     position: relative;
+    box-sizing: border-box;
+    /* 外面的列表是 align-items:flex-start，不写宽度会缩成内容那么宽 */
+    width: 100%;
     display: flex;
-    align-items: flex-start;
-    gap: 6px;
-    padding: 8px;
-    border-radius: 12px;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 10px 12px 14px;
+    border-radius: 14px;
     background: var(--mix-panel);
+}
+
+.mix-filter-rule-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.mix-filter-rule-no {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--mix-dim);
+}
+
+.mix-filter-rule-head .mix-icon-btn {
+    margin-right: -4px;
+}
+
+.mix-filter-rule-field {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-right: 4px;
+}
+
+.mix-filter-rule-field > span {
+    flex: 0 0 auto;
+    font-size: 12px;
+    color: var(--mix-faint);
+}
+
+.mix-filter-rule-field .mix-input {
+    flex: 1;
+    min-width: 0;
 }
 
 .mix-filter-rule[data-bad="true"] {
     outline: 1px solid rgba(226, 163, 163, 0.5);
 }
 
-.mix-filter-rule-main {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
 .mix-filter-mode {
     flex: 0 0 auto;
-    align-self: center;
     border: none;
     border-radius: 999px;
     padding: 6px 10px;
@@ -3318,6 +3348,21 @@
 
 .mix-float-skin .binding-sheet-option[data-selected="true"] .binding-sheet-check {
     background: rgba(141, 123, 245, 0.22);
+}
+
+/* 面具头像的裁剪框（借设置里 user 头像那个）：框按面具头像的圆角方块画，滑条换紫 */
+.mix-float-skin .chat-avatar-crop-mask {
+    border-radius: 27%;
+    outline-color: rgba(255, 255, 255, 0.75);
+}
+
+.mix-float-skin .chat-avatar-crop-zoom {
+    accent-color: var(--mix-violet);
+}
+
+.mix-float-skin .modal-dialog {
+    border: 1px solid var(--mix-line);
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
 }
 
 /* 左滑出来的「复制 / 编辑」：Float 原来的蓝、绿在暗色上太跳，换成特调的紫 */

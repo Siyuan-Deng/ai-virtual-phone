@@ -30,6 +30,7 @@ import {
 } from "@/lib/mixology/card-freeform";
 import { MixCraftSheet, MixPreviewInline, MixStructureSheet } from "./mixology-preview";
 import { AuthorAvatar, MixConfirm, MixKindAvatar } from "./mixology-shared";
+import { AvatarCropDialog } from "@/components/chat/avatar-crop-dialog";
 import { MixRegexPicker, MixWorldbookPicker, type MixWorldbookPick } from "./mixology-library-pickers";
 import { loadUserIdentities } from "@/lib/settings-storage";
 import type { UserIdentity } from "@/components/settings/user-identity";
@@ -149,6 +150,15 @@ export async function readCoverFile(file: File, max = 900): Promise<string> {
     canvas.height = Math.round(img.height * scale);
     canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
     return canvas.toDataURL("image/jpeg", 0.85);
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error("读取图片失败"));
+        reader.readAsDataURL(blob);
+    });
 }
 
 /** 面具头像上限：圆头像用不着大图 */
@@ -321,12 +331,18 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
         return Math.max(0, all.size - tags.length);
     }, [tagsText, tags.length]);
 
+    // 面具头像：选了图先进裁剪框（和设置里 user 头像同一个），框里的部分就是头像
+    const [avatarCropFile, setAvatarCropFile] = useState<File | null>(null);
     const handleCoverFile = async (file: File | undefined) => {
         if (!file) return;
+        if (kind === "persona") {
+            setAvatarCropFile(file);
+            return;
+        }
         try {
-            setCover(await readCoverFile(file, kind === "persona" ? PERSONA_AVATAR_MAX : undefined));
+            setCover(await readCoverFile(file));
         } catch {
-            setError(kind === "persona" ? "头像读取失败，请换一张试试。" : "封面图读取失败，请换一张试试。");
+            setError("封面图读取失败，请换一张试试。");
         }
     };
 
@@ -660,6 +676,14 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
                     </div>
                 </Field>
             ) : null}
+            {/* 从世界书 / 正则拿内容的入口和面具导入一样放在名称上面；跟着世界书时这里是那张关联卡 */}
+            {worldbookCard}
+            {kind === "filter" ? (
+                <button type="button" className="mix-pill-btn mix-persona-import" onClick={() => setRegexPickOpen(true)}>
+                    <Regex size={14} />
+                    从正则导入条目
+                </button>
+            ) : null}
             <Field label={isCharacter ? "角色名" : "名称"} hint="必填">
                 <input className="mix-input" value={name} onChange={(e) => setName(e.target.value)} placeholder={isCharacter ? "角色叫什么，就是提示词里的 {{char}}" : `给这件${MIX_KIND_LABELS[kind]}起个名，方便自己在吧台认出来`} />
             </Field>
@@ -865,7 +889,6 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
             ) : null}
             {kind === "preface" || kind === "base" || kind === "flavor" || kind === "glass" || kind === "strength" || kind === "checklist" ? (
                 <>
-                    {worldbookCard}
                     <Field label={TEXT_FIELD_COPY[kind].label} hint={worldbookLink ? "跟着世界书，要改去世界书里改" : "必填，可用 {{char}} / {{user}}"}>
                         <textarea
                             className="mix-textarea"
@@ -896,7 +919,6 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
             ) : null}
             {kind === "ticket" ? (
                 <>
-                    {worldbookCard}
                     <Field label="输出契约" hint={worldbookLink ? "跟着世界书，要改去世界书里改" : "必填，告诉 AI 每轮报哪些数据、按什么格式报"}>
                         <textarea
                             className="mix-textarea"
@@ -1125,49 +1147,53 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
             ) : null}
             {kind === "filter" ? (
                 <>
-                    <button type="button" className="mix-pill-btn mix-persona-import" onClick={() => setRegexPickOpen(true)}>
-                        <Regex size={14} />
-                        从正则导入条目
-                    </button>
                     <Field label="清洗规则" hint="从上到下依次执行；查找是 JS 正则（自动带 g），替换可用 $1 引用捕获组，留空即删除">
                         <div className="mix-example-list">
                             {rules.map((rule, i) => (
+                                // 一条规则一张整宽的卡：顶上一行是第几条 + 作用方式 + 删除，下面查找、替换各占一整行
                                 <div className="mix-filter-rule" key={i} data-bad={filterTest.badIndexes.includes(i) ? "true" : undefined}>
-                                    <div className="mix-filter-rule-main">
+                                    <div className="mix-filter-rule-head">
+                                        <span className="mix-filter-rule-no">规则 {i + 1}</span>
+                                        <button
+                                            type="button"
+                                            className="mix-filter-mode"
+                                            data-mode={rule.mode}
+                                            onClick={() => setRules((prev) => prev.map((r, idx) => (idx === i ? { ...r, mode: r.mode === "display" ? "context" : "display" } : r)))}
+                                            title="仅显示：存原文，渲染时替换，全部历史即时生效；进上下文：入库前清洗，发回模型的历史也是洗过的，只对新回复生效"
+                                        >
+                                            {rule.mode === "display" ? "仅显示" : "进上下文"}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="mix-icon-btn"
+                                            onClick={() => setRules((prev) => prev.filter((_, idx) => idx !== i))}
+                                            aria-label="删除这条规则"
+                                        >
+                                            <Trash2 size={15} />
+                                        </button>
+                                    </div>
+                                    <label className="mix-filter-rule-field">
+                                        <span>查找</span>
                                         <input
                                             className="mix-input"
                                             data-code="true"
                                             value={rule.find}
                                             onChange={(e) => setRules((prev) => prev.map((r, idx) => (idx === i ? { ...r, find: e.target.value } : r)))}
-                                            placeholder="查找（正则），例：\*\*|——+"
+                                            placeholder="正则，例：\*\*|——+"
                                         />
+                                    </label>
+                                    <label className="mix-filter-rule-field">
+                                        <span>替换</span>
                                         <input
                                             className="mix-input"
                                             data-code="true"
                                             value={rule.replace}
                                             onChange={(e) => setRules((prev) => prev.map((r, idx) => (idx === i ? { ...r, replace: e.target.value } : r)))}
-                                            placeholder="替换为（留空=删除）"
+                                            placeholder="留空 = 删除"
                                         />
-                                        {rule.flags ? <div className="mix-filter-rule-flags">另带标志 {rule.flags.split("").join(" ")}（从正则带过来的）</div> : null}
-                                        {filterTest.badIndexes.includes(i) ? <div className="mix-filter-rule-bad">正则写法有误，这条不会生效</div> : null}
-                                    </div>
-                                    <button
-                                        type="button"
-                                        className="mix-filter-mode"
-                                        data-mode={rule.mode}
-                                        onClick={() => setRules((prev) => prev.map((r, idx) => (idx === i ? { ...r, mode: r.mode === "display" ? "context" : "display" } : r)))}
-                                        title="仅显示：存原文，渲染时替换，全部历史即时生效；进上下文：入库前清洗，发回模型的历史也是洗过的，只对新回复生效"
-                                    >
-                                        {rule.mode === "display" ? "仅显示" : "进上下文"}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className="mix-icon-btn"
-                                        onClick={() => setRules((prev) => prev.filter((_, idx) => idx !== i))}
-                                        aria-label="删除这条规则"
-                                    >
-                                        <Trash2 size={15} />
-                                    </button>
+                                    </label>
+                                    {rule.flags ? <div className="mix-filter-rule-flags">另带标志 {rule.flags.split("").join(" ")}（从正则带过来的）</div> : null}
+                                    {filterTest.badIndexes.includes(i) ? <div className="mix-filter-rule-bad">正则写法有误，这条不会生效</div> : null}
                                 </div>
                             ))}
                             <button
@@ -1195,6 +1221,22 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
             ) : null}
             {structureOpen ? inOverlay(<MixStructureSheet highlight={kind} onClose={() => setStructureOpen(false)} />) : null}
             {craftOpen ? inOverlay(<MixCraftSheet kind={kind} onClose={() => setCraftOpen(false)} />) : null}
+            {avatarCropFile ? inOverlay(
+                <div className="mix-float-skin" style={{ display: "contents" }}>
+                    <AvatarCropDialog
+                        title={`${name.trim() || "面具"}的头像`}
+                        currentUrl={cover || null}
+                        canReset={false}
+                        initialFile={avatarCropFile}
+                        onSave={async (blob) => {
+                            setCover(await blobToDataUrl(blob));
+                            setAvatarCropFile(null);
+                            setError("");
+                        }}
+                        onClose={() => setAvatarCropFile(null)}
+                    />
+                </div>,
+            ) : null}
             {identityPickOpen ? inOverlay(
                 <div className="mix-sheet-mask" onClick={() => setIdentityPickOpen(false)}>
                     <div className="mix-sheet" onClick={(e) => e.stopPropagation()}>

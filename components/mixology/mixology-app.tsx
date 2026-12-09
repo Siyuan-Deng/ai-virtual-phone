@@ -1420,7 +1420,6 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                 maxLength={60}
                                 autoFocus
                             />
-                            <div className="mix-struct-note" style={{ marginTop: 8 }}>写了就显示在酒局列表上，原来的「{noteEdit.label}」挪到第二行；清空就改回去。</div>
                             <div className="mix-form-footer">
                                 <button type="button" className="mix-ghost-btn" onClick={() => setNoteEdit(null)}>取消</button>
                                 <button
