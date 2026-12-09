@@ -55,6 +55,8 @@ export type MixProseSegment = {
     text: string;
     /** 对白/心声里嵌了 ~强调~ 时的子段序列（不含对白引号）；没嵌套则缺省 */
     inner?: MixProseInner[];
+    /** 对白专用：「」前面紧挨着字（不是标点、不在行首），比如 我「你」——是句中引用，不是一句台词 */
+    inline?: boolean;
 };
 
 export type MixProseParagraph =
@@ -246,6 +248,8 @@ export function extractMixTicket(raw: string): { text: string; ticketRaw?: strin
 // 对白/心声先整段匹配，强调再进去嵌套解析
 const INLINE_RE = /「([^」]*)」|[“"]([^”"\n]{1,200})[”"]|\*([^*\n]+)\*|[~～]([^~～\n]+)[~～]/g;
 const ACCENT_RE = /[~～]([^~～\n]+)[~～]/g;
+/** 句中引用：引号前面（跳过空格）最后一个是字母、汉字或数字 */
+const QUOTE_AFTER_WORD_RE = /[\p{L}\p{N}]\s*$/u;
 
 /** 把一段文字按 ~强调~ 拆成子段；没有强调返回 undefined（走整段渲染的旧路） */
 function parseAccentRuns(text: string): MixProseInner[] | undefined {
@@ -273,7 +277,10 @@ function parseInline(line: string): MixProseSegment[] {
         }
         // 「」与双引号都是对白，一律按「」渲染，看不出模型当时掉没掉格式
         const said = match[1] ?? match[2];
-        if (said !== undefined) segments.push({ type: "dialogue", text: `「${said}」`, inner: parseAccentRuns(said) });
+        if (said !== undefined) {
+            const inline = QUOTE_AFTER_WORD_RE.test(line.slice(0, match.index)) || undefined;
+            segments.push({ type: "dialogue", text: `「${said}」`, inner: parseAccentRuns(said), inline });
+        }
         else if (match[3] !== undefined) segments.push({ type: "thought", text: match[3], inner: parseAccentRuns(match[3]) });
         else segments.push({ type: "accent", text: match[4] });
         cursor = match.index + match[0].length;
