@@ -204,16 +204,10 @@ export function ChatPluginManager({ onBack }: { onBack: () => void }) {
                     {plugins.length > 0 && (
                         <div className="night-side" style={{ margin: "0 4px 14px" }}>
                             <NightSideSwitch side={side} onChange={setSide} target={target} onTarget={setTarget} />
-                            {side === "night" && (
+                            {side === "night" && lookCount > 0 && (
                                 <div className="night-side-hint">
-                                    {lookCount > 0 ? (
-                                        <>
-                                            现在改的是{lookName}的开关，标着「跟随日间」的跟日间一样。
-                                            <button type="button" className="night-side-copy" onClick={() => clearChatPluginLookMap(target)}>全部跟随日间</button>
-                                        </>
-                                    ) : (
-                                        <>{lookName}现在全部跟随日间。在这里开关就是{lookName}单独设。</>
-                                    )}
+                                    现在改的是{lookName}的开关，标着「跟随日间」的跟日间一样。
+                                    <button type="button" className="night-side-copy" onClick={() => clearChatPluginLookMap(target)}>全部跟随日间</button>
                                 </div>
                             )}
                         </div>
