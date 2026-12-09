@@ -4,8 +4,8 @@
 // 玩家右侧气泡、小票全宽卡；全程无任何标签徽章，保沉浸。
 // 装饰材料的 CSS 以 <style> 注入本画面容器（认 .mix-* 官方语义类）。
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ChevronLeft, ChevronRight, Copy, History, ImagePlus, Info, MoreHorizontal, Pencil, Plus, RotateCcw, Send, Sun, WandSparkles, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { ChevronLeft, ChevronRight, Copy, History, ImagePlus, Info, MoreHorizontal, Pencil, Plus, RotateCcw, Send, Sun, Trash2, WandSparkles, X } from "lucide-react";
 import { continueMix, resolveMixApiConfig, editMixTurn, generateMixReply, canReplayMixFrom, limitMixTurns, MIX_STORE_SNAPSHOT_TURNS, mixTurnRawText, recordMixPanelStore, refreshMixOpening, regenerateMixTail, rerollMixReply, rerunMixFilters, runMixEditSync, runMixSessionEnd, setMixTurnSummary, truncateMixAfterTurn } from "@/lib/mixology/engine";
 import { extractMixSummary, listMixSummaryRows, stripMixSummary, stripMixSummaryStreaming } from "@/lib/mixology/summary";
 import { findMixConnector, getMixMaterial, getMixSession, isMixBuiltinId, listMixPickables, loadMixSessionBg, MIX_CABINET_UPDATED_EVENT, patchMixSessionMeta, resolveMixRecipeMaterials, saveMixMaterial, saveMixSession, saveMixSessionBg } from "@/lib/mixology/storage";
@@ -89,29 +89,68 @@ function AssistantTurn({ turn, ticketFrames, encoreFrames, filterRules, state, d
     );
 }
 
-/** 每条消息下方的操作行：复制 / 回溯到这里 / 编辑 */
-function TurnActions({
-    align,
-    disabled,
-    canRewind,
-    onCopy,
-    onRewind,
-    onEdit,
-}: {
-    align: "left" | "right";
-    disabled: boolean;
-    canRewind: boolean;
-    onCopy: () => void;
-    onRewind: () => void;
-    onEdit: () => void;
-}) {
+type TurnMenuItem = { key: string; label: string; icon: ReactNode; danger?: boolean; onSelect: () => void };
+
+/** 长按多久算长按（毫秒）、手指挪出多远就当是在滑、不算长按（像素） */
+const LONG_PRESS_MS = 460;
+const LONG_PRESS_SLOP = 10;
+
+/**
+ * 长按消息弹出的操作菜单：贴着按下的那一点，上方放得下就在手指上方，放不下就在下方。
+ * 坐标是相对对局画面（.mix-game）的。点菜单外面任意处收起。
+ */
+function TurnMenu({ at, items, onClose }: { at: { x: number; y: number }; items: TurnMenuItem[]; onClose: () => void }) {
+    const menuRef = useRef<HTMLDivElement>(null);
+    const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+    // 长按松手、安卓长按自带的右键事件都可能落在刚铺上的遮罩上：只认在遮罩上新按下去的那一下
+    const downOnMaskRef = useRef(false);
+    useLayoutEffect(() => {
+        const menu = menuRef.current;
+        const mask = menu?.parentElement;
+        if (!menu || !mask) return;
+        const width = mask.clientWidth;
+        const height = mask.clientHeight;
+        const w = menu.offsetWidth;
+        const h = menu.offsetHeight;
+        const left = Math.min(Math.max(8, at.x - w / 2), width - w - 8);
+        let top = at.y - h - 14;
+        if (top < 64) top = at.y + 18;
+        top = Math.min(Math.max(8, top), height - h - 8);
+        setPos({ left, top });
+    }, [at.x, at.y]);
+    useEffect(() => {
+        const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, [onClose]);
     return (
-        <div className="mix-turn-actions" data-align={align}>
-            <button type="button" className="mix-turn-act" onClick={onCopy} disabled={disabled} aria-label="复制"><Copy size={13} /></button>
-            {canRewind ? (
-                <button type="button" className="mix-turn-act" onClick={onRewind} disabled={disabled} aria-label="回溯到这里"><History size={13} /></button>
-            ) : null}
-            <button type="button" className="mix-turn-act" onClick={onEdit} disabled={disabled} aria-label="编辑"><Pencil size={13} /></button>
+        <div
+            className="mix-turn-menu-mask"
+            onPointerDown={(event) => { downOnMaskRef.current = event.target === event.currentTarget; }}
+            onClick={() => { if (downOnMaskRef.current) onClose(); downOnMaskRef.current = false; }}
+            onContextMenu={(event) => event.preventDefault()}
+        >
+            <div
+                ref={menuRef}
+                className="mix-turn-menu"
+                role="menu"
+                style={pos ? { left: pos.left, top: pos.top } : { visibility: "hidden" }}
+                onClick={(event) => event.stopPropagation()}
+            >
+                {items.map((item) => (
+                    <button
+                        key={item.key}
+                        type="button"
+                        role="menuitem"
+                        className="mix-turn-menu-item"
+                        data-danger={item.danger ? "true" : undefined}
+                        onClick={() => { onClose(); item.onSelect(); }}
+                    >
+                        {item.icon}
+                        <span>{item.label}</span>
+                    </button>
+                ))}
+            </div>
         </div>
     );
 }
@@ -194,10 +233,14 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps -- 只关心开/关，别在每次敲字时重挂监听
     }, [Boolean(editing)]);
-    const [confirm, setConfirm] = useState<{ type: "rewind" | "edit"; turnId: string } | { type: "refilter" } | null>(null);
+    const [confirm, setConfirm] = useState<{ type: "rewind" | "edit" | "retell" | "delete"; turnId: string } | { type: "refilter" } | null>(null);
     const [recipeOpen, setRecipeOpen] = useState(false);
     /** 这一局单独用的 API：选了只存在这一局上，不改全局默认 */
     const [apiPickerOpen, setApiPickerOpen] = useState(false);
+    /** 长按消息弹出的菜单：哪一条、按在画面上哪一点（相对 .mix-game） */
+    const [turnMenu, setTurnMenu] = useState<{ turnId: string; x: number; y: number } | null>(null);
+    const gameRef = useRef<HTMLDivElement | null>(null);
+    const pressRef = useRef<{ timer: number; x: number; y: number } | null>(null);
     /** 修改方案标题旁的 ⓘ：点开才显示那句说明 */
     const [recipeNoteOpen, setRecipeNoteOpen] = useState(false);
     /** 这一局自己上传的背景图：有就盖过角色卡封面，只管这一局 */
@@ -894,6 +937,134 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
         }
     };
 
+    /** 某条消息前面那一条：删 / 重说角色回复时，留到它为止 */
+    const turnBefore = (turnId: string) => {
+        const idx = session.turns.findIndex((t) => t.id === turnId);
+        return idx > 0 ? session.turns[idx - 1] : null;
+    };
+
+    /**
+     * 重说。玩家这句：它之后的全删掉，按这句重新生成回复。
+     * 角色这条：它和之后的全删掉，从前一条接着重新生成（前一条也是角色的，就是续写那种接法）。
+     */
+    const doRetell = (turnId: string) => {
+        const target = session.turns.find((t) => t.id === turnId);
+        if (!target) return;
+        const keep = target.role === "user" ? target : turnBefore(turnId);
+        if (!keep) return;
+        try {
+            truncateMixAfterTurn(sessionId, keep.id);
+            setSession(getMixSession(sessionId));
+        } catch (error) {
+            onToast(error instanceof Error ? error.message : "重说失败");
+            return;
+        }
+        stickRef.current = "bottom";
+        void run((signal, _commit, onDelta) => (keep.role === "assistant"
+            ? continueMix(sessionId, signal, onDelta)
+            : regenerateMixTail(sessionId, signal, onDelta)));
+    };
+
+    /** 要删掉的只有它自己的那条回复（或者最后一条角色回复本身）就不用问，和原来的「重说」按钮一样 */
+    const askRetell = (turnId: string) => {
+        const target = session.turns.find((t) => t.id === turnId);
+        if (!target) return;
+        const isLast = session.turns[session.turns.length - 1]?.id === turnId;
+        if (target.role === "assistant" && isLast) {
+            stickRef.current = "bottom";
+            void run((signal, _commit, onDelta) => rerollMixReply(sessionId, signal, onDelta));
+            return;
+        }
+        if (target.role === "user" && laterCount(turnId) <= 1) {
+            doRetell(turnId);
+            return;
+        }
+        setConfirm({ type: "retell", turnId });
+    };
+
+    /** 删除角色这条：它和之后的全删掉（中间抽掉一条，后面那些记住的值、机括存储就对不上了） */
+    const doDelete = (turnId: string) => {
+        const keep = turnBefore(turnId);
+        if (keep) doRewind(keep.id);
+    };
+
+    const openTurnMenu = (turnId: string, clientX: number, clientY: number) => {
+        if (busyRef.current) return;
+        const rect = gameRef.current?.getBoundingClientRect();
+        setTurnMenu({ turnId, x: clientX - (rect?.left ?? 0), y: clientY - (rect?.top ?? 0) });
+    };
+
+    const cancelPress = () => {
+        if (pressRef.current) window.clearTimeout(pressRef.current.timer);
+        pressRef.current = null;
+    };
+
+    /** 长按（手指按住不动一会儿）或右键打开这条消息的菜单；按在按钮、链接、卡片框里的不算 */
+    const pressHandlers = (turnId: string) => ({
+        onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
+            cancelPress();
+            if (busyRef.current || (event.pointerType === "mouse" && event.button !== 0)) return;
+            if ((event.target as HTMLElement).closest("button, a, input, textarea, select, iframe, .mix-ticket-wrap, .mix-trusted-turn, .mix-summary-fold")) return;
+            const { clientX, clientY } = event;
+            pressRef.current = {
+                x: clientX,
+                y: clientY,
+                timer: window.setTimeout(() => {
+                    pressRef.current = null;
+                    openTurnMenu(turnId, clientX, clientY);
+                }, LONG_PRESS_MS),
+            };
+        },
+        onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
+            const press = pressRef.current;
+            if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > LONG_PRESS_SLOP) cancelPress();
+        },
+        onPointerUp: cancelPress,
+        onPointerCancel: cancelPress,
+        onPointerLeave: cancelPress,
+        onContextMenu: (event: ReactMouseEvent<HTMLElement>) => {
+            if ((event.target as HTMLElement).closest("a, input, textarea, iframe")) return;
+            event.preventDefault();
+            cancelPress();
+            openTurnMenu(turnId, event.clientX, event.clientY);
+        },
+    });
+
+    const turnMenuItems = (turnId: string): TurnMenuItem[] => {
+        const idx = session.turns.findIndex((t) => t.id === turnId);
+        const turn = session.turns[idx];
+        if (!turn) return [];
+        const isLast = idx === session.turns.length - 1;
+        const copy: TurnMenuItem = { key: "copy", label: "复制", icon: <Copy size={17} />, onSelect: () => copyTurn(turn) };
+        const edit: TurnMenuItem = { key: "edit", label: "编辑", icon: <Pencil size={17} />, onSelect: () => setEditing({ id: turn.id, draft: mixTurnRawText(turn) }) };
+        const retell: TurnMenuItem = { key: "retell", label: "重说", icon: <RotateCcw size={17} />, onSelect: () => askRetell(turn.id) };
+        if (turn.role === "user") {
+            return [
+                copy,
+                ...(isLast ? [] : [{ key: "rewind", label: "回溯", icon: <History size={17} />, onSelect: () => setConfirm({ type: "rewind", turnId: turn.id }) }]),
+                edit,
+                retell,
+            ];
+        }
+        // 开场白（第一条）不能删、不能重说；续写只接在最后一条后面
+        const opening = idx === 0;
+        return [
+            ...(opening ? [] : [{ key: "delete", label: "删除", icon: <Trash2 size={17} />, danger: true, onSelect: () => setConfirm({ type: "delete", turnId: turn.id }) }]),
+            ...(opening ? [] : [retell]),
+            copy,
+            edit,
+            ...(isLast ? [{
+                key: "continue",
+                label: "续写",
+                icon: <WandSparkles size={17} />,
+                onSelect: () => {
+                    stickRef.current = "bottom";
+                    void run((signal, _commit, onDelta) => continueMix(sessionId, signal, onDelta));
+                },
+            }] : []),
+        ];
+    };
+
     const saveEdit = () => {
         if (!editing) return;
         const target = session.turns.find((t) => t.id === editing.id);
@@ -1068,7 +1239,6 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
     const apiName = (config: { name?: string; provider?: string } | null | undefined) => config ? config.name || config.provider || "未命名" : "";
 
     const lastTurn = session.turns[session.turns.length - 1];
-    const canReroll = !busy && lastTurn?.role === "assistant" && session.turns.length > 1;
 
     /** 背景观感微调：背景透明（滑块往右封面越淡，最右只剩背景色；存的 mask 是它取反）与封面模糊，按局保存 */
     const [bgTuneOpen, setBgTuneOpen] = useState(false);
@@ -1087,7 +1257,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
     };
 
     return (
-        <div className="mix-game mix-garnish-scope" style={stateCssVars}>
+        <div className="mix-game mix-garnish-scope" style={stateCssVars} ref={gameRef}>
             {/* 装饰是可分享材料里唯一直接进主文档的代码，注入前先收口到本画面 */}
             {assets.garnishCss ? <style>{scopeMixCss(assets.garnishCss)}</style> : null}
             <div className="mix-game-bg" style={bgStyle} />
@@ -1209,26 +1379,15 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                 ) : null}
                 {session.turns.slice(hiddenTurnCount).map((turn, offset) => {
                     const idx = hiddenTurnCount + offset;
-                    const isLast = idx === session.turns.length - 1;
-                    const actions = (
-                        <TurnActions
-                            align={turn.role === "user" ? "right" : "left"}
-                            disabled={busy}
-                            canRewind={!isLast}
-                            onCopy={() => copyTurn(turn)}
-                            onRewind={() => setConfirm({ type: "rewind", turnId: turn.id })}
-                            onEdit={() => setEditing({ id: turn.id, draft: mixTurnRawText(turn) })}
-                            key={`act-${turn.id}`}
-                        />
-                    );
+                    // 长按（电脑上右键）出菜单：复制 / 回溯 / 编辑 / 重说 / 删除 / 续写，按的那条亮一下
+                    const pressed = turnMenu?.turnId === turn.id ? "true" : undefined;
                     // data-mix-round：「上一轮 / 下一轮」的落点是你发出去的每一句（和剧情一样，开场白不算一轮，滚到顶就是它）
                     return turn.role === "user" ? (
-                        <div className="mix-user-turn" data-with-actions="true" data-turn-id={turn.id} data-mix-round="true" key={turn.id}>
-                            <div className="mix-user-bubble">{turn.text}</div>
-                            {actions}
+                        <div className="mix-user-turn" data-turn-id={turn.id} data-mix-round="true" key={turn.id}>
+                            <div className="mix-user-bubble" data-pressed={pressed} {...pressHandlers(turn.id)}>{turn.text}</div>
                         </div>
                     ) : (
-                        <div className="mix-assistant-turn" key={turn.id} data-turn={turn.id} data-turn-id={turn.id}>
+                        <div className="mix-assistant-turn" key={turn.id} data-turn={turn.id} data-turn-id={turn.id} data-pressed={pressed} {...pressHandlers(turn.id)}>
                             <AssistantTurn turn={turn} ticketFrames={turnTicketFrames(turn)} encoreFrames={turnEncoreFrames(turn)} filterRules={assets.filterRules} state={turn.state} dialogue={dialogueFor(turn.id)} />
                             {/* 信任模式机括的坑位：prose 拿这一轮的正文容器本身，turn 在正文下方给一块 */}
                             {trustedBase ? trustedMechanisms.map((material) => {
@@ -1242,7 +1401,6 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                                     </div>
                                 );
                             }) : null}
-                            {actions}
                         </div>
                     );
                 })}
@@ -1394,16 +1552,6 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                         {layout.icon || "◈"}
                     </button>
                 ))}
-                <button
-                    type="button"
-                    className="mix-icon-btn"
-                    onClick={() => void run((signal, _commit, onDelta) => rerollMixReply(sessionId, signal, onDelta))}
-                    disabled={!canReroll}
-                    aria-label="重说"
-                    title="重说"
-                >
-                    <RotateCcw size={18} />
-                </button>
                 <textarea
                     className="mix-game-input"
                     rows={1}
@@ -1418,16 +1566,6 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                     placeholder={busy ? "调制中…" : "说点什么…"}
                     disabled={busy}
                 />
-                <button
-                    type="button"
-                    className="mix-icon-btn"
-                    onClick={() => void run((signal, _commit, onDelta) => continueMix(sessionId, signal, onDelta))}
-                    disabled={busy}
-                    aria-label="继续生成"
-                    title="继续生成"
-                >
-                    <WandSparkles size={18} />
-                </button>
                 {slotGroups["inputbar-right"].map(({ material, layout }) => (
                     <button
                         key={material.id}
@@ -1899,21 +2037,47 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                         }
                     }}
                 />
-            ) : confirm ? (
-                <MixConfirm
-                    title={confirm.type === "rewind" ? "回溯到这条消息？" : "保存修改？"}
-                    body={confirm.type === "rewind"
-                        ? <>这条消息之后的 {laterCount(confirm.turnId)} 条内容将被删除。{mechanismRewindHint(confirm.turnId)}</>
-                        : `保存后，这条消息之后的 ${laterCount(confirm.turnId)} 条内容将被删除${session.turns.find((t) => t.id === confirm.turnId)?.role === "user" ? "，并重新生成回复" : ""}。`}
-                    confirmText={confirm.type === "rewind" ? "回溯" : "保存"}
-                    tone="danger"
-                    onCancel={() => setConfirm(null)}
-                    onConfirm={() => {
-                        const target = confirm;
-                        setConfirm(null);
-                        if (target.type === "rewind") doRewind(target.turnId);
-                        else saveEdit();
-                    }}
+            ) : confirm ? (() => {
+                const target = session.turns.find((t) => t.id === confirm.turnId);
+                const later = laterCount(confirm.turnId);
+                // 删 / 重说角色回复：留到前一条为止，机括能退多少按前一条算
+                const keepId = target?.role === "assistant" ? turnBefore(confirm.turnId)?.id ?? confirm.turnId : confirm.turnId;
+                const copy = confirm.type === "rewind"
+                    ? { title: "回溯到这条消息？", body: <>这条消息之后的 {later} 条内容将被删除。{mechanismRewindHint(confirm.turnId)}</>, ok: "回溯" }
+                    : confirm.type === "delete"
+                        ? { title: "删除这条回复？", body: <>{later ? `这条回复和之后的 ${later} 条内容都会被删除。` : "这条回复会被删除。"}{mechanismRewindHint(keepId)}</>, ok: "删除" }
+                        : confirm.type === "retell"
+                            ? {
+                                title: "重说？",
+                                body: target?.role === "user"
+                                    ? <>这句之后的 {later} 条内容会被删除，按这句重新生成回复。{mechanismRewindHint(keepId)}</>
+                                    : <>这条回复和之后的 {later} 条内容会被删除，然后重新生成。{mechanismRewindHint(keepId)}</>,
+                                ok: "重说",
+                            }
+                            : { title: "保存修改？", body: <>保存后，这条消息之后的 {later} 条内容将被删除{target?.role === "user" ? "，并重新生成回复" : ""}。</>, ok: "保存" };
+                return (
+                    <MixConfirm
+                        title={copy.title}
+                        body={copy.body}
+                        confirmText={copy.ok}
+                        tone="danger"
+                        onCancel={() => setConfirm(null)}
+                        onConfirm={() => {
+                            const current = confirm;
+                            setConfirm(null);
+                            if (current.type === "rewind") doRewind(current.turnId);
+                            else if (current.type === "delete") doDelete(current.turnId);
+                            else if (current.type === "retell") doRetell(current.turnId);
+                            else saveEdit();
+                        }}
+                    />
+                );
+            })() : null}
+            {turnMenu ? (
+                <TurnMenu
+                    at={{ x: turnMenu.x, y: turnMenu.y }}
+                    items={turnMenuItems(turnMenu.turnId)}
+                    onClose={() => setTurnMenu(null)}
                 />
             ) : null}
 

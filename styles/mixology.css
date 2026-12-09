@@ -1692,51 +1692,79 @@
     margin: 14px 0;
 }
 
-/* 带操作行时纵向排：气泡在上、图标行贴在下 */
-.mix-user-turn[data-with-actions="true"] {
-    flex-direction: column;
-    align-items: flex-end;
-}
-
-/* ── 每条消息下方的操作行（复制/回溯/编辑）── */
-.mix-turn-actions {
-    display: flex;
-    gap: 16px;
-    margin: 5px 2px 2px;
-    opacity: 0.42;
-    transition: opacity 0.15s;
-}
-
-.mix-turn-actions:hover {
-    opacity: 0.8;
-}
-
-.mix-turn-actions[data-align="right"] {
-    justify-content: flex-end;
-}
-
-.mix-turn-act {
-    display: flex;
-    align-items: center;
-    padding: 3px;
-    background: none;
-    border: none;
-    color: inherit;
-    cursor: pointer;
-}
-
-.mix-turn-act:disabled {
-    opacity: 0.35;
-    cursor: default;
-}
-
-.mix-turn-act:active {
-    transform: scale(0.9);
-}
-
 /* AI 轮外层：只作分组，不改排版 */
 .mix-assistant-turn {
     margin: 0 0 6px;
+    border-radius: 12px;
+    transition: background 0.15s;
+}
+
+/* ── 长按消息弹出的菜单（复制 / 回溯 / 编辑 / 重说 / 删除 / 续写）── */
+/* 手机上长按会选字、弹系统菜单，消息上关掉；电脑用鼠标照样能拖选 */
+@media (hover: none) {
+    .mix-user-bubble,
+    .mix-assistant-turn {
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+    }
+}
+
+/* 按着的那条亮一下 */
+.mix-assistant-turn[data-pressed="true"] {
+    background: rgba(255, 255, 255, 0.05);
+}
+
+.mix-user-bubble[data-pressed="true"] {
+    background: rgba(141, 123, 245, 0.38);
+}
+
+.mix-turn-menu-mask {
+    position: absolute;
+    inset: 0;
+    z-index: 38;
+}
+
+.mix-turn-menu {
+    position: absolute;
+    display: flex;
+    padding: 4px;
+    border: 1px solid var(--mix-line);
+    border-radius: 14px;
+    background: rgba(24, 24, 32, 0.96);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+    animation: mixTurnMenuIn 0.14s ease-out;
+}
+
+.mix-turn-menu-item {
+    width: 52px;
+    padding: 8px 0 6px;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--mix-text);
+    font-family: inherit;
+    font-size: 10.5px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+}
+
+.mix-turn-menu-item:active {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.mix-turn-menu-item[data-danger="true"] {
+    color: #e2a3a3;
+}
+
+@keyframes mixTurnMenuIn {
+    from { opacity: 0; transform: scale(0.94); }
+    to { opacity: 1; transform: scale(1); }
 }
 
 /* 消息就地编辑 */
