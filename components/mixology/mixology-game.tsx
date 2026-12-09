@@ -16,7 +16,7 @@ import { applyMixMacros, MIX_DEFAULT_USER_NAME } from "@/lib/mixology/assembler"
 import { buildMixConditionContext, pickActiveMixMaterials } from "@/lib/mixology/state";
 import { scopeMixCss } from "@/lib/mixology/css-scope";
 import { MIX_KIND_LABELS, MIX_SLOT_ORDER, mixEncoreRenderHtml, mixPanelLayoutOf, mixPanelSlotOf, mixSlotEntries, mixTurnEncoreBlocks, mixTurnTicketBlocks, type MixCharacterCard, type MixFilterRule, type MixMaterial, type MixMaterialKind, type MixMechanismMaterial, type MixPanelLayout, type MixSession, type MixSlotEntry, type MixState, type MixTicketMaterial, type MixTurn, type MixDialogueButton } from "@/lib/mixology/types";
-import { applyMixFilterRules, mixStreamText } from "@/lib/mixology/prose";
+import { applyMixFilterRules, mixStreamText, placeMixBlocks } from "@/lib/mixology/prose";
 import { splitMixThinkStreaming } from "@/lib/mixology/think";
 import { MixProseView } from "./prose-view";
 import { MixRichText } from "./rich-text";
@@ -44,7 +44,7 @@ type GameProps = {
 };
 
 /** 一轮里要渲染的一块（状态栏/小剧场）：皮 + 这一轮的原文 */
-type TurnFrame = { key: string; html: string; raw: string };
+type TurnFrame = { key: string; html: string; raw: string; kind: "ticket" | "encore" };
 
 /**
  * 旧轮次懒加载：进对局只渲染最近这么多条（一条 = 一句用户发言或一轮 AI 回复），
@@ -92,9 +92,18 @@ function ThinkFold({ text, live }: { text: string; live?: boolean }) {
     );
 }
 
-function AssistantTurn({ turn, ticketFrames, encoreFrames, filterRules, state, dialogue, opening }: { turn: MixTurn; ticketFrames: TurnFrame[]; encoreFrames: TurnFrame[]; filterRules?: MixFilterRule[]; state?: MixState; dialogue?: MixProseDialogue; opening?: boolean }) {
-    // 展示顺序：状态栏在正文前、小剧场在正文后（与模型的输出顺序一致，无需重排）；
-    // 一轮多块时依次上下排开，各块各自的皮各渲染各的
+/** 一块状态栏 / 小剧场：外层类名照旧分两种，美化写的选择器不受影响 */
+function TurnBlock({ frame, state }: { frame: TurnFrame; state?: MixState }) {
+    return (
+        <div className={frame.kind === "ticket" ? "mix-ticket-wrap" : "mix-encore-turn"}>
+            <MixTicketFrame html={frame.html} raw={frame.raw} state={state} />
+        </div>
+    );
+}
+
+function AssistantTurn({ turn, frames, filterRules, state, dialogue, opening }: { turn: MixTurn; frames: { before: TurnFrame[]; after: TurnFrame[] }; filterRules?: MixFilterRule[]; state?: MixState; dialogue?: MixProseDialogue; opening?: boolean }) {
+    // 展示顺序跟模型的原文走：写在正文前的块画在正文前、写在正文后的画在正文后，
+    // 同一侧按原文先后（状态栏和小剧场混排）；各块各自的皮各渲染各的
     // 滤网「仅显示」模式在这里生效：存储不动，渲染前替换，历史消息也即时生效
     const filtered = applyMixFilterRules(turn.text, filterRules, "display");
     // 剧情摘要：滤网没把它画进状态栏的话，从正文里拿出来，在这一轮末尾画成折叠条
@@ -104,17 +113,9 @@ function AssistantTurn({ turn, ticketFrames, encoreFrames, filterRules, state, d
     return (
         <>
             {turn.think || !opening ? <ThinkFold text={turn.think ?? ""} /> : null}
-            {ticketFrames.map((frame) => (
-                <div className="mix-ticket-wrap" key={frame.key}>
-                    <MixTicketFrame html={frame.html} raw={frame.raw} state={state} />
-                </div>
-            ))}
+            {frames.before.map((frame) => <TurnBlock frame={frame} state={state} key={frame.key} />)}
             {shownText ? <MixProseView text={shownText} dialogue={dialogue} /> : null}
-            {encoreFrames.map((frame) => (
-                <div className="mix-encore-turn" key={frame.key}>
-                    <MixTicketFrame html={frame.html} raw={frame.raw} state={state} />
-                </div>
-            ))}
+            {frames.after.map((frame) => <TurnBlock frame={frame} state={state} key={frame.key} />)}
             {summary ? (
                 <details className="mix-summary-fold">
                     <summary>剧情摘要</summary>
@@ -1420,14 +1421,29 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
         // 材料已删又没快照的老轮：退回第一件的皮，至少有得看
         return fallback;
     };
-    const turnTicketFrames = (turn: MixTurn): TurnFrame[] =>
-        mixTurnTicketBlocks(turn)
-            .map((block, i) => ({ key: `t${i}`, html: blockSkin("ticket", block.id, assets.tickets) ?? "", raw: block.raw }))
-            .filter((f) => f.html && f.raw);
-    const turnEncoreFrames = (turn: MixTurn): TurnFrame[] =>
-        mixTurnEncoreBlocks(turn)
-            .map((block, i) => ({ key: `e${i}`, html: blockSkin("encore", block.id, assets.aiEncores) ?? "", raw: block.raw }))
-            .filter((f) => f.html && f.raw);
+    /**
+     * 这一轮的块按原文定位，分成正文前 / 正文后两组。原文里找不到的块
+     * （老数据、机括改过内容）退回老摆法：状态栏排在正文前最上面、小剧场排在正文后最下面。
+     */
+    const turnFrames = (turn: MixTurn): { before: TurnFrame[]; after: TurnFrame[] } => {
+        const tickets = mixTurnTicketBlocks(turn);
+        const encores = mixTurnEncoreBlocks(turn);
+        const places = placeMixBlocks(turn.rawText, tickets, encores);
+        const all = [
+            ...tickets.map((block, i) => ({
+                frame: { key: `t${i}`, kind: "ticket" as const, html: blockSkin("ticket", block.id, assets.tickets) ?? "", raw: block.raw },
+                place: places.tickets[i] ?? { before: true, order: -1e6 + i },
+            })),
+            ...encores.map((block, i) => ({
+                frame: { key: `e${i}`, kind: "encore" as const, html: blockSkin("encore", block.id, assets.aiEncores) ?? "", raw: block.raw },
+                place: places.encores[i] ?? { before: false, order: 1e9 + i },
+            })),
+        ].filter((item) => item.frame.html && item.frame.raw).sort((a, b) => a.place.order - b.place.order);
+        return {
+            before: all.filter((item) => item.place.before).map((item) => item.frame),
+            after: all.filter((item) => !item.place.before).map((item) => item.frame),
+        };
+    };
 
     // 这一局的 API：单独选过、而且那条还在 = own；没选或被删了就跟全局默认走
     const apiConfigs = loadApiConfigs();
@@ -1596,7 +1612,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                         </div>
                     ) : (
                         <div className="mix-assistant-turn" key={turn.id} data-turn={turn.id} data-turn-id={turn.id} data-pressed={pressed} {...pressHandlers(turn.id)}>
-                            <AssistantTurn turn={turn} ticketFrames={turnTicketFrames(turn)} encoreFrames={turnEncoreFrames(turn)} filterRules={assets.filterRules} state={turn.state} dialogue={dialogueFor(turn.id)} opening={idx === 0} />
+                            <AssistantTurn turn={turn} frames={turnFrames(turn)} filterRules={assets.filterRules} state={turn.state} dialogue={dialogueFor(turn.id)} opening={idx === 0} />
                             {/* 信任模式机括的坑位：prose 拿这一轮的正文容器本身，turn 在正文下方给一块 */}
                             {trustedBase ? trustedMechanisms.map((material) => {
                                 const shownText = applyMixFilterRules(turn.text, assets.filterRules, "display");

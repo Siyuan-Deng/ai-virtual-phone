@@ -1,20 +1,18 @@
 "use client";
 
-// 独家特调 · 界面外观：整个 App 的自定义样式，日间一份 + 每套搭配一份（同音乐/阅读）；
-// 顶上还有酒材 / 配方页的开关（自部署用不上那两页，默认关）。
+// 独家特调 · 界面外观：整个 App 的自定义样式，日间一份 + 每套搭配一份（同音乐/阅读）。
+// 酒材 / 配方页的开关挪到了「设置」里（settings-sheet.tsx）。
 
 import { useState } from "react";
 import { Info, X } from "lucide-react";
 import CSSSchemeBar from "@/components/ui/css-scheme-picker";
 import { NightSideTabs, useNightDraft } from "@/components/ui/night-side-tabs";
 import { nightSlotKeys } from "@/lib/night-mode";
-import { loadMixAppCss, loadMixHallEnabled, MIX_APP_CSS_SCHEME_TARGET, saveMixAppCss, saveMixHallEnabled } from "@/lib/mixology/app-css";
+import { loadMixAppCss, MIX_APP_CSS_SCHEME_TARGET, saveMixAppCss } from "@/lib/mixology/app-css";
 
 export function MixAppCssSheet({ onClose, onToast }: { onClose: () => void; onToast: (message: string) => void }) {
     const [css, setCss] = useState(() => loadMixAppCss());
     const [noteOpen, setNoteOpen] = useState(false);
-    // 开关点了就生效（不等「保存」）：关掉这张面板也不会白点
-    const [hallOn, setHallOn] = useState(() => loadMixHallEnabled());
     const night = useNightDraft(nightSlotKeys.mixology);
     const editing = night.side === "night" ? night.draft : css;
     const setEditing = night.side === "night" ? night.setDraft : setCss;
@@ -49,28 +47,8 @@ export function MixAppCssSheet({ onClose, onToast }: { onClose: () => void; onTo
                     {noteOpen ? (
                         <div className="mix-struct-note mix-recipe-note">
                             样式作用在整个独家特调里；对局里配方的「外观」会盖过这里。
-                            <br />
-                            酒材、配方页是联机分享用的；关掉后这两页和分享、创作者资料的入口一起收起。
                         </div>
                     ) : null}
-                    <div className="mix-api-row mix-app-hall-row">
-                        <span className="mix-api-row-label">酒材和配方页</span>
-                        <button
-                            type="button"
-                            role="switch"
-                            aria-checked={hallOn}
-                            aria-label="酒材和配方页"
-                            className="mix-switch"
-                            data-on={hallOn ? "true" : undefined}
-                            onClick={() => {
-                                const next = !hallOn;
-                                setHallOn(next);
-                                saveMixHallEnabled(next);
-                            }}
-                        >
-                            <span />
-                        </button>
-                    </div>
                     <div className="mix-app-css-sides">
                         <NightSideTabs state={night} dayValue={css} hideEditingHint />
                     </div>

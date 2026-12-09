@@ -1,12 +1,14 @@
 "use client";
 
-// 独家特调 · 设置（吧台 / 对局页右上角齿轮）：Float 预设要不要带、新对局默认开不开剧情摘要。
+// 独家特调 · 设置（吧台 / 对局页右上角齿轮）：Float 预设要不要带、新对局默认开不开剧情摘要、
+// 酒材 / 配方页要不要（自部署用不上那两页，默认关）。
 // 开关点了就存，不用保存键。
 
 import { useState } from "react";
 import { Info, X } from "lucide-react";
 import { resolveMixPreset } from "@/lib/mixology/engine";
 import { loadMixFloatPresetOn, loadMixSummaryDefault, saveMixFloatPresetOn, saveMixSummaryDefault } from "@/lib/mixology/prefs";
+import { loadMixHallEnabled, saveMixHallEnabled } from "@/lib/mixology/app-css";
 
 function SwitchRow({ label, value, on, onChange }: { label: string; value?: string; on: boolean; onChange: (on: boolean) => void }) {
     return (
@@ -32,6 +34,7 @@ export function MixSettingsSheet({ onClose }: { onClose: () => void }) {
     const [noteOpen, setNoteOpen] = useState(false);
     const [presetOn, setPresetOn] = useState(() => loadMixFloatPresetOn());
     const [summaryOn, setSummaryOn] = useState(() => loadMixSummaryDefault());
+    const [hallOn, setHallOn] = useState(() => loadMixHallEnabled());
     const [presetName] = useState(() => resolveMixPreset()?.name?.trim() || "");
 
     return (
@@ -59,6 +62,8 @@ export function MixSettingsSheet({ onClose }: { onClose: () => void }) {
                             Float 预设：Float 设置里的全局默认预设。打开后它写的提示词也发给模型，排在方案的提示词前后；关着只用它的温度、长度这些参数。
                             <br />
                             剧情摘要：只管之后新开的对局，已有的对局在「修改方案」里各自开关。
+                            <br />
+                            酒材和配方页：联机分享用的两页；关掉后这两页和分享、创作者资料的入口一起收起。
                         </div>
                     ) : null}
                     <div className="mix-settings-list">
@@ -72,6 +77,11 @@ export function MixSettingsSheet({ onClose }: { onClose: () => void }) {
                             label="新对局默认开剧情摘要"
                             on={summaryOn}
                             onChange={(on) => { setSummaryOn(on); saveMixSummaryDefault(on); }}
+                        />
+                        <SwitchRow
+                            label="酒材和配方页"
+                            on={hallOn}
+                            onChange={(on) => { setHallOn(on); saveMixHallEnabled(on); }}
                         />
                     </div>
                 </div>
