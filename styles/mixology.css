@@ -1579,10 +1579,11 @@
     transition: none;
 }
 
+/* 底下留白比快捷键那排高一点：滚到底时最后一行不压在「重说」下面 */
 .mix-game-scroll::after {
     content: "";
     display: block;
-    height: 24px;
+    height: 44px;
 }
 
 /* 旧轮次懒加载：顶上一颗「查看更早」 */
@@ -1873,6 +1874,145 @@
 @keyframes mixPulse {
     0%, 100% { opacity: 0.25; transform: translateY(0); }
     50% { opacity: 1; transform: translateY(-3px); }
+}
+
+/* ── 思维链折叠条（接口回传的 reasoning / 模型写在正文开头的 <think>）──
+   标签文字给美化留了钩子：在 .mix-game 上写 --mix-think-label: "……" 就能换掉「思维链」 */
+.mix-think {
+    margin: 10px 0 4px;
+}
+
+.mix-think > summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    padding: 4px 11px;
+    border: 1px solid var(--mix-line);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--mix-faint);
+    font-size: 11.5px;
+    letter-spacing: 0.04em;
+    list-style: none;
+    cursor: pointer;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+.mix-think > summary::-webkit-details-marker {
+    display: none;
+}
+
+.mix-think-label::before {
+    content: var(--mix-think-label, "思维链");
+}
+
+/* 右边的小折角：收着朝右，展开朝下 */
+.mix-think > summary::after {
+    content: "";
+    width: 5px;
+    height: 5px;
+    border-right: 1.2px solid currentColor;
+    border-bottom: 1.2px solid currentColor;
+    transform: rotate(-45deg);
+    transition: transform 0.2s;
+}
+
+.mix-think[open] > summary::after {
+    transform: rotate(45deg);
+}
+
+/* 还在想：标签慢慢呼吸 */
+.mix-think[data-live="true"] > summary {
+    animation: mixThinkBreath 1.6s ease-in-out infinite;
+}
+
+@keyframes mixThinkBreath {
+    0%, 100% { opacity: 0.55; }
+    50% { opacity: 1; }
+}
+
+.mix-think-body {
+    max-height: 50vh;
+    overflow-y: auto;
+    margin-top: 8px;
+    padding: 2px 0 2px 12px;
+    border-left: 2px solid var(--mix-line);
+    color: var(--mix-faint);
+    font-size: 12px;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.mix-think-body b {
+    font-weight: 600;
+    color: var(--mix-dim);
+}
+
+/* ── 输入栏上面那排快捷键（重说 / 本局 API）──
+   零高度的一行：键浮在正文最底下，不占版面。美化想藏就写 .mix-game-quickbar { display: none; } */
+.mix-game-quickbar {
+    position: relative;
+    z-index: 7;
+    flex: 0 0 auto;
+    height: 0;
+}
+
+.mix-game-quickbar-inner {
+    position: absolute;
+    left: 12px;
+    right: 58px;
+    bottom: 8px;
+    display: flex;
+    gap: 6px;
+    pointer-events: none;
+}
+
+.mix-quick-chip {
+    pointer-events: auto;
+    flex: 0 1 auto;
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 13px;
+    background: rgba(21, 21, 29, 0.72);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    color: var(--mix-dim);
+    font-family: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+    transition: opacity 0.2s, transform 0.15s;
+}
+
+.mix-quick-chip svg {
+    flex: 0 0 auto;
+}
+
+.mix-quick-chip span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.mix-quick-chip:active:not(:disabled) {
+    transform: scale(0.95);
+}
+
+.mix-quick-chip:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+/* 这一局单独选了 API：字亮成主色，一眼看出没跟全局 */
+.mix-quick-chip[data-own="true"] {
+    color: var(--mix-violet);
 }
 
 /* 输入区 */

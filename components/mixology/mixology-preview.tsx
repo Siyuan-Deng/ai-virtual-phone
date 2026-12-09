@@ -107,6 +107,8 @@ function MixPreviewBody({ target, guide = true }: { target: MixPreviewTarget; gu
                         ".mix-user-turn / .mix-user-bubble  玩家轮 / 玩家气泡",
                         ".mix-assistant-turn 每轮 AI 回复的容器",
                         ".mix-turn-menu / .mix-turn-menu-item  长按消息弹出的菜单 / 菜单里的每一项",
+                        ".mix-game-quickbar / .mix-quick-chip  输入栏上面的快捷键（重说 / 本局 API）",
+                        ".mix-think / .mix-think-body  思维链折叠条 / 展开后的正文（标签字：--mix-think-label）",
                         ".mix-game-inputbar 底部输入栏",
                         ".mix-game-input  输入框",
                         ".mix-send-btn    发送按钮",

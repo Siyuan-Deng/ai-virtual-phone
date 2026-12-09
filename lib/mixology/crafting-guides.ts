@@ -169,7 +169,7 @@ export const MIX_CRAFT_PROMPTS: Record<MixMaterialKind, string> = {
 
 正文语义类：.mix-prose 正文容器 / .mix-para 普通段落（默认首行缩进 2em）/ .mix-scene 场景过场行 / .mix-dialogue 对白 / .mix-thought 心声 / .mix-accent 强调 / .mix-narration 叙述
 
-界面部件类：.mix-game 对局画面根（写 body、html、:root 也等同于它）/ .mix-game-bg 封面背景层 / .mix-game-header 顶部标题栏 / .mix-game-title 标题文字 / .mix-icon-btn 图标按钮（标题栏，以及机括放在输入栏的按钮）/ .mix-game-scroll 对话滚动区 / .mix-user-turn 玩家轮容器 / .mix-user-bubble 玩家气泡 / .mix-assistant-turn AI 轮容器 / .mix-turn-menu 长按消息弹出的操作菜单 / .mix-turn-menu-item 菜单里的每一项 / .mix-game-inputbar 底部输入栏 / .mix-game-input 输入框 / .mix-send-btn 发送按钮 / .mix-state-bar 记住值状态条 / .mix-state-chip 状态小芯片 / .mix-ticket-wrap 状态栏卡片外框 / .mix-encore-inline 小剧场容器 / .mix-game-thinking 生成中指示
+界面部件类：.mix-game 对局画面根（写 body、html、:root 也等同于它）/ .mix-game-bg 封面背景层 / .mix-game-header 顶部标题栏 / .mix-game-title 标题文字 / .mix-icon-btn 图标按钮（标题栏，以及机括放在输入栏的按钮）/ .mix-game-scroll 对话滚动区 / .mix-user-turn 玩家轮容器 / .mix-user-bubble 玩家气泡 / .mix-assistant-turn AI 轮容器 / .mix-turn-menu 长按消息弹出的操作菜单 / .mix-turn-menu-item 菜单里的每一项 / .mix-game-quickbar 输入栏上面那排快捷键 / .mix-quick-chip 快捷键（data-kind="retell" 重说、data-kind="api" 本局 API）/ .mix-think 思维链折叠条（details，标签字写 --mix-think-label: "……"）/ .mix-think-body 思维链正文 / .mix-game-inputbar 底部输入栏 / .mix-game-input 输入框 / .mix-send-btn 发送按钮 / .mix-state-bar 记住值状态条 / .mix-state-chip 状态小芯片 / .mix-ticket-wrap 状态栏卡片外框 / .mix-encore-inline 小剧场容器 / .mix-game-thinking 生成中指示
 
 注意：标题栏可以换装但不能藏（返回按钮在里面，应用会强制它可见可点）；输入栏别挤出屏幕；字体可用 @font-face 引入外链字体（写好系统兜底栈；@import 会被清理器丢弃，不要用）；图片禁止编造外链，经图床上传得到的真实 URL 可以用；注意文字在深色界面上的可读性。一套好外观通常正文与部件一起做——气泡、输入栏、标题栏与正文同一个气质。
 
