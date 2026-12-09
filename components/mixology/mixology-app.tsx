@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-    Archive, ChevronLeft, Copy, Download, GlassWater, ImageDown, ImagePlus, Martini, MoreHorizontal, Palette, Pencil, Play, Plug, Plus, RefreshCw, Share2, SlidersHorizontal, Trash2, Upload, Users, Wine, X } from "lucide-react";
+    Archive, ChevronLeft, Copy, Download, GlassWater, ImageDown, ImagePlus, Martini, MoreHorizontal, Palette, Pencil, Play, Plug, Plus, RefreshCw, Settings, Share2, SlidersHorizontal, Trash2, Upload, Users, Wine, X } from "lucide-react";
 import {
     clearMixMaterialPublished,
     clearMixRecipePublished,
@@ -54,6 +54,7 @@ import { MixHallGoneError, shareHallMaterial, shareHallRecipe, updateHallMateria
 import { exportMixMaterial, exportMixMaterialPng, exportMixRecipeFile, importMixRecipePack, mixTrustedMechanismNames, parseMixMaterialsFromJson, parseMixMaterialsFromPng, parseMixRecipeFile } from "@/lib/mixology/transfer";
 import { MixMaterialEditor, readCoverFile } from "./mixology-editor";
 import { MixAppCssSheet } from "./app-css-sheet";
+import { MixSettingsSheet } from "./settings-sheet";
 import { SessionCustomCSS } from "@/components/ui/session-custom-css";
 import { nightSlotKeys } from "@/lib/night-mode";
 import { loadMixAppCss, MIX_APP_CSS_EVENT, loadMixHallEnabled, MIX_HALL_ENABLED_EVENT } from "@/lib/mixology/app-css";
@@ -135,6 +136,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
     // 整个 App 的界面 CSS（日间一份，夜间搭配另配）；编辑面板在吧台/对局等页的右上角
     const [appCss, setAppCss] = useState(() => loadMixAppCss());
     const [cssOpen, setCssOpen] = useState(false);
+    const [settingsOpen, setSettingsOpen] = useState(false);
     // 酒材 / 配方页开关（界面外观里，默认关）：关着时这两页和分享、创作者资料、评论的入口都收起
     const [hallOn, setHallOn] = useState(() => loadMixHallEnabled());
     useEffect(() => {
@@ -647,6 +649,9 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                 {/* 酒柜页头部已经挤满（资料/连接器/导入），界面外观入口放在其余各页 */}
                 {tab !== "cabinet" ? (
                     <button type="button" className="mix-icon-btn mix-header-css" onClick={() => setCssOpen(true)} aria-label="界面外观" title="界面外观：自定义独家特调的样式"><Palette size={17} /></button>
+                ) : null}
+                {tab === "bar" || tab === "games" ? (
+                    <button type="button" className="mix-icon-btn mix-header-settings" onClick={() => setSettingsOpen(true)} aria-label="设置" title="设置"><Settings size={17} /></button>
                 ) : null}
                 {tab === "cabinet" ? (
                     <>
@@ -1228,6 +1233,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
             {/* 创作者资料编辑 */}
             {connectorsOpen ? <MixConnectorSheet onClose={() => setConnectorsOpen(false)} onToast={showToast} /> : null}
             {cssOpen ? <MixAppCssSheet onClose={() => setCssOpen(false)} onToast={showToast} /> : null}
+            {settingsOpen ? <MixSettingsSheet onClose={() => setSettingsOpen(false)} /> : null}
             {profileOpen ? (
                 <div className="mix-sheet-mask" onClick={() => setProfileOpen(false)}>
                     <div className="mix-sheet" onClick={(e) => e.stopPropagation()}>
