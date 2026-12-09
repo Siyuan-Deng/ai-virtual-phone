@@ -340,6 +340,12 @@
     color: #e2a3a3;
 }
 
+/* 从 Float 正则导入时带过来的 i / s / m / u 标志 */
+.mix-filter-rule-flags {
+    font-size: 10.5px;
+    color: var(--mix-faint);
+}
+
 .mix-filter-result {
     margin-top: 8px;
     padding: 10px 12px;
@@ -1215,6 +1221,174 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+/* ── 从世界书 / 正则挑条目（mixology-library-pickers） ── */
+.mix-lib-sheet {
+    max-height: 86%;
+}
+
+.mix-lib-grow {
+    flex: 1;
+}
+
+.mix-lib-chev {
+    flex: 0 0 auto;
+    color: var(--mix-faint);
+}
+
+.mix-lib-allbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 2px;
+    font-size: 12px;
+    color: var(--mix-dim);
+}
+
+.mix-lib-allbar .mix-dock-chip {
+    padding: 5px 12px;
+}
+
+.mix-lib-row {
+    align-items: flex-start;
+}
+
+.mix-lib-row[data-on="true"] {
+    border-color: rgba(141, 123, 245, 0.45);
+    background: rgba(141, 123, 245, 0.1);
+}
+
+.mix-lib-check {
+    flex: 0 0 auto;
+    width: 18px;
+    height: 18px;
+    margin-top: 1px;
+    border-radius: 6px;
+    border: 1.5px solid rgba(255, 255, 255, 0.28);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+}
+
+.mix-lib-check[data-on="true"] {
+    border-color: var(--mix-violet);
+    background: var(--mix-violet);
+}
+
+.mix-lib-row .mix-identity-text small {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+}
+
+.mix-lib-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    word-break: break-all;
+}
+
+.mix-lib-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 2px;
+}
+
+.mix-lib-tag {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--mix-dim);
+    font-size: 10px;
+    font-style: normal;
+    font-weight: 500;
+    vertical-align: 1px;
+}
+
+.mix-lib-tags .mix-lib-tag {
+    margin-left: 0;
+}
+
+.mix-lib-tag[data-mode="display"] {
+    background: rgba(141, 123, 245, 0.16);
+    color: var(--mix-violet);
+}
+
+.mix-lib-tag[data-mode="context"] {
+    background: rgba(217, 176, 106, 0.16);
+    color: var(--mix-gold);
+}
+
+.mix-lib-foot {
+    flex: 0 0 auto;
+    padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--mix-line);
+    background: #12121a;
+}
+
+.mix-lib-foot .mix-brew-btn {
+    margin: 10px 2px 0;
+    letter-spacing: 0.08em;
+}
+
+.mix-lib-follow {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+/* 编辑器里：正文跟着世界书时上面那张卡 + 只读的框 */
+.mix-wb-link {
+    margin: 4px 0 2px;
+    padding: 12px 14px;
+    border: 1px solid rgba(141, 123, 245, 0.35);
+    border-radius: 14px;
+    background: rgba(141, 123, 245, 0.08);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.mix-wb-link-text {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.mix-wb-link-text b {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--mix-violet);
+}
+
+.mix-wb-link-text small {
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--mix-dim);
+}
+
+.mix-wb-link-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.mix-wb-link-actions .mix-dock-chip {
+    padding: 6px 12px;
+}
+
+.mix-textarea[data-linked="true"] {
+    color: var(--mix-dim);
+    background: rgba(255, 255, 255, 0.025);
+    border-style: dashed;
 }
 
 .mix-form-footer .mix-brew-btn {

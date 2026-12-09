@@ -19,6 +19,12 @@ export type MixProseSegmentType = "dialogue" | "thought" | "accent" | "narration
  * - mode="display"：渲染前清洗（界面调用，不改存储）
  * 单条正则编译失败就跳过那条，绝不因为规则写错拦住整轮。
  */
+/** 一条滤网规则实际用的标志：总带 g，再加导入时带过来的 i / s / m / u */
+export function mixFilterFlags(rule: Pick<MixFilterRule, "flags">): string {
+    const extra = [...new Set((rule.flags ?? "").split(""))].filter((f) => "imsu".includes(f)).join("");
+    return `g${extra}`;
+}
+
 export function applyMixFilterRules(
     text: string,
     rules: MixFilterRule[] | undefined,
@@ -29,7 +35,7 @@ export function applyMixFilterRules(
     for (const rule of rules) {
         if (rule.mode !== mode || !rule.find) continue;
         try {
-            out = out.replace(new RegExp(rule.find, "g"), rule.replace ?? "");
+            out = out.replace(new RegExp(rule.find, mixFilterFlags(rule)), rule.replace ?? "");
         } catch {
             // 正则写错：这条作废，其余照跑
         }

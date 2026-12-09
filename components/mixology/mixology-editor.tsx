@@ -5,7 +5,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { BookOpen, FileText, Plus, Trash2, UserRound, X } from "lucide-react";
+import { BookOpen, FileText, Library, Link2, Plus, Regex, Trash2, UserRound, X } from "lucide-react";
 import type {
     MixCardProfileMode,
     MixCharacterCard,
@@ -14,9 +14,11 @@ import type {
     MixMaterialKind,
     MixTextMaterial,
     MixTicketVar,
+    MixWorldbookLink,
 } from "@/lib/mixology/types";
 import { createMixId, formatMixTags, MIX_KIND_LABELS, MIX_PANEL_DEFAULT_LAYOUT, MIX_SECTION_TITLE_DEFAULTS, MIX_TAG_MAX, mixPanelLayoutOf, normalizeMixConnectorNames, parseMixTags, type MixSectionTitleKey } from "@/lib/mixology/types";
-import { applyMixFilterRules } from "@/lib/mixology/prose";
+import { applyMixFilterRules, mixFilterFlags } from "@/lib/mixology/prose";
+import { MIX_WORLDBOOK_KINDS, mixFilterRuleFromRegex, readMixWorldbookLink } from "@/lib/mixology/library-import";
 import { createBuiltinChecklist } from "@/lib/mixology/builtin";
 import {
     buildMixCardFreeformText,
@@ -28,6 +30,7 @@ import {
 } from "@/lib/mixology/card-freeform";
 import { MixCraftSheet, MixPreviewInline, MixStructureSheet } from "./mixology-preview";
 import { AuthorAvatar, MixConfirm, MixKindAvatar } from "./mixology-shared";
+import { MixRegexPicker, MixWorldbookPicker, type MixWorldbookPick } from "./mixology-library-pickers";
 import { loadUserIdentities } from "@/lib/settings-storage";
 import type { UserIdentity } from "@/components/settings/user-identity";
 
@@ -290,7 +293,7 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
         const badIndexes: number[] = [];
         rules.forEach((rule, i) => {
             if (!rule.find) return;
-            try { new RegExp(rule.find, "g"); } catch { badIndexes.push(i); }
+            try { new RegExp(rule.find, mixFilterFlags(rule)); } catch { badIndexes.push(i); }
         });
         const result = filterSample
             ? applyMixFilterRules(applyMixFilterRules(filterSample, rules, "context"), rules, "display")
@@ -348,6 +351,70 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
         if (filled) setIdentityOverwrite(identity);
         else void applyIdentity(identity);
     };
+
+    // 基底 / 风味 / 杯型 / 苦精 / 小票：从世界书挑条目。跟着更新时存关联，正文（小票是契约）显示世界书里现在的、不能直接改
+    const worldbookKind = MIX_WORLDBOOK_KINDS.includes(kind);
+    const [worldbookLink, setWorldbookLink] = useState<MixWorldbookLink | null>(
+        initial && "worldbookLink" in initial ? initial.worldbookLink ?? null : null,
+    );
+    const [worldbookPickOpen, setWorldbookPickOpen] = useState(false);
+    const [worldbookOverwrite, setWorldbookOverwrite] = useState<MixWorldbookPick | null>(null);
+    const worldbookState = useMemo(() => (worldbookLink ? readMixWorldbookLink(worldbookLink) : null), [worldbookLink]);
+    // 跟着更新时框里显示的：世界书里现拼的；书没了就是存着的那份
+    const linkedText = worldbookLink ? worldbookState?.text ?? (kind === "ticket" ? contract : content) : null;
+    const contentShown = kind === "ticket" ? content : linkedText ?? content;
+    const contractShown = kind === "ticket" ? linkedText ?? contract : contract;
+    const applyWorldbook = (pick: MixWorldbookPick) => {
+        setWorldbookOverwrite(null);
+        setWorldbookPickOpen(false);
+        if (kind === "ticket") setContract(pick.text);
+        else setContent(pick.text);
+        setWorldbookLink(pick.follow ? { bookId: pick.book.id, bookName: pick.book.name, entryUids: pick.uids } : null);
+        if (!name.trim()) setName(pick.title);
+        setError("");
+    };
+    const importWorldbook = (pick: MixWorldbookPick) => {
+        // 已经连着世界书时是「重新挑条目」，框里本来就是世界书的，不用问
+        const current = kind === "ticket" ? contract : content;
+        if (current.trim() && !worldbookLink) setWorldbookOverwrite(pick);
+        else applyWorldbook(pick);
+    };
+    /** 断开：框里留下现在这份，之后就是这件材料自己的 */
+    const unlinkWorldbook = () => {
+        if (linkedText !== null) {
+            if (kind === "ticket") setContract(linkedText);
+            else setContent(linkedText);
+        }
+        setWorldbookLink(null);
+    };
+    const worldbookCard = worldbookKind ? (
+        worldbookLink ? (
+            <div className="mix-wb-link">
+                <div className="mix-wb-link-text">
+                    <b><Link2 size={13} /> 跟着世界书「{worldbookState?.bookName || worldbookLink.bookName}」更新</b>
+                    <small>
+                        {worldbookState?.bookGone
+                            ? "这本世界书已经删了，用的是上次存下的内容。"
+                            : worldbookState?.text === null
+                                ? "挑的条目都被删了，用的是上次存下的内容。"
+                                : `${worldbookLink.entryUids.length - (worldbookState?.missing ?? 0)} 条条目，在世界书里改，这里跟着变${worldbookState?.missing ? `；有 ${worldbookState.missing} 条已经删了` : ""}。`}
+                    </small>
+                </div>
+                <div className="mix-wb-link-actions">
+                    <button type="button" className="mix-dock-chip" onClick={() => setWorldbookPickOpen(true)}>重新挑条目</button>
+                    <button type="button" className="mix-dock-chip" onClick={unlinkWorldbook}>断开，改成自己的</button>
+                </div>
+            </div>
+        ) : (
+            <button type="button" className="mix-pill-btn mix-persona-import" onClick={() => setWorldbookPickOpen(true)}>
+                <Library size={14} />
+                从世界书导入条目
+            </button>
+        )
+    ) : null;
+
+    // 滤网：从设置里的正则挑几条复制过来，接在现有规则后面
+    const [regexPickOpen, setRegexPickOpen] = useState(false);
 
     const formValues = { baseInfo, personality, appearance, background, worldview, cognition, relations, plot, extra };
 
@@ -449,14 +516,14 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
             return;
         }
         if (kind === "ticket") {
-            if (!contract.trim() || !renderHtml.trim()) {
+            if (!contractShown.trim() || !renderHtml.trim()) {
                 setError("小票需要同时写「输出契约」和「渲染代码」。");
                 return;
             }
             const cleanVars = vars
                 .map((v) => ({ name: v.name.trim(), initial: v.initial?.trim() || undefined }))
                 .filter((v, i, all) => v.name && all.findIndex((x) => x.name === v.name) === i);
-            onSave({ ...meta, kind: "ticket", contract: contract.trim(), renderHtml, previewRaw: previewRaw.trim() || undefined, vars: cleanVars.length ? cleanVars : undefined, historyFeed: historyFeed !== "latest" ? historyFeed : undefined });
+            onSave({ ...meta, kind: "ticket", contract: contractShown.trim(), worldbookLink: worldbookLink ?? undefined, renderHtml, previewRaw: previewRaw.trim() || undefined, vars: cleanVars.length ? cleanVars : undefined, historyFeed: historyFeed !== "latest" ? historyFeed : undefined });
             return;
         }
         if (kind === "mechanism") {
@@ -506,13 +573,13 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
         }
         if (kind === "filter") {
             const cleaned = rules
-                .map((r) => ({ find: r.find.trim(), replace: r.replace, mode: r.mode }))
+                .map((r) => ({ find: r.find.trim(), replace: r.replace, mode: r.mode, ...(r.flags ? { flags: r.flags } : {}) }))
                 .filter((r) => r.find);
             if (!cleaned.length) {
                 setError("滤网至少要有一条查找不为空的规则。");
                 return;
             }
-            const bad = cleaned.findIndex((r) => { try { new RegExp(r.find, "g"); return false; } catch { return true; } });
+            const bad = cleaned.findIndex((r) => { try { new RegExp(r.find, mixFilterFlags(r)); return false; } catch { return true; } });
             if (bad >= 0) {
                 setError(`第 ${bad + 1} 条规则的正则写法有误，先在下面试跑区改对再保存。`);
                 return;
@@ -520,7 +587,7 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
             onSave({ ...meta, kind: "filter", rules: cleaned });
             return;
         }
-        if (!content.trim()) {
+        if (!contentShown.trim()) {
             setError(`${MIX_KIND_LABELS[kind]}的内容不能为空。`);
             return;
         }
@@ -535,7 +602,8 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
         onSave({
             ...meta,
             kind,
-            content: content.trim(),
+            content: contentShown.trim(),
+            ...(worldbookKind && worldbookLink ? { worldbookLink } : {}),
             ...(kind === "preface" ? { sectionTitles: cleanedTitles } : {}),
         } as MixTextMaterial);
     };
@@ -796,15 +864,20 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
                 </>
             ) : null}
             {kind === "preface" || kind === "base" || kind === "flavor" || kind === "glass" || kind === "strength" || kind === "checklist" ? (
-                <Field label={TEXT_FIELD_COPY[kind].label} hint="必填，可用 {{char}} / {{user}}">
-                    <textarea
-                        className="mix-textarea"
-                        style={{ minHeight: 170 }}
-                        value={content}
-                        onChange={(e) => setContent(e.target.value)}
-                        placeholder={TEXT_FIELD_COPY[kind].placeholder}
-                    />
-                </Field>
+                <>
+                    {worldbookCard}
+                    <Field label={TEXT_FIELD_COPY[kind].label} hint={worldbookLink ? "跟着世界书，要改去世界书里改" : "必填，可用 {{char}} / {{user}}"}>
+                        <textarea
+                            className="mix-textarea"
+                            style={{ minHeight: 170 }}
+                            value={contentShown}
+                            readOnly={Boolean(worldbookLink)}
+                            data-linked={worldbookLink ? "true" : undefined}
+                            onChange={(e) => setContent(e.target.value)}
+                            placeholder={TEXT_FIELD_COPY[kind].placeholder}
+                        />
+                    </Field>
+                </>
             ) : null}
             {kind === "preface" ? (
                 <Field label="自定义分段标题" hint="选填，让各段标题的措辞贴合序言的基调；留空的用默认。提示词里的交叉引用会跟着换">
@@ -823,11 +896,14 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
             ) : null}
             {kind === "ticket" ? (
                 <>
-                    <Field label="输出契约" hint="必填，告诉 AI 每轮报哪些数据、按什么格式报">
+                    {worldbookCard}
+                    <Field label="输出契约" hint={worldbookLink ? "跟着世界书，要改去世界书里改" : "必填，告诉 AI 每轮报哪些数据、按什么格式报"}>
                         <textarea
                             className="mix-textarea"
                             style={{ minHeight: 130 }}
-                            value={contract}
+                            value={contractShown}
+                            readOnly={Boolean(worldbookLink)}
+                            data-linked={worldbookLink ? "true" : undefined}
                             onChange={(e) => setContract(e.target.value)}
                             placeholder={"例：\n每轮按下面的分组逐行报告，键名不变：\n【核心】\n好感度: 0-100 整数，括号里注变化与原因，如 62（+3，替我挡了酒）\n关系阶段: 陌生/试探/靠近/纠缠 之一\n【他此刻】\n动作神态: 带细节的完整句，写到小动作\n衣着: 具体到单品与状态\n内心OS: 第一人称一句，20~40 字，可带吐槽\n【小节】\n今日流言: 两三句成段的八卦或传闻"}
                         />
@@ -1049,6 +1125,10 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
             ) : null}
             {kind === "filter" ? (
                 <>
+                    <button type="button" className="mix-pill-btn mix-persona-import" onClick={() => setRegexPickOpen(true)}>
+                        <Regex size={14} />
+                        从正则导入条目
+                    </button>
                     <Field label="清洗规则" hint="从上到下依次执行；查找是 JS 正则（自动带 g），替换可用 $1 引用捕获组，留空即删除">
                         <div className="mix-example-list">
                             {rules.map((rule, i) => (
@@ -1068,6 +1148,7 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
                                             onChange={(e) => setRules((prev) => prev.map((r, idx) => (idx === i ? { ...r, replace: e.target.value } : r)))}
                                             placeholder="替换为（留空=删除）"
                                         />
+                                        {rule.flags ? <div className="mix-filter-rule-flags">另带标志 {rule.flags.split("").join(" ")}（从正则带过来的）</div> : null}
                                         {filterTest.badIndexes.includes(i) ? <div className="mix-filter-rule-bad">正则写法有误，这条不会生效</div> : null}
                                     </div>
                                     <button
@@ -1148,6 +1229,30 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
                         </div>
                     </div>
                 </div>,
+            ) : null}
+            {worldbookPickOpen ? inOverlay(
+                <MixWorldbookPicker initial={worldbookLink} onImport={importWorldbook} onClose={() => setWorldbookPickOpen(false)} />,
+            ) : null}
+            {worldbookOverwrite ? inOverlay(
+                <MixConfirm
+                    title="用世界书的条目覆盖？"
+                    body={`现在写的${kind === "ticket" ? "输出契约" : "内容"}会换成挑中的 ${worldbookOverwrite.uids.length} 条条目${worldbookOverwrite.follow ? "，之后跟着世界书更新" : ""}。`}
+                    confirmText="覆盖"
+                    onConfirm={() => applyWorldbook(worldbookOverwrite)}
+                    onCancel={() => setWorldbookOverwrite(null)}
+                />,
+            ) : null}
+            {regexPickOpen ? inOverlay(
+                <MixRegexPicker
+                    onClose={() => setRegexPickOpen(false)}
+                    onImport={({ group, rules: picked }) => {
+                        setRegexPickOpen(false);
+                        // 空着的规则行（新建时默认那条）去掉，导入的接在后面
+                        setRules((prev) => [...prev.filter((r) => r.find.trim() || r.replace), ...picked.map(mixFilterRuleFromRegex)]);
+                        if (!name.trim()) setName(group.name);
+                        setError("");
+                    }}
+                />,
             ) : null}
             {identityOverwrite ? inOverlay(
                 <MixConfirm
