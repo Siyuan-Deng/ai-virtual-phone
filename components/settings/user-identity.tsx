@@ -280,7 +280,7 @@ export function UserIdentitySettings() {
                                         </div>
 
                                         <div className="flex flex-col gap-1">
-                                            <label className="menu-desc ml-1">备注（不进入上下文）</label>
+                                            <label className="menu-desc ml-1">备注 (不进入上下文)</label>
                                             <input
                                                 type="text"
                                                 value={identity.note ?? ""}
