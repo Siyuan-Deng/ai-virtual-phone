@@ -2,6 +2,7 @@
 
 // 在用的地方（比如聊天设置）直接改「这个角色在这个应用里单独用哪个 API」。
 // 弹窗和设置 → 绑定里选 API 的是同一个样子，改的也是同一份绑定。
+// 一行左滑出「复制 / 编辑」：编辑打开的就是设置 → API 设置里那张编辑页。
 
 import { useMemo, useState } from "react";
 import { Check, X } from "lucide-react";
@@ -9,6 +10,7 @@ import { loadApiConfigs } from "@/lib/settings-storage";
 import { loadApiConfigFolders, loadApiConfigRootOrder } from "@/lib/api-config-folders";
 import { inheritedCharacterAppApiLabel, loadCharacterAppApiId, saveCharacterAppApiId } from "@/lib/app-api-binding";
 import { BindingSheetFolderOptions } from "./folder-picker-options";
+import { useApiRowSwipe } from "./api-config-editor";
 
 export function AppApiPickerDialog({
     characterId,
@@ -22,20 +24,25 @@ export function AppApiPickerDialog({
     onClose: () => void;
 }) {
     const [openFolderId, setOpenFolderId] = useState<string | null>(null);
+    const rowSwipe = useApiRowSwipe();
+    // 复制、编辑完（rowSwipe.revision 变了）重新读名字和顺序
     const data = useMemo(() => ({
         items: loadApiConfigs().map(c => ({ id: c.id, name: c.name || c.provider, folderId: c.folderId, pinned: c.pinned })),
         folders: loadApiConfigFolders(),
         rootOrder: loadApiConfigRootOrder(),
         selected: loadCharacterAppApiId(characterId, appId),
         inheritLabel: inheritedCharacterAppApiLabel(characterId, appId),
-    }), [characterId, appId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }), [characterId, appId, rowSwipe.revision]);
 
     const pick = (apiConfigId: string | undefined) => {
+        if (!rowSwipe.allowPick()) return;
         saveCharacterAppApiId(characterId, appId, apiConfigId);
         onClose();
     };
 
     return (
+        <>
         <div className="modal-overlay" data-ui="modal" onClick={onClose}>
             <div
                 className="binding-picker-dialog"
@@ -61,6 +68,7 @@ export function AppApiPickerDialog({
                             onOpenFolder={setOpenFolderId}
                             isSelected={id => data.selected === id}
                             onPick={pick}
+                            wrapItem={rowSwipe.wrap}
                             unsetRow={(
                                 <button
                                     type="button"
@@ -78,5 +86,7 @@ export function AppApiPickerDialog({
                 </div>
             </div>
         </div>
+        {rowSwipe.editor}
+        </>
     );
 }
