@@ -22,7 +22,18 @@ export const DEFAULT_STORY_EXTRA_TEMPLATE: StoryExtraTemplate = {
     charPerson: "第三人称",
     extra: "",
     includePrevious: false,
+    previousRounds: 1,
 };
+
+/** 「历史番外进入上下文」最多带几轮 */
+export const STORY_EXTRA_MAX_ROUNDS = 99;
+
+/** 轮数收成 1～99 的整数，不是数就回到 1 */
+export function clampStoryExtraRounds(value: unknown): number {
+    const number = typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10);
+    if (!Number.isFinite(number)) return DEFAULT_STORY_EXTRA_TEMPLATE.previousRounds;
+    return Math.min(STORY_EXTRA_MAX_ROUNDS, Math.max(1, Math.round(number)));
+}
 
 function person(value: unknown): StoryExtraPerson | undefined {
     return PERSONS.includes(value as StoryExtraPerson) ? value as StoryExtraPerson : undefined;
@@ -49,6 +60,7 @@ export function normalizeStoryExtraTemplate(value: unknown): StoryExtraTemplate 
         charPerson: person(raw.charPerson) ?? DEFAULT_STORY_EXTRA_TEMPLATE.charPerson,
         extra: text(raw.extra, 2000),
         includePrevious: raw.includePrevious === true,
+        previousRounds: clampStoryExtraRounds(raw.previousRounds),
     };
 }
 
@@ -90,7 +102,7 @@ export function cleanStoryExtraScenes(value: string): string {
 }
 
 const INSTRUCTION_HEAD = "现在暂停当前剧情，为我生成一个番外小剧场。不需要记忆区，标题自拟。";
-/** 勾了「带上之前的番外」就在开头后面加这句：不然「暂停当前剧情」会让模型把前面的番外也一起撇开 */
+/** 开了「历史番外进入上下文」就在开头后面加这句：不然「暂停当前剧情」会让模型把前面的番外也一起撇开 */
 const INCLUDE_PREVIOUS_LINE = "前面是之前写过的番外，人物关系和已经发生的事以它们为准，这一篇可以是新的故事。";
 
 /** 拆回去时去掉拼的时候补的那个句号 */
@@ -100,8 +112,8 @@ function dropAddedStop(value: string): string {
 
 /** 反过来：把 buildStoryExtraInstruction 拼出来的那句（番外指令卡复制出来的）拆回模板各项。
  *  不是这个格式就返回 null。人称照拆，名字不管（换个角色的番外窗口也能用）；
- *  「带上之前的番外」那句跳过、开关不跟着变（旧指令里没有这句，看不出当时勾没勾） */
-export function parseStoryExtraInstruction(text: string): Omit<StoryExtraTemplate, "includePrevious"> | null {
+ *  「历史番外」那句跳过、开关不跟着变（旧指令里没有这句，看不出当时勾没勾） */
+export function parseStoryExtraInstruction(text: string): Omit<StoryExtraTemplate, "includePrevious" | "previousRounds"> | null {
     let body = text.trim();
     const wrapped = /^[（(]\s*\$?\s*系统指令\s*[:：]\s*([\s\S]*?)\s*[）)]$/.exec(body);
     if (wrapped) body = wrapped[1];
@@ -142,7 +154,7 @@ export function parseStoryExtraInstruction(text: string): Omit<StoryExtraTemplat
 /** 模板拼成发出去的那句指令，格式照用户给的范例：
  *  （$系统指令：现在暂停当前剧情，为我生成一个番外小剧场。不需要记忆区，标题自拟。这是一条if线：……。大概内容为……。
  *   内容要4000字以上，我需要3个不同的场景，文风……，以第二人称称呼{user}，以第三人称称呼{char}。其它要求）
- *  哪项没填就省掉那一句；勾了「带上之前的番外」开头后面多一句。剧情历史不走宏替换，所以名字在这里直接代入。 */
+ *  哪项没填就省掉那一句；开了「历史番外进入上下文」开头后面多一句。剧情历史不走宏替换，所以名字在这里直接代入。 */
 export function buildStoryExtraInstruction(template: StoryExtraTemplate, names: { user: string; char: string }): string {
     let body = INSTRUCTION_HEAD;
     if (template.includePrevious) body += INCLUDE_PREVIOUS_LINE;
@@ -161,13 +173,30 @@ export function buildStoryExtraInstruction(template: StoryExtraTemplate, names: 
     return `（$系统指令：${body}）`;
 }
 
+/** 指令前面那几轮从哪开始：往回数 TA 的回复，一轮到 TA 的一条回复为止，
+ *  所以两条回复之间的系统指令、你的输入都算在后面那一轮里 */
+function previousRoundsStart(messages: StoryMessage[], orderIndex: number, rounds: number): number {
+    let replies = 0;
+    for (let index = orderIndex - 1; index >= 0; index -= 1) {
+        if (messages[index].role !== "assistant") continue;
+        replies += 1;
+        if (replies > rounds) return index + 1;
+    }
+    return 0;
+}
+
 /** 番外这一轮发给模型的历史：从最近一次用模板发出的指令开始（新的一篇）；
- *  那次勾了「带上之前的番外」就整个番外窗口都带上。还没用过模板就全带。 */
+ *  那次开了「历史番外进入上下文」就再往前带几轮（早先的指令没记轮数，就整个番外窗口都带上）。
+ *  还没用过模板就全带。 */
 export function storyExtraHistory(messages: StoryMessage[]): StoryMessage[] {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
         const order = messages[index].extraOrder;
         if (!order) continue;
-        return order.includePrevious ? messages : messages.slice(index);
+        if (!order.includePrevious) return messages.slice(index);
+        // 早先存下的指令里没有轮数（类型上是必填，旧数据里没有）
+        const rounds = (order as { previousRounds?: unknown }).previousRounds;
+        if (typeof rounds !== "number") return messages;
+        return messages.slice(previousRoundsStart(messages, index, clampStoryExtraRounds(rounds)));
     }
     return messages;
 }

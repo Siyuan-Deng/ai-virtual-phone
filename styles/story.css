@@ -2328,6 +2328,62 @@
           transform: translateX(14px);
           background: var(--c-story-on-heading, var(--c-story-drawer-top, #ffffff));
         }
+        /* 「历史番外进入上下文」开着时，下面接一行「带上前 − 1 + 轮」，两行拼成一块 */
+        .story-template-history {
+          display: flex;
+          flex-direction: column;
+        }
+        /* 字色跟上面开关那行一样（.story-template-toggle 的正文色）；整组靠右 */
+        .story-template-rounds {
+          justify-content: flex-end;
+          margin-top: -1px;
+          padding-top: 8px;
+          padding-bottom: 8px;
+        }
+        .story-template-stepper {
+          display: inline-flex;
+          align-items: center;
+          gap: 0;
+        }
+        .story-template-stepper button,
+        .story-template-stepper input {
+          box-sizing: border-box;
+          height: 26px;
+          border: none;
+          border-radius: 0;
+          box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.1);
+          font: inherit;
+          color: inherit;
+        }
+        .story-template-stepper button {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          width: 26px;
+          padding: 0;
+          background: var(--c-story-panel, rgba(255, 255, 255, 0.6));
+        }
+        .story-template-stepper button:disabled {
+          opacity: 0.35;
+        }
+        .story-template-stepper input {
+          width: 38px;
+          margin: 0 -1px;
+          padding: 0 2px;
+          background: var(--c-story-css-box-bg, rgba(255, 251, 246, 0.88));
+          -webkit-user-select: text;
+          user-select: text;
+          font-size: inherit;
+          text-align: center;
+          outline: none;
+        }
+        .story-template-stepper > span {
+          margin-left: 6px;
+        }
+        .story-template-stepper > .story-template-stepper-lead {
+          margin-left: 0;
+          margin-right: 8px;
+        }
         /* 思维链关着时「想法」按钮那一行跟着关、点不动，淡下去 */
         .story-template-toggle:disabled {
           opacity: 0.45;
