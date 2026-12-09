@@ -12,6 +12,7 @@ import type { MixHookSection } from "./mechanism-protocol";
 import { applyMixMacros, assembleMixPrompt, MIX_DEFAULT_USER_NAME, MIX_ENCORE_CLOSE, MIX_ENCORE_OPEN, MIX_TICKET_CLOSE, MIX_TICKET_OPEN, mixNamedOpen, type MixAssembledPrompt } from "./assembler";
 import { applyMixFilterRules, extractMixBlocks, type MixExtractedBlock } from "./prose";
 import { buildMixRecap, MIX_SUMMARY_RULE, replaceMixSummary } from "./summary";
+import { splitMixThink } from "./think";
 import {
     getMixMaterial,
     getMixSession,
@@ -521,6 +522,9 @@ function buildFeedResolver(session: MixSession, tickets: MixTicketMaterial[], en
     return (kind, materialId) => (materialId ? byId.get(materialId) ?? "latest" : fallback[kind]);
 }
 
+/** 流式回调：正文一段一段来；kind 是 "think" 的那几段是思维链（接口单独回传的 reasoning） */
+export type MixDeltaHandler = (text: string, kind?: "think") => void;
+
 /**
  * 一次生成。给了 onDelta 就走流式：模型吐一段就回调一段，界面能边写边看。
  * 流式只影响"过程怎么看"，落库、拆块、滤网、机括都还是拿到完整正文之后才做——
@@ -531,7 +535,7 @@ async function runMixGeneration(
     nudge: string | undefined,
     signal?: AbortSignal,
     skipBeforeSend = false,
-    onDelta?: (text: string) => void,
+    onDelta?: MixDeltaHandler,
     roster?: MixMechanismMaterial[],
     sections?: MixHookSection[],
     lastReply?: string,
@@ -578,22 +582,33 @@ async function runMixGeneration(
     // 那个剥离器在流式时会扣住尾部 64 字等括号闭合，机括的末尾标记行会整行压在里面不出来
     const llmOptions = { appId: MIX_PROMPT_APP_ID, appTags: MIX_PROMPT_TAGS, skipOutputRegex: true, skipTimestampStrip: true, signal };
     let raw: string;
+    // 思维链：接口单独回传的 reasoning 收在这里，不进正文、不回传给模型，只给对局画折叠条
+    let reasoning = "";
+    const keepReasoning = (text: string) => { reasoning = text; };
     if (onDelta) {
         let got = false;
         try {
             const streamed = await sendLLMStreamRequest(apiConfig, preset, messages, [], meta, llmOptions, {
                 onDelta: (chunk) => { got = true; onDelta(chunk); },
+                // 想的过程也算「来过字」：这时候再断就是真出错，别退回一次性请求再扣一遍费
+                onReasoningDelta: (chunk) => { got = true; reasoning += chunk; onDelta(chunk, "think"); },
             });
             raw = streamed.content;
         } catch (error) {
             // 一个字都没来就报错：多半是这条接口不支持 SSE（或者中间有代理把它拆了），
             // 退回一次性请求重试一遍；已经吐过字再断的话就是真出错了，照常抛出去
             if (got || (error instanceof Error && signal?.aborted)) throw error;
-            raw = await sendLLMRequest(apiConfig, preset, messages, [], meta, llmOptions);
+            reasoning = "";
+            raw = await sendLLMRequest(apiConfig, preset, messages, [], meta, { ...llmOptions, onReasoning: keepReasoning });
         }
     } else {
-        raw = await sendLLMRequest(apiConfig, preset, messages, [], meta, llmOptions);
+        raw = await sendLLMRequest(apiConfig, preset, messages, [], meta, { ...llmOptions, onReasoning: keepReasoning });
     }
+    // 模型自己把思维链写在正文最前面（<think>…</think>）：拆出来跟接口回传的并在一起，
+    // 后面剥块、滤网、机括、存的原文都不带它
+    const inlineThink = splitMixThink(raw);
+    raw = inlineThink.text;
+    const think = [reasoning.trim(), inlineThink.think].filter(Boolean).join("\n\n");
     // 块对号入座：有契约的小票/尾调才是块的候选归属（纯静态小品不收块）
     const contractTickets = tickets.filter((t) => t.contract.trim());
     const contractEncores = encores.filter((e) => e.contract?.trim());
@@ -639,6 +654,7 @@ async function runMixGeneration(
         id: createMixId("mixturn"),
         role: "assistant",
         text: finalText,
+        ...(think ? { think } : {}),
         // 真原文存档：机括改写/摘标记行之前的那份，「编辑原始输出」展示的就是它
         rawText: raw,
         // 单块字段冗余存第一块：老读取路径与跨版本数据都还认得
@@ -670,7 +686,7 @@ export async function generateMixReply(
     userText: string,
     signal?: AbortSignal,
     onUserTurn?: () => void,
-    onDelta?: (text: string) => void,
+    onDelta?: MixDeltaHandler,
 ): Promise<MixReplyResult> {
     const current = getMixSession(sessionId);
     if (!current) throw new ChatEngineError("对局不存在。");
@@ -777,7 +793,7 @@ function withRolledBackState(session: MixSession, turns: MixTurn[]): MixSession 
 }
 
 /** 重说：丢弃最后一条 assistant 回复重新生成（开场白除外） */
-export async function rerollMixReply(sessionId: string, signal?: AbortSignal, onDelta?: (text: string) => void): Promise<MixReplyResult> {
+export async function rerollMixReply(sessionId: string, signal?: AbortSignal, onDelta?: MixDeltaHandler): Promise<MixReplyResult> {
     const current = getMixSession(sessionId);
     if (!current) throw new ChatEngineError("对局不存在。");
     const last = current.turns[current.turns.length - 1];
@@ -795,7 +811,7 @@ export async function rerollMixReply(sessionId: string, signal?: AbortSignal, on
 }
 
 /** 继续：不发言，让角色接着写（推进指令不落库） */
-export async function continueMix(sessionId: string, signal?: AbortSignal, onDelta?: (text: string) => void): Promise<MixReplyResult> {
+export async function continueMix(sessionId: string, signal?: AbortSignal, onDelta?: MixDeltaHandler): Promise<MixReplyResult> {
     const current = getMixSession(sessionId);
     if (!current) throw new ChatEngineError("对局不存在。");
     return runMixGeneration(current, "（请接着上文继续推进剧情，直接续写，不要重复已写过的内容。）", signal, false, onDelta);
@@ -1133,7 +1149,7 @@ export async function runMixEditSync(sessionId: string, turnId: string): Promise
 }
 
 /** 对当前历史直接生成回复（编辑玩家发言后的重新生成） */
-export async function regenerateMixTail(sessionId: string, signal?: AbortSignal, onDelta?: (text: string) => void): Promise<MixReplyResult> {
+export async function regenerateMixTail(sessionId: string, signal?: AbortSignal, onDelta?: MixDeltaHandler): Promise<MixReplyResult> {
     const current = getMixSession(sessionId);
     if (!current) throw new ChatEngineError("对局不存在。");
     return runMixGeneration(current, undefined, signal, false, onDelta);

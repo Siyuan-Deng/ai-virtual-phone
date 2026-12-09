@@ -16,6 +16,7 @@ import { buildMixConditionContext, pickActiveMixMaterials } from "@/lib/mixology
 import { scopeMixCss } from "@/lib/mixology/css-scope";
 import { MIX_KIND_LABELS, MIX_SLOT_ORDER, mixEncoreRenderHtml, mixPanelLayoutOf, mixPanelSlotOf, mixSlotEntries, mixTurnEncoreBlocks, mixTurnTicketBlocks, type MixCharacterCard, type MixFilterRule, type MixMaterial, type MixMaterialKind, type MixMechanismMaterial, type MixPanelLayout, type MixSession, type MixSlotEntry, type MixState, type MixTicketMaterial, type MixTurn, type MixDialogueButton } from "@/lib/mixology/types";
 import { applyMixFilterRules, mixStreamText } from "@/lib/mixology/prose";
+import { splitMixThinkStreaming } from "@/lib/mixology/think";
 import { MixProseView } from "./prose-view";
 import { MixRichText } from "./rich-text";
 import { KindGlyph, MixConfirm, MixKindAvatar } from "./mixology-shared";
@@ -57,6 +58,24 @@ const MIX_LOAD_MORE_TURNS = 12;
 /** 回溯把轮次砍短后至少还露着几条（不足就把收起数往回让） */
 const MIX_MIN_VISIBLE_TURNS = 4;
 
+/** 思维链里模型爱写的 **小标题**：加粗显示，其余原样 */
+function renderThinkText(text: string): ReactNode[] {
+    return text.split(/\*\*([^*\n]+?)\*\*/g).map((part, i) => (i % 2 ? <b key={i}>{part}</b> : part));
+}
+
+/**
+ * 思维链折叠条：默认收着，点开看全文。标签文字由美化决定——在 .mix-game 上写
+ * --mix-think-label: "……"，没写就是「思维链」。live = 模型还在想（流式途中）。
+ */
+function ThinkFold({ text, live }: { text: string; live?: boolean }) {
+    return (
+        <details className="mix-think" data-live={live ? "true" : undefined}>
+            <summary aria-label="思维链"><span className="mix-think-label" /></summary>
+            {text ? <div className="mix-think-body">{renderThinkText(text)}</div> : null}
+        </details>
+    );
+}
+
 function AssistantTurn({ turn, ticketFrames, encoreFrames, filterRules, state, dialogue }: { turn: MixTurn; ticketFrames: TurnFrame[]; encoreFrames: TurnFrame[]; filterRules?: MixFilterRule[]; state?: MixState; dialogue?: MixProseDialogue }) {
     // 展示顺序：状态栏在正文前、小剧场在正文后（与模型的输出顺序一致，无需重排）；
     // 一轮多块时依次上下排开，各块各自的皮各渲染各的
@@ -68,6 +87,7 @@ function AssistantTurn({ turn, ticketFrames, encoreFrames, filterRules, state, d
     const shownText = hasSummary ? stripMixSummary(filtered) : filtered;
     return (
         <>
+            {turn.think ? <ThinkFold text={turn.think} /> : null}
             {ticketFrames.map((frame) => (
                 <div className="mix-ticket-wrap" key={frame.key}>
                     <MixTicketFrame html={frame.html} raw={frame.raw} state={state} />
@@ -198,6 +218,9 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
      */
     const [live, setLive] = useState("");
     const liveRef = useRef("");
+    /** 流式途中的思维链（接口单独回传的那份）：模型还没开始写正文时先亮出折叠条 */
+    const [liveThink, setLiveThink] = useState("");
+    const liveThinkRef = useRef("");
     const liveFrameRef = useRef(0);
     const busyRef = useRef(false);
     const [editing, setEditing] = useState<{ id: string; draft: string } | null>(null);
@@ -809,7 +832,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
         );
     }
 
-    const run = async (action: (signal: AbortSignal, commit: () => void, onDelta: (chunk: string) => void) => Promise<unknown>) => {
+    const run = async (action: (signal: AbortSignal, commit: () => void, onDelta: (chunk: string, kind?: "think") => void) => Promise<unknown>) => {
         if (busy) return;
         const controller = new AbortController();
         abortRef.current = controller;
@@ -817,13 +840,17 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
         busyRef.current = true;
         liveRef.current = "";
         setLive("");
+        liveThinkRef.current = "";
+        setLiveThink("");
         const commit = () => setSession(getMixSession(sessionId));
-        const onDelta = (chunk: string) => {
-            liveRef.current += chunk;
+        const onDelta = (chunk: string, kind?: "think") => {
+            if (kind === "think") liveThinkRef.current += chunk;
+            else liveRef.current += chunk;
             if (liveFrameRef.current) return;
             liveFrameRef.current = window.requestAnimationFrame(() => {
                 liveFrameRef.current = 0;
                 setLive(liveRef.current);
+                setLiveThink(liveThinkRef.current);
             });
         };
         try {
@@ -844,6 +871,8 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
             }
             liveRef.current = "";
             setLive("");
+            liveThinkRef.current = "";
+            setLiveThink("");
             busyRef.current = false;
             setBusy(false);
         }
@@ -982,6 +1011,22 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
         setConfirm({ type: "retell", turnId });
     };
 
+    /**
+     * 输入栏上面那颗「重说」：管最后一条。最后是角色回复就重说它（开场白不算）；
+     * 最后是你的发言（上次没生成出来）就按这句重新生成。
+     */
+    const tailTurn = session.turns[session.turns.length - 1];
+    const canQuickRetell = Boolean(tailTurn) && (tailTurn?.role === "user" || session.turns.length > 1);
+    const quickRetell = () => {
+        if (!tailTurn || busy) return;
+        if (tailTurn.role === "user") {
+            stickRef.current = "bottom";
+            void run((signal, _commit, onDelta) => regenerateMixTail(sessionId, signal, onDelta));
+            return;
+        }
+        if (session.turns.length > 1) askRetell(tailTurn.id);
+    };
+
     /** 删除角色这条：它和之后的全删掉（中间抽掉一条，后面那些记住的值、机括存储就对不上了） */
     const doDelete = (turnId: string) => {
         const keep = turnBefore(turnId);
@@ -1004,7 +1049,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
         onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
             cancelPress();
             if (busyRef.current || (event.pointerType === "mouse" && event.button !== 0)) return;
-            if ((event.target as HTMLElement).closest("button, a, input, textarea, select, iframe, .mix-ticket-wrap, .mix-trusted-turn, .mix-summary-fold")) return;
+            if ((event.target as HTMLElement).closest("button, a, input, textarea, select, iframe, .mix-ticket-wrap, .mix-trusted-turn, .mix-summary-fold, .mix-think")) return;
             const { clientX, clientY } = event;
             pressRef.current = {
                 x: clientX,
@@ -1405,17 +1450,23 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                     );
                 })}
                 {busy ? (() => {
+                    // 模型写在正文开头的 <think> 先拆出来，和接口单独回传的思维链并成一颗折叠条
+                    const split = splitMixThinkStreaming(mixStreamText(live));
+                    const thinking = [liveThink.trim(), split.think].filter(Boolean).join("\n\n");
                     // 流式过程中同样过一遍「仅显示」滤网，写出来的样子和落库后一致
-                    const streamed = applyMixFilterRules(mixStreamText(live), assets.filterRules, "display");
+                    const streamed = applyMixFilterRules(split.text, assets.filterRules, "display");
                     // 写到末尾的剧情摘要先不露出来，落库后再画成折叠条
                     const shown = streamed.includes("<summary>") ? stripMixSummaryStreaming(streamed) : streamed;
-                    return shown ? (
-                        <div className="mix-live-turn">
-                            <MixProseView text={shown} streaming />
-                        </div>
-                    ) : (
+                    const dots = (
                         <div className="mix-game-thinking" aria-label="生成中">
                             <span /><span /><span />
+                        </div>
+                    );
+                    if (!thinking && !shown) return dots;
+                    return (
+                        <div className="mix-live-turn">
+                            {thinking ? <ThinkFold text={thinking} live={!shown} /> : null}
+                            {shown ? <MixProseView text={shown} streaming /> : dots}
                         </div>
                     );
                 })() : null}
@@ -1499,6 +1550,26 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                     ))}
                 </div>
             ) : null}
+            {/* 输入栏上面那排快捷键：重说最后一条、换这一局的 API。零高度的一行，键浮在正文最底下 */}
+            <div className="mix-game-quickbar">
+                <div className="mix-game-quickbar-inner">
+                    <button type="button" className="mix-quick-chip" data-kind="retell" onClick={quickRetell} disabled={busy || !canQuickRetell}>
+                        <RotateCcw size={13} />
+                        <span>重说</span>
+                    </button>
+                    <button
+                        type="button"
+                        className="mix-quick-chip"
+                        data-kind="api"
+                        data-own={ownApi ? "true" : undefined}
+                        onClick={() => setApiPickerOpen(true)}
+                        disabled={busy}
+                        title="这一局用哪个 API"
+                    >
+                        <span>{apiName(ownApi ?? globalApi) || "选 API"}</span>
+                    </button>
+                </div>
+            </div>
             {!panelsHidden && [...slotGroups["inputbar-left"], ...slotGroups["inputbar-right"]].some(({ material }) => dockOpen[material.id]) ? (
                 <div className="mix-dock-drop" data-from="input">
                     {[...slotGroups["inputbar-left"], ...slotGroups["inputbar-right"]].filter(({ material }) => dockOpen[material.id]).map(({ material, layout }) => (
