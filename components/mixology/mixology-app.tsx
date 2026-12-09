@@ -1194,7 +1194,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                             <button type="button" className="mix-icon-btn" onClick={() => setDetail(null)} aria-label="关闭"><X size={18} /></button>
                         </div>
                         <div className="mix-sheet-body">
-                            <div className="mix-author-row" style={{ marginTop: 2 }}>
+                            <div className="mix-author-row mix-detail-author">
                                 {detail.imported ? (
                                     <>
                                         <AuthorAvatar name={detail.author || "匿名调酒师"} avatar={detail.authorAvatar} />
@@ -1209,7 +1209,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                 )}
                             </div>
                             <MixTagList tags={detail.tags} />
-                            {/* 与酒材页同一套展示：角色卡点开看门面（画布/一句话介绍），设定正文进「编辑」看 */}
+                            {/* 与酒材页同一套展示：角色卡点开看门面（画布/简介），设定正文进「编辑」看 */}
                             {detail.kind === "character" ? (
                                 <SealedNote hook={detail.hook} canvas={(detail as MixCharacterCard).canvas} charName={(detail as MixCharacterCard).charName} />
                             ) : (
@@ -1511,7 +1511,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                             <button type="button" className="mix-icon-btn" onClick={() => setRecipeMenu(null)} aria-label="关闭"><X size={18} /></button>
                         </div>
                         <div className="mix-sheet-body">
-                            <div className="mix-author-row" style={{ margin: "2px 0 8px" }}>
+                            <div className="mix-author-row mix-detail-author">
                                 {recipeMenu.imported ? (
                                     <>
                                         <AuthorAvatar name={recipeMenu.author || "匿名调酒师"} avatar={recipeMenu.authorAvatar} />

@@ -755,7 +755,11 @@ export type MixTurnBlock = {
 /** 对局消息 */
 export type MixTurn = {
     id: string;
-    role: "user" | "assistant";
+    /**
+     * system = 系统指令：玩家写给模型的话，不算玩家说的（对局里画成一张卡）。
+     * 发出去只落库、不生成，留在原位作为一条 system 消息回传；不算一轮，也不进判条件的现场。
+     */
+    role: "user" | "assistant" | "system";
     /** 点快捷指令发出的那一句（user 侧）：按钮上的字。生效条件「点快捷指令」认的就是它，重说这一轮也还认 */
     shortcut?: string;
     /** 正文（assistant 侧已剥离小票块） */

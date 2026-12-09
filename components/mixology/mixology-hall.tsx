@@ -792,14 +792,14 @@ export function MixologyHall({
                             <button type="button" className="mix-icon-btn" onClick={() => setDetailMaterial(null)} aria-label="关闭"><X size={18} /></button>
                         </div>
                         <div className="mix-sheet-body">
-                            <div className="mix-author-row" style={{ marginTop: 4 }}>
+                            <div className="mix-author-row mix-detail-author">
                                 <AuthorAvatar name={detailMaterial.authorName} avatar={detailMaterial.authorAvatar} />
                                 <span className="mix-author-name">@{detailMaterial.authorName}</span>
                                 <span className="mix-mat-stats">{MIX_KIND_LABELS[detailMaterial.kind]} · 浏览 {detailMaterial.viewCount} · 评论 {detailMaterial.commentCount}</span>
                             </div>
                             {detailMaterial.payload ? (
                                 <>
-                                    <div style={{ marginTop: 8 }}>
+                                    <div>
                                         <MixTagList tags={detailMaterial.tags} />
                                         {detailMaterial.kind === "character"
                                             ? <SealedNote
@@ -883,12 +883,12 @@ export function MixologyHall({
                             <button type="button" className="mix-icon-btn" onClick={() => setDetailRecipe(null)} aria-label="关闭"><X size={18} /></button>
                         </div>
                         <div className="mix-sheet-body">
-                            <div className="mix-author-row" style={{ marginTop: 4 }}>
+                            <div className="mix-author-row mix-detail-author">
                                 <AuthorAvatar name={detailRecipe.authorName} avatar={detailRecipe.authorAvatar} />
                                 <span className="mix-author-name">@{detailRecipe.authorName}</span>
                                 <span className="mix-mat-stats">浏览 {detailRecipe.viewCount} · 评论 {detailRecipe.commentCount}</span>
                             </div>
-                            {detailRecipe.intro ? <div className="mix-detail-value" style={{ marginTop: 10 }}>{detailRecipe.intro}</div> : null}
+                            {detailRecipe.intro ? <div className="mix-detail-value">{detailRecipe.intro}</div> : null}
                             {detailRecipe.parts ? (() => {
                                 const parts = detailRecipe.parts.filter((p): p is MixHallRecipePart => Boolean(p) && Boolean(p.kind) && Boolean(MIX_KIND_LABELS[p.kind]));
                                 const goneCount = parts.filter((p) => p.gone).length;

@@ -449,6 +449,11 @@
     margin-top: 0;
 }
 
+/* 详情弹层顶上的作者行：和下面的标签、字段拉开距离 */
+.mix-detail-author {
+    margin: 4px 0 18px;
+}
+
 /* 云端关联徽章：已上架（紫）/ 有未上架修改（金），配方卡与材料详情标题共用 */
 .mix-cloud-badge {
     display: inline-block;
@@ -580,13 +585,23 @@
     display: inline;
     font-size: 10px;
     line-height: 1.5;
-    color: rgba(255, 255, 255, 0.6);
+    /* 跟主题的次要字色走：写死白色的话，浅色美化里标签整行看不见，只剩一截空白 */
+    color: var(--mix-dim);
     white-space: nowrap;
 }
 
 .mix-tag:not(:last-child)::after {
     content: "|";
     margin: 0 5px;
+    color: var(--mix-faint);
+}
+
+/* 海报卡的标签压在封面的暗渐变上，不管什么主题都用白字 */
+.mix-poster-tags .mix-tag {
+    color: rgba(255, 255, 255, 0.6);
+}
+
+.mix-poster-tags .mix-tag:not(:last-child)::after {
     color: rgba(255, 255, 255, 0.24);
 }
 
@@ -2086,6 +2101,8 @@
     position: relative;
     flex: 0 0 auto;
     display: flex;
+    /* 指令模式时顶上多一行（.mix-instruct-strip 占满整行），其余照旧一行 */
+    flex-wrap: wrap;
     align-items: flex-end;
     gap: 8px;
     padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px));
@@ -3021,7 +3038,8 @@
     z-index: 0;
     background-size: cover;
     background-position: center 20%;
-    border-radius: 20px 20px 0 0;
+    /* 跟着弹层自己的圆角走：美化把弹层改成别的圆角时，封面也不会在两个顶角漏出底色 */
+    border-radius: inherit;
     overflow: hidden;
 }
 
@@ -3610,13 +3628,6 @@
     color: var(--mix-faint);
 }
 
-.mix-shortcut-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 10px;
-}
-
 .mix-shortcut-chip {
     display: inline-flex;
     align-items: center;
@@ -3680,6 +3691,235 @@
 @keyframes mixShortcutPopIn {
     from { opacity: 0; transform: translateY(6px); }
     to { opacity: 1; transform: translateY(0); }
+}
+
+/* ── 系统指令 ──
+   对局里的指令卡：虚线框，和正文、气泡都分得开；长按照样出菜单 */
+.mix-instruct-turn {
+    margin: 2px 0 16px;
+}
+
+.mix-instruct-card {
+    padding: 9px 12px 10px;
+    border: 1px dashed rgba(141, 123, 245, 0.45);
+    border-radius: 12px;
+    background: rgba(141, 123, 245, 0.07);
+    font-size: 12.5px;
+    line-height: 1.6;
+    color: var(--mix-dim);
+    white-space: pre-wrap;
+    word-break: break-word;
+    transition: background 0.15s;
+}
+
+.mix-instruct-card[data-pressed="true"] {
+    background: rgba(141, 123, 245, 0.16);
+}
+
+.mix-instruct-card-title {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-bottom: 2px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--mix-violet);
+}
+
+/* 指令模式：输入栏顶上一行（标题 · 存好的几条 · ×），输入框换成紫框 */
+.mix-instruct-strip {
+    flex: 0 0 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.mix-instruct-strip-title {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--mix-violet);
+}
+
+.mix-instruct-strip-chips {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.mix-instruct-strip-chips::-webkit-scrollbar {
+    display: none;
+}
+
+.mix-instruct-strip-chips .mix-shortcut-chip {
+    flex: 0 0 auto;
+    height: 26px;
+    max-width: 180px;
+    padding: 0 10px;
+}
+
+.mix-instruct-strip-empty {
+    font-size: 11.5px;
+    color: var(--mix-faint);
+    white-space: nowrap;
+}
+
+.mix-instruct-strip-close {
+    flex: 0 0 auto;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--mix-dim);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.mix-game-inputbar[data-instruct="true"] .mix-game-input {
+    border-color: rgba(141, 123, 245, 0.6);
+    background: rgba(141, 123, 245, 0.08);
+}
+
+/* 修改方案的快捷指令：一行一条（这局的 ⚡ 在前，存好的系统指令在后），点整行就发 */
+.mix-shortcut-rows {
+    margin-top: 10px;
+    border-top: 1px solid var(--mix-line);
+}
+
+.mix-shortcut-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 40px;
+    padding: 9px 2px;
+    border: none;
+    border-bottom: 1px solid var(--mix-line);
+    background: transparent;
+    color: var(--mix-text);
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 1.5;
+    text-align: left;
+    cursor: pointer;
+}
+
+.mix-shortcut-row svg {
+    flex: 0 0 auto;
+    color: var(--mix-violet);
+}
+
+.mix-shortcut-row > span,
+.mix-instruct-row-send > span {
+    flex: 1;
+    min-width: 0;
+    /* 长指令最多露两行，后面省略 */
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-word;
+}
+
+.mix-shortcut-row:active:not(:disabled) {
+    background: rgba(255, 255, 255, 0.04);
+}
+
+.mix-shortcut-row:disabled,
+.mix-instruct-row[data-disabled="true"] {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.mix-instruct-row {
+    padding: 0 0 0 2px;
+    cursor: default;
+}
+
+.mix-instruct-row-send {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 9px 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.mix-instruct-row-del {
+    flex: 0 0 auto;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--mix-faint);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+/* × 跟着按钮的淡色走，不跟行里的紫色图标 */
+.mix-instruct-row-del svg {
+    color: inherit;
+}
+
+.mix-instruct-add {
+    display: flex;
+    align-items: flex-end;
+    gap: 6px;
+    margin-top: 10px;
+}
+
+.mix-instruct-add-input {
+    flex: 1;
+    min-width: 0;
+    /* 一行起，跟着字长高（高度由脚本按内容算），最多五六行再在框里滚 */
+    max-height: 120px;
+    padding: 7px 10px;
+    border: 1px solid var(--mix-line);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--mix-text);
+    font-family: inherit;
+    font-size: 12.5px;
+    line-height: 1.5;
+    resize: none;
+    outline: none;
+}
+
+.mix-instruct-add-input:focus {
+    border-color: rgba(141, 123, 245, 0.5);
+}
+
+.mix-instruct-add .mix-dock-chip {
+    flex: 0 0 auto;
+    padding: 6px 12px;
+}
+
+.mix-instruct-add .mix-dock-chip:disabled {
+    opacity: 0.4;
+    cursor: default;
 }
 
 .mix-shortcut-empty {

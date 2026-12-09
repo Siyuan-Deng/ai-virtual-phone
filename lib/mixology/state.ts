@@ -158,10 +158,12 @@ const MIX_KEYWORD_MAX_LOOKBACK = 10;
 /** 从对局取出判定现场（下标 0 是最近的一轮） */
 export function buildMixConditionContext(session: MixSession): MixConditionContext {
     const last = session.turns[session.turns.length - 1];
+    // 系统指令不是剧情：不算轮数，「提到……」也不看它
+    const story = session.turns.filter((t) => t.role !== "system");
     return {
-        turnCount: session.turns.length,
+        turnCount: story.length,
         state: session.state ?? {},
-        recentTexts: session.turns.slice(-MIX_KEYWORD_MAX_LOOKBACK).reverse().map((t) => t.text),
+        recentTexts: story.slice(-MIX_KEYWORD_MAX_LOOKBACK).reverse().map((t) => t.text),
         shortcut: last?.role === "user" ? last.shortcut?.trim() || undefined : undefined,
     };
 }

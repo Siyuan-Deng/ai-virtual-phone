@@ -687,7 +687,7 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
             <Field label={isCharacter ? "角色名" : "名称"} hint="必填">
                 <input className="mix-input" value={name} onChange={(e) => setName(e.target.value)} placeholder={isCharacter ? "角色叫什么，就是提示词里的 {{char}}" : `给这件${MIX_KIND_LABELS[kind]}起个名，方便自己在吧台认出来`} />
             </Field>
-            <Field label="一句话介绍">
+            <Field label="简介">
                 <input className="mix-input" value={hook} onChange={(e) => setHook(e.target.value)} placeholder="一句话说清它的特点，会显示在卡片上" />
             </Field>
             <Field label="标签" hint={`最多 ${MIX_TAG_MAX} 个`}>
@@ -1299,7 +1299,7 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel }: EditorPro
             {identityOverwrite ? inOverlay(
                 <MixConfirm
                     title={`用「${identityOverwrite.name || "未命名"}」覆盖？`}
-                    body="现在填的名称、一句话介绍、你的名字、用户人设和头像会换成这份 user 人设的内容；标签不动。"
+                    body="现在填的名称、简介、你的名字、用户人设和头像会换成这份 user 人设的内容；标签不动。"
                     confirmText="覆盖"
                     onConfirm={() => { void applyIdentity(identityOverwrite); }}
                     onCancel={() => setIdentityOverwrite(null)}
