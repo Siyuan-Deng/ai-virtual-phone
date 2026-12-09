@@ -35,3 +35,31 @@ export function saveMixAppCss(css: string): string {
     window.dispatchEvent(new CustomEvent(MIX_APP_CSS_EVENT, { detail: trimmed }));
     return trimmed;
 }
+
+// ── 酒材 / 配方页开关 ──
+// 这两页是联机分享广场（走官网的特调库 + 联机账号），自部署单机版接不上，
+// 所以默认关着：底部导航不出这两页，分享、创作者资料、评论这些入口一起收起。
+const HALL_ENABLED_KEY = "mixology-hall-enabled";
+registerKvMigration(HALL_ENABLED_KEY);
+/** 开关变了广播一下，App 壳层跟着收起 / 放出那两页 */
+export const MIX_HALL_ENABLED_EVENT = "mixology-hall-enabled-change";
+
+export function loadMixHallEnabled(): boolean {
+    if (typeof window === "undefined") return false;
+    try {
+        return kvGet(HALL_ENABLED_KEY) === "1";
+    } catch {
+        return false;
+    }
+}
+
+export function saveMixHallEnabled(enabled: boolean): void {
+    if (typeof window === "undefined") return;
+    try {
+        if (enabled) kvSet(HALL_ENABLED_KEY, "1");
+        else kvRemove(HALL_ENABLED_KEY);
+    } catch {
+        // 写不进去就只在本次打开期间生效
+    }
+    window.dispatchEvent(new CustomEvent(MIX_HALL_ENABLED_EVENT, { detail: enabled }));
+}

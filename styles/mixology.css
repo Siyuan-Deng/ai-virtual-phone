@@ -3708,7 +3708,21 @@
     margin-top: 12px;
 }
 
-/* 界面 CSS 编辑面板 */
+/* 界面外观面板 */
+/* 酒材和配方页开关：和「本局 API」同一种行，只是整行不可点，开关在最右 */
+.mix-app-hall-row {
+    margin: 0;
+    cursor: default;
+}
+
+.mix-app-hall-row:active {
+    background: rgba(255, 255, 255, 0.04);
+}
+
+.mix-app-hall-row .mix-switch {
+    margin-left: auto;
+}
+
 .mix-app-css-sides {
     margin: 10px 0 8px;
 }
