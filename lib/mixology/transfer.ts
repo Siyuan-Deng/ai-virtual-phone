@@ -14,6 +14,7 @@ import {
 } from "./types";
 import { getMixMaterial, isMixBuiltinId, loadMixRecipes, MIX_CABINET_UPDATED_EVENT, saveMixMaterial, saveMixRecipe, withKeptMixCover } from "./storage";
 import { normalizeMixCardProfile } from "./card-freeform";
+import { stripMixWorldbookLink } from "./library-import";
 
 const FILE_MARK = "float-mixology-material";
 const FILE_VERSION = 1;
@@ -190,7 +191,7 @@ async function buildCardImage(card: MixMaterial): Promise<Uint8Array> {
  * 与应用市场、主题包、正则组这些导出保持同一种行为。
  */
 export async function exportMixMaterialPng(material: MixMaterial): Promise<void> {
-    const payload: MixTransferFile = { mark: FILE_MARK, version: FILE_VERSION, material };
+    const payload: MixTransferFile = { mark: FILE_MARK, version: FILE_VERSION, material: stripMixWorldbookLink(material) };
     const base64 = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
     const png = insertPngTextChunk(await buildCardImage(material), PNG_KEYWORD, base64);
     const blob = new Blob([png.buffer as ArrayBuffer], { type: "image/png" });
@@ -199,7 +200,7 @@ export async function exportMixMaterialPng(material: MixMaterial): Promise<void>
 
 /** 导出一件材料为 .json 文件（同上：iOS 走系统分享） */
 export async function exportMixMaterial(material: MixMaterial): Promise<void> {
-    const payload: MixTransferFile = { mark: FILE_MARK, version: FILE_VERSION, material };
+    const payload: MixTransferFile = { mark: FILE_MARK, version: FILE_VERSION, material: stripMixWorldbookLink(material) };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     await downloadFile(blob, `${safeFileName(material.name)}.json`);
 }
@@ -306,7 +307,7 @@ export function parseMixMaterialsFromJson(text: string): MixMaterial[] {
             } as MixCharacterCard));
             continue;
         }
-        materials.push({
+        materials.push(stripMixWorldbookLink({
             ...(record as unknown as MixMaterial),
             id: createMixId("mixmat"),
             publishedId: undefined,
@@ -315,7 +316,7 @@ export function parseMixMaterialsFromJson(text: string): MixMaterial[] {
             name,
             createdAt: now,
             updatedAt: now,
-        } as MixMaterial);
+        } as MixMaterial));
     }
 
     if (materials.length === 0) {
@@ -357,7 +358,7 @@ export async function exportMixRecipeFile(recipe: MixRecipe): Promise<void> {
         .map((id) => getMixMaterial(id))
         .filter((m): m is MixMaterial => Boolean(m) && !isMixBuiltinId(m!.id))
         // 云端关联是导出者自己的，不随文件走；imported 由导入端按来源重新打
-        .map(({ publishedId: _p, publishedAt: _a, imported: _i, ...rest }) => rest as MixMaterial);
+        .map(({ publishedId: _p, publishedAt: _a, imported: _i, ...rest }) => stripMixWorldbookLink(rest as MixMaterial));
     const { publishedId: _p, publishedAt: _a, imported: _i, ...cleanRecipe } = recipe;
     const payload: MixRecipeTransferFile = { mark: RECIPE_FILE_MARK, version: FILE_VERSION, recipe: cleanRecipe as MixRecipe, materials };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });

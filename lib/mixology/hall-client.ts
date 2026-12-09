@@ -6,13 +6,15 @@
 import { loadMixProfile } from "./storage";
 import type { MixCondition, MixMaterial, MixMaterialKind } from "./types";
 import { captureMixMatThumb } from "./mat-thumb";
+import { stripMixWorldbookLink } from "./library-import";
 
 function stripLocalOnly(material: MixMaterial): MixMaterial {
     const { publishedId: _publishedId, publishedAt: _publishedAt, ...rest } = material;
     // 只有角色卡收封面：小票/装饰/尾调早改成渲染缩样当海报了，
     // 老材料身上残留的 cover 字段不跟着上架（不清这里的话删掉重传都还带着旧图）
     if (material.kind !== "character") delete (rest as { cover?: string }).cover;
-    return rest as MixMaterial;
+    // 跟着世界书更新的关联只对本机的世界书有意义：上架的是现在拼好的正文
+    return stripMixWorldbookLink(rest as MixMaterial);
 }
 
 /**

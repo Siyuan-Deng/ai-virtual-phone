@@ -4,6 +4,8 @@
 // 在酒材页作为官方条目展示，吧台槽位选择时与酒柜材料并排可选。
 
 import { kvGet, kvSet, registerKvMigration } from "../kv-db";
+import { loadWorldBooks } from "../settings-storage";
+import { hasMixWorldbookLink, withLiveWorldbook } from "./library-import";
 import type {
     MixConnector,
     MixMaterial,
@@ -165,7 +167,11 @@ export function loadMixCabinet(): MixMaterial[] {
     // 迁移：老版本把出厂件种进了酒柜——现在出厂件工厂直读、酒材页展示，从柜里剔掉
     const next = list.filter((m) => !isMixBuiltinId(m.id));
     if (next.length !== list.length) writeJson(CABINET_KEY, next);
-    return next;
+    // 跟着世界书更新的材料：读的时候按世界书里那几条现拼（对局、编辑、导出都从这里拿）。
+    // 下次任何一件材料落库时，现拼的这份也就成了存着的那份——世界书删了还有它兜底
+    if (!next.some(hasMixWorldbookLink)) return next;
+    const books = loadWorldBooks();
+    return next.map((m) => withLiveWorldbook(m, books));
 }
 
 export function listMixMaterials(kind: MixMaterialKind): MixMaterial[] {

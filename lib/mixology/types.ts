@@ -245,10 +245,25 @@ export const MIX_SECTION_TITLE_DEFAULTS: Record<MixSectionTitleKey, string> = {
     checklist: "输出格式检查",
 };
 
+/**
+ * 跟着世界书更新的关联：从设置里某本世界书挑的几条条目。
+ * 有它时正文（小票是输出契约）每次读酒柜都按世界书里这几条现拼（lib/mixology/library-import）；
+ * 书删了或条目一条都找不到，就用存着的那份正文。只在本机有意义：上架、导出都剥掉。
+ */
+export type MixWorldbookLink = {
+    bookId: string;
+    /** 挑的时候那本书的名字：书被删了也能告诉玩家原来连的是哪本 */
+    bookName: string;
+    /** 挑中的条目 uid；拼的时候按世界书里的顺序 */
+    entryUids: string[];
+};
+
 /** 纯文本类材料：序言 / 基底 / 风味 / 杯型 / 苦精 */
 export type MixTextMaterial = MixMaterialMeta & {
     kind: "preface" | "base" | "flavor" | "glass" | "strength" | "checklist";
     content: string;
+    /** 跟着世界书更新（基底 / 风味 / 杯型 / 苦精） */
+    worldbookLink?: MixWorldbookLink;
     /** 仅序言使用：自定义各分段标题（可用 {{char}}/{{user}} 宏），让整份提示词
      *  的措辞跟上序言定下的基调。缺省/留空的键用默认标题；交叉引用（如输出
      *  格式检查里提到的段名）会跟着换。 */
@@ -279,6 +294,8 @@ export type MixTicketMaterial = MixMaterialMeta & {
     kind: "ticket";
     /** 告诉 AI 每轮在 [小票] 壳内输出什么 */
     contract: string;
+    /** 输出契约跟着世界书更新 */
+    worldbookLink?: MixWorldbookLink;
     /** 完整 HTML（可含 JS），数据经 window.TICKET_RAW / {{RAW}} 注入 */
     renderHtml: string;
     /** 编辑器预览用示例数据 */
@@ -331,6 +348,8 @@ export type MixFilterRule = {
      * context = 进上下文：回复拆完块后清洗一遍再入库，历史发回模型的是洗过的，只对新回复生效。
      */
     mode: "display" | "context";
+    /** g 以外要带的标志（i / s / m / u），从 Float 正则导入时带过来；没有就只用 g */
+    flags?: string;
 };
 
 /** 滤网：对 AI 正文做正则清洗（拆完状态栏/小剧场块之后才执行，不碰块数据，不进提示词） */
