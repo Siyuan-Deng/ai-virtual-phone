@@ -10,6 +10,7 @@ import type {
     InstalledChatPlugin,
 } from "./chat-plugin-types";
 import { CHAT_PLUGIN_API_VERSION } from "./chat-plugin-types";
+import { DAY_SET_ID, activeLookSet, getNightBinding, listLookSets, nightSlotKeys, setNightBinding } from "./night-mode";
 
 const PLUGINS_KEY = "chat_plugins_v3";
 const VARS_KEY = "chat_plugin_vars_v2";
@@ -128,8 +129,15 @@ export function uninstallChatPlugin(id: string): void {
     kvRemove(DATA_PREFIX + id);
     const fragments = readJson<Record<string, Record<string, string>>>(FRAGMENTS_KEY, {});
     if (fragments[id]) { delete fragments[id]; writeJson(FRAGMENTS_KEY, fragments); }
+    // 各套搭配里给它单独设的开关也去掉
+    forEachLookMap((setId, map) => {
+        if (!(id in map)) return;
+        delete map[id];
+        saveChatPluginLookMap(setId, map);
+    });
 }
 
+/** 日间那份开关（enabled 本身） */
 export function setChatPluginEnabled(id: string, enabled: boolean): void {
     const plugins = loadChatPlugins();
     const target = plugins.find(p => p.manifest.id === id);
@@ -137,6 +145,81 @@ export function setChatPluginEnabled(id: string, enabled: boolean): void {
         target.enabled = enabled;
         saveChatPlugins(plugins);
     }
+}
+
+// ── 搭配（外观里的日间 / 夜间 / 自己建的）各套的开关 ──────
+// 日间就是 enabled 那一份。别的每套只记单独开关过的插件（night-mode 里 chatPlugins 那一格，
+// { 插件 id: 开不开 }），没记的跟随日间。运行时起停、提示词片段都按现在用的那套算。
+
+/** 这套搭配单独开关过的插件；日间、没设过都是 {} */
+export function loadChatPluginLookMap(setId: string): Record<string, boolean> {
+    if (setId === DAY_SET_ID) return {};
+    const binding = getNightBinding(nightSlotKeys.chatPlugins, setId);
+    if (binding?.kind !== "own") return {};
+    try {
+        const parsed = JSON.parse(binding.value) as unknown;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+        const map: Record<string, boolean> = {};
+        for (const [id, on] of Object.entries(parsed as Record<string, unknown>)) {
+            if (typeof on === "boolean") map[id] = on;
+        }
+        return map;
+    } catch {
+        return {};
+    }
+}
+
+function saveChatPluginLookMap(setId: string, map: Record<string, boolean>): void {
+    if (setId === DAY_SET_ID) return;
+    setNightBinding(
+        nightSlotKeys.chatPlugins,
+        Object.keys(map).length > 0 ? { kind: "own", value: JSON.stringify(map) } : null,
+        setId,
+    );
+}
+
+function forEachLookMap(fn: (setId: string, map: Record<string, boolean>) => void): void {
+    for (const set of listLookSets()) {
+        if (set.id === DAY_SET_ID) continue;
+        fn(set.id, loadChatPluginLookMap(set.id));
+    }
+}
+
+/** 这个插件在这套搭配里开不开（没单独设就跟日间） */
+export function chatPluginEnabledIn(plugin: InstalledChatPlugin, setId: string): boolean {
+    if (setId === DAY_SET_ID) return plugin.enabled;
+    return loadChatPluginLookMap(setId)[plugin.manifest.id] ?? plugin.enabled;
+}
+
+/** 现在用的那套搭配里开不开：运行时按这个起停 */
+export function isChatPluginOnNow(plugin: InstalledChatPlugin): boolean {
+    return chatPluginEnabledIn(plugin, activeLookSet());
+}
+
+/** 在某套搭配里开 / 关；日间就是改 enabled 本身 */
+export function setChatPluginEnabledIn(id: string, enabled: boolean, setId: string): void {
+    if (setId === DAY_SET_ID) {
+        setChatPluginEnabled(id, enabled);
+        return;
+    }
+    const map = loadChatPluginLookMap(setId);
+    map[id] = enabled;
+    saveChatPluginLookMap(setId, map);
+}
+
+/** 这套搭配的插件开关全部改回跟随日间 */
+export function clearChatPluginLookMap(setId: string): void {
+    saveChatPluginLookMap(setId, {});
+}
+
+/** 连续出错被自动关掉：日间关掉，哪套搭配里单独开着的也改回跟随日间（也就是关） */
+export function disableChatPluginEverywhere(id: string): void {
+    setChatPluginEnabled(id, false);
+    forEachLookMap((setId, map) => {
+        if (map[id] !== true) return;
+        delete map[id];
+        saveChatPluginLookMap(setId, map);
+    });
 }
 
 export function updateChatPluginSettings(id: string, settings: Record<string, unknown>): void {
@@ -208,7 +291,7 @@ export function setChatPluginPromptFragment(pluginId: string, text: string, sess
 
 /** 聚合启用插件在该会话生效的持久片段（prompt.system transform 的 hint 初值） */
 export function buildChatPluginPromptFragments(sessionId?: string): string {
-    const enabledIds = new Set(loadChatPlugins().filter(p => p.enabled).map(p => p.manifest.id));
+    const enabledIds = new Set(loadChatPlugins().filter(isChatPluginOnNow).map(p => p.manifest.id));
     if (enabledIds.size === 0) return "";
     const store = readJson<Record<string, Record<string, string>>>(FRAGMENTS_KEY, {});
     const blocks: string[] = [];
