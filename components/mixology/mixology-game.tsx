@@ -80,17 +80,19 @@ function renderThinkText(text: string): ReactNode[] {
 /**
  * 思维链折叠条：默认收着，点开看全文。标签文字由美化决定——在 .mix-game 上写
  * --mix-think-label: "……"，没写就是「思维链」。live = 模型还在想（流式途中）。
+ * 每条回复（开场白除外）都画一颗；这轮没有思维链的标 data-empty，默认样式藏掉，
+ * 美化想让它一直在，写 .mix-think[data-empty] { display: block; } 就行，点开是空的
  */
 function ThinkFold({ text, live }: { text: string; live?: boolean }) {
     return (
-        <details className="mix-think" data-live={live ? "true" : undefined}>
+        <details className="mix-think" data-live={live ? "true" : undefined} data-empty={text ? undefined : "true"}>
             <summary aria-label="思维链"><span className="mix-think-label" /></summary>
-            {text ? <div className="mix-think-body">{renderThinkText(text)}</div> : null}
+            <div className="mix-think-body">{text ? renderThinkText(text) : null}</div>
         </details>
     );
 }
 
-function AssistantTurn({ turn, ticketFrames, encoreFrames, filterRules, state, dialogue }: { turn: MixTurn; ticketFrames: TurnFrame[]; encoreFrames: TurnFrame[]; filterRules?: MixFilterRule[]; state?: MixState; dialogue?: MixProseDialogue }) {
+function AssistantTurn({ turn, ticketFrames, encoreFrames, filterRules, state, dialogue, opening }: { turn: MixTurn; ticketFrames: TurnFrame[]; encoreFrames: TurnFrame[]; filterRules?: MixFilterRule[]; state?: MixState; dialogue?: MixProseDialogue; opening?: boolean }) {
     // 展示顺序：状态栏在正文前、小剧场在正文后（与模型的输出顺序一致，无需重排）；
     // 一轮多块时依次上下排开，各块各自的皮各渲染各的
     // 滤网「仅显示」模式在这里生效：存储不动，渲染前替换，历史消息也即时生效
@@ -101,7 +103,7 @@ function AssistantTurn({ turn, ticketFrames, encoreFrames, filterRules, state, d
     const shownText = hasSummary ? stripMixSummary(filtered) : filtered;
     return (
         <>
-            {turn.think ? <ThinkFold text={turn.think} /> : null}
+            {turn.think || !opening ? <ThinkFold text={turn.think ?? ""} /> : null}
             {ticketFrames.map((frame) => (
                 <div className="mix-ticket-wrap" key={frame.key}>
                     <MixTicketFrame html={frame.html} raw={frame.raw} state={state} />
@@ -1594,7 +1596,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                         </div>
                     ) : (
                         <div className="mix-assistant-turn" key={turn.id} data-turn={turn.id} data-turn-id={turn.id} data-pressed={pressed} {...pressHandlers(turn.id)}>
-                            <AssistantTurn turn={turn} ticketFrames={turnTicketFrames(turn)} encoreFrames={turnEncoreFrames(turn)} filterRules={assets.filterRules} state={turn.state} dialogue={dialogueFor(turn.id)} />
+                            <AssistantTurn turn={turn} ticketFrames={turnTicketFrames(turn)} encoreFrames={turnEncoreFrames(turn)} filterRules={assets.filterRules} state={turn.state} dialogue={dialogueFor(turn.id)} opening={idx === 0} />
                             {/* 信任模式机括的坑位：prose 拿这一轮的正文容器本身，turn 在正文下方给一块 */}
                             {trustedBase ? trustedMechanisms.map((material) => {
                                 const shownText = applyMixFilterRules(turn.text, assets.filterRules, "display");
@@ -1626,7 +1628,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                     if (!thinking && !shown) return dots;
                     return (
                         <div className="mix-live-turn">
-                            {thinking ? <ThinkFold text={thinking} live={!shown} /> : null}
+                            <ThinkFold text={thinking} live={!shown} />
                             {shown ? <MixProseView text={shown} streaming /> : dots}
                         </div>
                     );
@@ -1770,7 +1772,11 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                     menuToggleClassName="mix-round-jump-menu-toggle"
                 />
             ) : null}
-            <div className="mix-game-inputbar" data-instruct={instructionMode ? "true" : undefined}>
+            <div
+                className="mix-game-inputbar"
+                data-instruct={instructionMode ? "true" : undefined}
+                data-idle={shortcutKeyShown ? "true" : undefined}
+            >
                 {/* 指令模式：输入栏顶上一行——「系统指令」、存好的几条（点了接进框里）、× 切回 */}
                 {instructionMode ? (
                     <div className="mix-instruct-strip">
@@ -1828,7 +1834,9 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                         {layout.icon || "◈"}
                     </button>
                 ))}
-                {shortcutKeyShown ? (
+                {/* 闪电键和发送键两颗都在：默认样式按输入栏的 data-idle 只露一颗（空着露闪电、打字露发送）；
+                    美化想让发送键常驻、把闪电挪到别处（比如画成宝箱），反过来写这两条就行 */}
+                {!instructionMode ? (
                     <button
                         type="button"
                         ref={shortcutKeyRef}
@@ -1841,22 +1849,26 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                     >
                         <Zap size={16} />
                     </button>
-                ) : (
-                    <button type="button" className="mix-send-btn" onClick={handleSend} disabled={busy || !input.trim()} aria-label="发送">
-                        <Send size={16} />
-                    </button>
-                )}
+                ) : null}
+                <button type="button" className="mix-send-btn" onClick={handleSend} disabled={busy || !input.trim()} aria-label="发送">
+                    <Send size={16} />
+                </button>
                 {shortcutPopOpen ? (
                     <div className="mix-shortcut-pop" ref={shortcutPopRef} role="menu">
-                        <button type="button" role="menuitem" className="mix-shortcut-chip" onClick={enterInstructionMode}>
+                        <button type="button" role="menuitem" className="mix-shortcut-chip" data-kind="instruction" onClick={enterInstructionMode}>
                             <SquareTerminal size={13} />
                             <span>系统指令…</span>
                         </button>
-                        {(session.shortcutsPinned ? shortcuts : []).map((label) => (
+                        {/* 快捷指令都画出来，没开「输入栏常驻」的由默认样式藏掉（data-pinned）；
+                            美化要把它们收进自己的入口，可以无视这个开关全部露出来，data-label 能按名字配图标 */}
+                        {shortcuts.map((label) => (
                             <button
                                 type="button"
                                 role="menuitem"
                                 className="mix-shortcut-chip"
+                                data-kind="shortcut"
+                                data-label={label}
+                                data-pinned={session.shortcutsPinned ? "true" : undefined}
                                 key={label}
                                 onClick={() => { setShortcutPopOpen(false); sendShortcut(label); }}
                             >
