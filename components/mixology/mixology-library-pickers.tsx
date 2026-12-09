@@ -97,7 +97,7 @@ export function MixWorldbookPicker({
     if (!book) {
         return (
             <SheetShell title="从世界书导入" onClose={onClose}>
-                <div className="mix-struct-note">先挑一本世界书，再勾要用的条目。可以选跟着世界书更新，也可以只复制一份。</div>
+                <div className="mix-struct-note">先挑一本世界书，再勾要用的条目。可以选跟着世界书更新，也可以只复制一份。外面停用的条目挑进来照样会用。</div>
                 {books.length === 0 ? (
                     <div className="mix-empty">设置里还没有世界书。</div>
                 ) : (
@@ -184,7 +184,7 @@ export function MixWorldbookPicker({
                                 <span className="mix-identity-text mix-lib-grow">
                                     <b>
                                         {mixWorldbookEntryTitle(entry)}
-                                        {entry.disable ? <i className="mix-lib-tag">已停用</i> : null}
+                                        {entry.disable ? <i className="mix-lib-tag">外面已停用</i> : null}
                                     </b>
                                     <small>{snippet(entry.content) || "（没有内容）"}</small>
                                 </span>
@@ -208,7 +208,7 @@ export function MixRegexPicker({ onImport, onClose }: { onImport: (pick: MixRege
     if (!group) {
         return (
             <SheetShell title="从正则导入" onClose={onClose}>
-                <div className="mix-struct-note">先挑一组正则，再勾要用的条目。复制过来就是这个滤网自己的，原来的正则再改也不会跟着变。</div>
+                <div className="mix-struct-note">先挑一组正则，再勾要用的条目。复制过来就是这个滤网自己的，原来的正则再改也不会跟着变。外面停用的条目挑进来照样生效。</div>
                 {groups.length === 0 ? (
                     <div className="mix-empty">设置里还没有正则。</div>
                 ) : (
@@ -266,7 +266,7 @@ export function MixRegexPicker({ onImport, onClose }: { onImport: (pick: MixRege
                                 <span className="mix-identity-text mix-lib-grow">
                                     <b>
                                         {rule.scriptName?.trim() || "未命名条目"}
-                                        {rule.disabled ? <i className="mix-lib-tag">已停用</i> : null}
+                                        {rule.disabled ? <i className="mix-lib-tag">外面已停用</i> : null}
                                     </b>
                                     <small className="mix-lib-code">{snippet(rule.findRegex, 60) || "（查找是空的）"}</small>
                                     <span className="mix-lib-tags">

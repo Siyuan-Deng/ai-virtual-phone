@@ -3366,6 +3366,64 @@
     font-weight: 600;
 }
 
+/* 修改方案第二行：这一局自己的背景图（整行点了选图，传过的右边多个「恢复」） */
+.mix-bg-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: -4px 0 12px;
+}
+
+.mix-bg-row .mix-api-row {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+}
+
+.mix-bg-row .mix-dock-chip {
+    flex: 0 0 auto;
+    padding: 9px 14px;
+}
+
+.mix-bg-row-thumb {
+    flex: 0 0 auto;
+    width: 22px;
+    height: 22px;
+    margin: -3px 0;
+    border-radius: 6px;
+    object-fit: cover;
+}
+
+/* 修改方案标题旁的 ⓘ：说明平时收着，点了才出来 */
+.mix-sheet-title-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.mix-title-info {
+    flex: 0 0 auto;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--mix-faint);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.mix-title-info[data-on="true"] {
+    color: var(--mix-violet);
+}
+
+.mix-recipe-note {
+    margin: 0 0 12px;
+}
+
 .mix-histlimit {
     display: flex;
     align-items: center;

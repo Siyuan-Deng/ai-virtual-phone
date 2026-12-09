@@ -3,7 +3,7 @@
 // 官方出厂件（基底/杯型）不落酒柜：按 id 从出厂工厂直读（人人可用、永远最新），
 // 在酒材页作为官方条目展示，吧台槽位选择时与酒柜材料并排可选。
 
-import { kvGet, kvSet, registerKvMigration } from "../kv-db";
+import { kvGet, kvRemove, kvSet, registerKvMigration } from "../kv-db";
 import { loadWorldBooks } from "../settings-storage";
 import { hasMixWorldbookLink, withLiveWorldbook } from "./library-import";
 import type {
@@ -366,6 +366,22 @@ export function patchMixSessionMeta(id: string, patch: Partial<Pick<MixSession, 
 export function deleteMixSession(id: string): void {
     const list = readJson<MixSession[]>(SESSIONS_KEY, []);
     writeJson(SESSIONS_KEY, list.filter((s) => s.id !== id));
+    kvRemove(MIX_SESSION_BG_PREFIX + id);
+}
+
+/**
+ * 这一局自己上传的背景图（dataURL）。单独一个键存、不放进对局列表：
+ * 对局列表每轮都整表重写，带着图太沉。没有就用角色卡封面
+ */
+export const MIX_SESSION_BG_PREFIX = "mixology_session_bg_";
+
+export function loadMixSessionBg(id: string): string {
+    return kvGet(MIX_SESSION_BG_PREFIX + id) ?? "";
+}
+
+export function saveMixSessionBg(id: string, dataUrl: string | null): void {
+    if (dataUrl) kvSet(MIX_SESSION_BG_PREFIX + id, dataUrl);
+    else kvRemove(MIX_SESSION_BG_PREFIX + id);
 }
 
 /**

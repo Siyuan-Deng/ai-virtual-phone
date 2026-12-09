@@ -5,10 +5,10 @@
 // 装饰材料的 CSS 以 <style> 注入本画面容器（认 .mix-* 官方语义类）。
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ChevronLeft, ChevronRight, Copy, History, MoreHorizontal, Pencil, Plus, RotateCcw, Send, Sun, WandSparkles, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Copy, History, ImagePlus, Info, MoreHorizontal, Pencil, Plus, RotateCcw, Send, Sun, WandSparkles, X } from "lucide-react";
 import { continueMix, resolveMixApiConfig, editMixTurn, generateMixReply, canReplayMixFrom, limitMixTurns, MIX_STORE_SNAPSHOT_TURNS, mixTurnRawText, recordMixPanelStore, refreshMixOpening, regenerateMixTail, rerollMixReply, rerunMixFilters, runMixEditSync, runMixSessionEnd, setMixTurnSummary, truncateMixAfterTurn } from "@/lib/mixology/engine";
 import { extractMixSummary, listMixSummaryRows, stripMixSummary, stripMixSummaryStreaming } from "@/lib/mixology/summary";
-import { findMixConnector, getMixMaterial, getMixSession, isMixBuiltinId, listMixPickables, MIX_CABINET_UPDATED_EVENT, patchMixSessionMeta, resolveMixRecipeMaterials, saveMixMaterial, saveMixSession } from "@/lib/mixology/storage";
+import { findMixConnector, getMixMaterial, getMixSession, isMixBuiltinId, listMixPickables, loadMixSessionBg, MIX_CABINET_UPDATED_EVENT, patchMixSessionMeta, resolveMixRecipeMaterials, saveMixMaterial, saveMixSession, saveMixSessionBg } from "@/lib/mixology/storage";
 import { loadApiConfigs } from "@/lib/settings-storage";
 import { AppApiPickerDialog } from "@/components/settings/app-api-picker-dialog";
 import { applyMixMacros, MIX_DEFAULT_USER_NAME } from "@/lib/mixology/assembler";
@@ -29,7 +29,7 @@ import { playMixAudio, primeMixAudio, stopMixAudio } from "@/lib/mixology/audio-
 import type { MixProseDialogue } from "./prose-view";
 import { MixSlotEditor } from "./slot-editor";
 import { StoryRoundJump } from "@/components/story/story-round-jump";
-import { MixMaterialEditor } from "./mixology-editor";
+import { MixMaterialEditor, readCoverFile } from "./mixology-editor";
 import { disposeMixSandboxesForMaterial } from "@/lib/mixology/mechanism-runtime";
 
 /** 当前真正挂着的对局：严格模式的重复挂载靠它区分「真退出」与「假卸载」 */
@@ -198,6 +198,12 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
     const [recipeOpen, setRecipeOpen] = useState(false);
     /** 这一局单独用的 API：选了只存在这一局上，不改全局默认 */
     const [apiPickerOpen, setApiPickerOpen] = useState(false);
+    /** 修改方案标题旁的 ⓘ：点开才显示那句说明 */
+    const [recipeNoteOpen, setRecipeNoteOpen] = useState(false);
+    /** 这一局自己上传的背景图：有就盖过角色卡封面，只管这一局 */
+    const [customBg, setCustomBg] = useState(() => loadMixSessionBg(sessionId));
+    useEffect(() => { setCustomBg(loadMixSessionBg(sessionId)); }, [sessionId]);
+    const bgFileRef = useRef<HTMLInputElement | null>(null);
     /** 局内的叠层编辑：排序 / 生效条件 / 移除，和吧台同一套编辑器 */
     const [slotEdit, setSlotEdit] = useState<MixMaterialKind | null>(null);
     const [slotPick, setSlotPick] = useState<MixMaterialKind | null>(null);
@@ -1073,7 +1079,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
         setSession(updated);
     };
     const bgStyle: CSSProperties & Record<string, string> = {
-        ...(assets.cover ? { backgroundImage: `url(${assets.cover})` } : {}),
+        ...(customBg || assets.cover ? { backgroundImage: `url(${customBg || assets.cover})` } : {}),
         "--mix-bg-mask": String(Math.max(0, 1 - bgTune.mask / 100)),
         // 比默认还浓 = 再盖一层背景色（-40 → 0.4，-100 → 整个盖住，看不到封面）
         "--mix-bg-dim": String(Math.min(1, Math.max(0, -bgTune.mask) / 100)),
@@ -1461,10 +1467,23 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                 <div className="mix-sheet-mask" onClick={() => setRecipeOpen(false)}>
                     <div className="mix-sheet" onClick={(e) => e.stopPropagation()}>
                         <div className="mix-sheet-head">
-                            <div className="mix-sheet-title">修改方案</div>
+                            <div className="mix-sheet-title mix-sheet-title-row">
+                                修改方案
+                                <button
+                                    type="button"
+                                    className="mix-title-info"
+                                    data-on={recipeNoteOpen ? "true" : undefined}
+                                    aria-expanded={recipeNoteOpen}
+                                    aria-label="修改方案说明"
+                                    onClick={() => setRecipeNoteOpen((v) => !v)}
+                                >
+                                    <Info size={15} />
+                                </button>
+                            </div>
                             <button type="button" className="mix-icon-btn" onClick={() => setRecipeOpen(false)} aria-label="关闭"><X size={18} /></button>
                         </div>
                         <div className="mix-sheet-body">
+                            {recipeNoteOpen ? <div className="mix-struct-note mix-recipe-note">只改这一局，下一轮生成时生效，已写出的内容不变；不影响吧台里保存的方案。</div> : null}
                             <button type="button" className="mix-api-row" onClick={() => setApiPickerOpen(true)}>
                                 <span className="mix-api-row-label">本局 API</span>
                                 <span className="mix-api-row-value" data-own={ownApi ? "true" : undefined}>
@@ -1472,7 +1491,39 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                                 </span>
                                 <ChevronRight size={15} />
                             </button>
-                            <div className="mix-struct-note">只改这一局，下一轮生成时生效，已写出的内容不变；不影响吧台里保存的方案。</div>
+                            {/* 这一局的背景图：点整行选图，换掉角色卡封面；自己传过的右边多一个「恢复」 */}
+                            <div className="mix-bg-row">
+                                <button type="button" className="mix-api-row" onClick={() => bgFileRef.current?.click()}>
+                                    <span className="mix-api-row-label">本局背景图</span>
+                                    <span className="mix-api-row-value" data-own={customBg ? "true" : undefined}>
+                                        {customBg ? "自己上传的 · 点换一张" : assets.cover ? "用角色卡封面 · 点上传" : "还没有 · 点上传"}
+                                    </span>
+                                    {customBg ? <img className="mix-bg-row-thumb" src={customBg} alt="" /> : <ImagePlus size={15} />}
+                                </button>
+                                {customBg ? (
+                                    <button
+                                        type="button"
+                                        className="mix-dock-chip"
+                                        onClick={() => { saveMixSessionBg(sessionId, null); setCustomBg(""); onToast("这一局换回角色卡封面了。"); }}
+                                    >
+                                        恢复
+                                    </button>
+                                ) : null}
+                                <input
+                                    ref={bgFileRef}
+                                    type="file"
+                                    accept="image/*"
+                                    hidden
+                                    onChange={(e) => {
+                                        const file = e.target.files?.[0];
+                                        e.target.value = "";
+                                        if (!file) return;
+                                        readCoverFile(file, 1280)
+                                            .then((dataUrl) => { saveMixSessionBg(sessionId, dataUrl); setCustomBg(dataUrl); })
+                                            .catch(() => onToast("图片读取失败，换一张试试。"));
+                                    }}
+                                />
+                            </div>
                             <div className="mix-panel-ops">
                                 {panels.length ? (
                                     <>
