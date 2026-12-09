@@ -5,7 +5,7 @@
 // 装饰材料的 CSS 以 <style> 注入本画面容器（认 .mix-* 官方语义类）。
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight, Copy, History, ImagePlus, Info, MoreHorizontal, Pencil, Plus, RotateCcw, Send, Sun, Trash2, WandSparkles, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Copy, History, ImagePlus, Info, MoreHorizontal, Pencil, Plus, RotateCcw, Send, Sun, Trash2, WandSparkles, X, Zap } from "lucide-react";
 import { continueMix, resolveMixApiConfig, editMixTurn, generateMixReply, canReplayMixFrom, limitMixTurns, MIX_STORE_SNAPSHOT_TURNS, mixTurnRawText, recordMixPanelStore, refreshMixOpening, regenerateMixTail, rerollMixReply, rerunMixFilters, runMixEditSync, runMixSessionEnd, setMixTurnSummary, truncateMixAfterTurn } from "@/lib/mixology/engine";
 import { extractMixSummary, listMixSummaryRows, stripMixSummary, stripMixSummaryStreaming } from "@/lib/mixology/summary";
 import { findMixConnector, getMixMaterial, getMixSession, isMixBuiltinId, listMixPickables, loadMixSessionBg, MIX_CABINET_UPDATED_EVENT, patchMixSessionMeta, resolveMixRecipeMaterials, saveMixMaterial, saveMixSession, saveMixSessionBg } from "@/lib/mixology/storage";
@@ -258,6 +258,10 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
     }, [Boolean(editing)]);
     const [confirm, setConfirm] = useState<{ type: "rewind" | "edit" | "retell" | "delete"; turnId: string } | { type: "refilter" } | null>(null);
     const [recipeOpen, setRecipeOpen] = useState(false);
+    /** 发送键变成闪电时点开的那串快捷指令 */
+    const [shortcutPopOpen, setShortcutPopOpen] = useState(false);
+    const shortcutPopRef = useRef<HTMLDivElement | null>(null);
+    const shortcutKeyRef = useRef<HTMLButtonElement | null>(null);
     /** 这一局单独用的 API：选了只存在这一局上，不改全局默认 */
     const [apiPickerOpen, setApiPickerOpen] = useState(false);
     /** 长按消息弹出的菜单：哪一条、按在画面上哪一点（相对 .mix-game） */
@@ -382,6 +386,23 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
      * 真糊满屏幕还有「一键收起」的逃生口。
      * 摆放取材料自己写的那份；玩家在这一局里拖动过的，以拖过的为准。
      */
+    /**
+     * 这一局的快捷指令：方案里设了「点快捷指令」条件的材料，按槽位顺序、按钮上的字去重。
+     * 材料从酒柜里删了的不算——点了也没东西进场。
+     */
+    const shortcuts = useMemo(() => {
+        if (!session) return [] as string[];
+        const { entries } = resolveMixRecipeMaterials(session.recipe);
+        const labels: string[] = [];
+        for (const kind of MIX_SLOT_ORDER) {
+            for (const { entry } of entries[kind] ?? []) {
+                const label = entry.when?.type === "shortcut" ? entry.when.label.trim() : "";
+                if (label && !labels.includes(label)) labels.push(label);
+            }
+        }
+        return labels;
+    }, [session, cabinetTick]); // eslint-disable-line react-hooks/exhaustive-deps
+
     /** 这一局生效的全部机括（沙盒的与信任模式的都在） */
     const activeMechanisms = useMemo(() => {
         if (!session) return [] as MixMechanismMaterial[];
@@ -820,6 +841,26 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
         : null;
 
 
+    /**
+     * 「输入栏常驻」开着、这局有快捷指令、输入框又空着：发送键换成闪电，点开往上弹出一串；
+     * 一打字就变回发送（弹出的那串也收掉）。
+     */
+    const shortcutKeyShown = Boolean(session?.shortcutsPinned) && shortcuts.length > 0 && !input.trim();
+    useEffect(() => {
+        if (!shortcutKeyShown || busy) setShortcutPopOpen(false);
+    }, [shortcutKeyShown, busy]);
+    useEffect(() => {
+        if (!shortcutPopOpen) return;
+        // 点别处就收：不铺遮罩，点到正文、滚动都照常生效
+        const onDown = (event: PointerEvent) => {
+            const target = event.target as Node;
+            if (shortcutPopRef.current?.contains(target) || shortcutKeyRef.current?.contains(target)) return;
+            setShortcutPopOpen(false);
+        };
+        document.addEventListener("pointerdown", onDown, true);
+        return () => document.removeEventListener("pointerdown", onDown, true);
+    }, [shortcutPopOpen]);
+
     if (!session) {
         return (
             <div className="mix-game">
@@ -876,6 +917,24 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
             busyRef.current = false;
             setBusy(false);
         }
+    };
+
+    /** 点快捷指令：气泡上只有按钮上的字，输入框里打了一半的话留着不动 */
+    const sendShortcut = (label: string) => {
+        if (busyRef.current) return;
+        setRecipeOpen(false);
+        stickRef.current = "bottom";
+        void run((signal, commit, onDelta) => generateMixReply(sessionId, label, signal, commit, onDelta, { shortcut: label }));
+    };
+
+    const setShortcutsPinned = (on: boolean) => {
+        const current = getMixSession(sessionId);
+        if (!current) return;
+        const next: MixSession = { ...current };
+        if (on) next.shortcutsPinned = true;
+        else delete next.shortcutsPinned;
+        saveMixSession(next);
+        setSession(getMixSession(sessionId));
     };
 
     const handleSend = () => {
@@ -1650,9 +1709,40 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                         {layout.icon || "◈"}
                     </button>
                 ))}
-                <button type="button" className="mix-send-btn" onClick={handleSend} disabled={busy || !input.trim()} aria-label="发送">
-                    <Send size={16} />
-                </button>
+                {shortcutKeyShown ? (
+                    <button
+                        type="button"
+                        ref={shortcutKeyRef}
+                        className="mix-send-btn mix-shortcut-key"
+                        data-on={shortcutPopOpen ? "true" : undefined}
+                        onClick={() => setShortcutPopOpen((v) => !v)}
+                        disabled={busy}
+                        aria-label="快捷指令"
+                        aria-expanded={shortcutPopOpen}
+                    >
+                        <Zap size={16} />
+                    </button>
+                ) : (
+                    <button type="button" className="mix-send-btn" onClick={handleSend} disabled={busy || !input.trim()} aria-label="发送">
+                        <Send size={16} />
+                    </button>
+                )}
+                {shortcutPopOpen ? (
+                    <div className="mix-shortcut-pop" ref={shortcutPopRef} role="menu">
+                        {shortcuts.map((label) => (
+                            <button
+                                type="button"
+                                role="menuitem"
+                                className="mix-shortcut-chip"
+                                key={label}
+                                onClick={() => { setShortcutPopOpen(false); sendShortcut(label); }}
+                            >
+                                <Zap size={13} />
+                                <span>{label}</span>
+                            </button>
+                        ))}
+                    </div>
+                ) : null}
             </div>
 
             {apiPickerOpen ? (
@@ -1738,6 +1828,37 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                                             .catch(() => onToast("图片读取失败，换一张试试。"));
                                     }}
                                 />
+                            </div>
+                            {/* 快捷指令：方案里设了「点快捷指令」条件的材料各出一颗，点了就发（气泡只显示按钮上的字）。
+                                「输入栏常驻」开着时输入栏附近也摆一份，关着就只在这里 */}
+                            <div className="mix-shortcut-box">
+                                <div className="mix-shortcut-head">
+                                    <span className="mix-api-row-label">快捷指令</span>
+                                    <span className="mix-shortcut-pin">输入栏常驻</span>
+                                    <button
+                                        type="button"
+                                        role="switch"
+                                        aria-checked={Boolean(session.shortcutsPinned)}
+                                        aria-label="快捷指令常驻在输入栏"
+                                        className="mix-switch"
+                                        data-on={session.shortcutsPinned ? "true" : undefined}
+                                        onClick={() => setShortcutsPinned(!session.shortcutsPinned)}
+                                    >
+                                        <span />
+                                    </button>
+                                </div>
+                                {shortcuts.length ? (
+                                    <div className="mix-shortcut-list">
+                                        {shortcuts.map((label) => (
+                                            <button type="button" className="mix-shortcut-chip" key={label} disabled={busy} onClick={() => sendShortcut(label)}>
+                                                <Zap size={13} />
+                                                <span>{label}</span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <div className="mix-shortcut-empty">还没有：在槽位的「什么时候出现」里选「点快捷指令」</div>
+                                )}
                             </div>
                             <div className="mix-panel-ops">
                                 {panels.length ? (

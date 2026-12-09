@@ -4,7 +4,7 @@
 //
 // 两层弹层：外层是这一格的清单（排序 / 移除 / 再加一件），
 // 点某一件的「什么时候出现」进内层条件编辑。
-// 条件只有五种一句话说得清的形式，不做嵌套、不做表达式——
+// 条件只有六种一句话说得清的形式，不做嵌套、不做表达式——
 // 真要写逻辑那是另一回事，不该在这里开口子。
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
@@ -31,13 +31,13 @@ const COMPARE_OPS: { value: MixCompareOp; label: string }[] = [
     { value: "!=", label: "不等于" },
 ];
 
-type ConditionForm = "always" | "turn" | "var" | "keyword" | "chance";
+type ConditionForm = "always" | "turn" | "var" | "keyword" | "chance" | "shortcut";
 
 function formOf(when: MixCondition | undefined): ConditionForm {
     return when?.type ?? "always";
 }
 
-/** 条件编辑：五选一，每种就一行填空 */
+/** 条件编辑：六选一，每种就一行填空 */
 function ConditionSheet({
     kind,
     materialName,
@@ -61,6 +61,7 @@ function ConditionSheet({
     const [words, setWords] = useState(() => (when?.type === "keyword" ? when.words.join("、") : ""));
     const [within, setWithin] = useState(() => (when?.type === "keyword" ? String(when.within ?? 1) : "1"));
     const [percent, setPercent] = useState(() => (when?.type === "chance" ? String(when.percent) : "30"));
+    const [shortcutLabel, setShortcutLabel] = useState(() => (when?.type === "shortcut" ? when.label : ""));
 
     const commit = () => {
         if (form === "always") { onSave(undefined); return; }
@@ -82,11 +83,19 @@ function ConditionSheet({
             onSave({ type: "keyword", words: list, within: scope > 1 ? scope : undefined });
             return;
         }
+        if (form === "shortcut") {
+            const label = shortcutLabel.trim().slice(0, 20);
+            if (!label) return;
+            onSave({ type: "shortcut", label });
+            return;
+        }
         const p = Math.max(0, Math.min(100, Math.floor(Number(percent) || 0)));
         onSave({ type: "chance", percent: p });
     };
 
-    const canSave = form !== "var" || Boolean(varName.trim() && varValue.trim());
+    const canSave = form === "var" ? Boolean(varName.trim() && varValue.trim())
+        : form === "shortcut" ? Boolean(shortcutLabel.trim())
+        : true;
 
     return (
         <div className="mix-sheet-mask" onClick={onClose}>
@@ -191,6 +200,23 @@ function ConditionSheet({
                                 onChange={(e) => setPercent(e.target.value)}
                             />
                             % 的时候
+                        </span>
+                    </label>
+
+                    {/* 快捷指令：对局里出一颗按钮，点一下气泡只显示这几个字，这件材料只跟着那一轮进场 */}
+                    <label className="mix-cond-opt" data-on={form === "shortcut" ? "true" : undefined}>
+                        <input type="radio" checked={form === "shortcut"} onChange={() => setForm("shortcut")} />
+                        <span>
+                            点快捷指令
+                            <input
+                                className="mix-cond-text"
+                                value={shortcutLabel}
+                                maxLength={20}
+                                placeholder="看看微博"
+                                onFocus={() => setForm("shortcut")}
+                                onChange={(e) => setShortcutLabel(e.target.value)}
+                            />
+                            的时候
                         </span>
                     </label>
 

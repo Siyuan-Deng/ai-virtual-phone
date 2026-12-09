@@ -595,7 +595,7 @@ export function mixToolSaveRecipe(args: Record<string, unknown>): ToolResult {
         if (record?.when !== undefined && !SINGLE_KINDS.includes(kind)) {
             const when = normalizePartCondition(record.when);
             if (!when) {
-                return { name: NAME, success: false, error: `第 ${i + 1} 个槽位的生效条件不合法。支持：{"type":"turn","after":N} / {"type":"var","name":"…","op":">=","value":"…"} / {"type":"keyword","words":["…"],"within":N} / {"type":"chance","percent":N}。` };
+                return { name: NAME, success: false, error: `第 ${i + 1} 个槽位的生效条件不合法。支持：{"type":"turn","after":N} / {"type":"var","name":"…","op":">=","value":"…"} / {"type":"keyword","words":["…"],"within":N} / {"type":"chance","percent":N} / {"type":"shortcut","label":"…"}。` };
             }
             entry.when = when as MixCondition;
         }

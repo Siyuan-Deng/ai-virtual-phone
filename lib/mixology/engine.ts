@@ -687,6 +687,8 @@ export async function generateMixReply(
     signal?: AbortSignal,
     onUserTurn?: () => void,
     onDelta?: MixDeltaHandler,
+    /** shortcut：这句是点快捷指令发的（按钮上的字），条件为「点快捷指令」的材料这一轮才进场 */
+    options?: { shortcut?: string },
 ): Promise<MixReplyResult> {
     const current = getMixSession(sessionId);
     if (!current) throw new ChatEngineError("对局不存在。");
@@ -696,10 +698,12 @@ export async function generateMixReply(
     //（比如把「/掷骰」换成一段带随机数的指令），落库的就是改写后的版本
     const before = await runBeforeSendHooks(current, trimmed);
     const spoken = (before.text ?? trimmed).trim() || trimmed;
+    const shortcut = options?.shortcut?.trim();
     const userTurn: MixTurn = {
         id: createMixId("mixturn"),
         role: "user",
         text: spoken,
+        ...(shortcut ? { shortcut } : {}),
         createdAt: Date.now(),
     };
     const withUser: MixSession = { ...before.session, turns: [...before.session.turns, userTurn] };
