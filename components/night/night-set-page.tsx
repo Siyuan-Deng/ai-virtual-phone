@@ -21,6 +21,7 @@ import { loadMixAppCss, MIX_APP_CSS_SCHEME_TARGET } from "@/lib/mixology/app-css
 import { readThemeProfile } from "@/lib/theme-storage";
 import { CALENDAR_THEMES } from "@/lib/calendar-storage";
 import { kvGet } from "@/lib/kv-db";
+import { loadChatPlugins } from "@/lib/chat-plugin-storage";
 import { splashPoolSummary, useSplashLibrary } from "@/lib/splash-store";
 
 /**
@@ -46,6 +47,8 @@ type SlotRow = {
     dayRegexIds?: string[];
     /** look / theme：去哪里改这套那份（{name} 换成搭配名） */
     where?: string;
+    /** 右边那行小字自己算（这套配了的时候） */
+    valueText?: (binding: NightBinding) => string;
 };
 
 type SlotSection = { title: string; rows: SlotRow[] };
@@ -79,11 +82,26 @@ function parseIds(value: string): string[] {
 /** 一格右边那行小字：这套用的是什么 */
 function slotValueText(row: SlotRow, binding: NightBinding | undefined): string {
     if (!binding) return "跟随日间";
+    if (row.valueText) return row.valueText(binding);
     if (binding.kind === "scheme") return findScheme(binding.schemeId)?.name || "方案已删";
     if (row.kind === "regex") return regexNames(parseIds(binding.value));
     if (row.kind === "bg") return "单独一张";
     if (row.kind === "calendarTheme") return CALENDAR_THEMES.find((theme) => theme.id === binding.value)?.name || "单独一份";
     return "单独一份";
+}
+
+/** 聊天插件那格：这套单独开了几个、关了几个 */
+function pluginLookText(binding: NightBinding): string {
+    if (binding.kind !== "own") return "单独一份";
+    try {
+        const map = JSON.parse(binding.value) as Record<string, unknown>;
+        const values = Object.values(map);
+        const on = values.filter((value) => value === true).length;
+        const off = values.filter((value) => value === false).length;
+        return [on ? `开 ${on}` : "", off ? `关 ${off}` : ""].filter(Boolean).join(" · ") || "跟随日间";
+    } catch {
+        return "单独一份";
+    }
 }
 
 function buildAppSections(): SlotSection[] {
@@ -102,6 +120,14 @@ function buildAppSections(): SlotSection[] {
         { key: nightSlotKeys.mixology, label: "独家特调 CSS", kind: "css", schemeTarget: MIX_APP_CSS_SCHEME_TARGET, dayValue: () => loadMixAppCss() },
         { key: nightSlotKeys.mascot, label: "小卷聊天 CSS", kind: "css", schemeTarget: "chat_session", dayValue: () => loadMascotSettings().chatCustomCSS || "" },
     ];
+    // 装了插件才列：开关在扩展插件页切到这套改，这里只看、清掉
+    if (loadChatPlugins().length > 0) {
+        appRows.push({
+            key: nightSlotKeys.chatPlugins, label: "聊天插件", kind: "look",
+            where: "在聊天 → 主页 → 扩展插件里切到{name}改",
+            valueText: pluginLookText,
+        });
+    }
     return [
         { title: "外观（全局）", rows: themeRows },
         { title: "各 App", rows: appRows },

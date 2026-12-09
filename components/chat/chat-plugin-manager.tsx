@@ -12,13 +12,19 @@ import type { ChatPluginSettingField, InstalledChatPlugin } from "@/lib/chat-plu
 import {
     CHAT_PLUGINS_CHANGED_EVENT,
     CHAT_PLUGIN_ERROR_EVENT,
+    chatPluginEnabledIn,
     clearChatPluginErrors,
+    clearChatPluginLookMap,
+    isChatPluginOnNow,
     loadChatPluginErrors,
+    loadChatPluginLookMap,
     loadChatPlugins,
-    setChatPluginEnabled,
+    setChatPluginEnabledIn,
     uninstallChatPlugin,
     updateChatPluginSettings,
 } from "@/lib/chat-plugin-storage";
+import { DAY_SET_ID, lookSetName, useNightRevision } from "@/lib/night-mode";
+import { NightSideSwitch, useNightSide } from "@/components/ui/night-side-tabs";
 import { installChatPluginFromCode } from "@/lib/chat-plugin-loader";
 import { getChatPluginRuntime, isChatPluginSafeMode, setChatPluginSafeMode } from "@/lib/chat-plugin-runtime";
 import { ChatPluginSlot } from "@/components/chat/chat-plugin-slot";
@@ -48,6 +54,12 @@ export function ChatPluginManager({ onBack }: { onBack: () => void }) {
     const [docCopied, setDocCopied] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [runtimeState, setRuntimeState] = useState<{ started: boolean; activeIds: string[] }>({ started: false, activeIds: [] });
+    // 搭配：在看日间那份还是哪套搭配那份（换了搭配、哪套里开关改了都重画）
+    useNightRevision();
+    const [side, setSide, target, setTarget] = useNightSide();
+    const lookMap = side === "night" ? loadChatPluginLookMap(target) : {};
+    const lookCount = Object.keys(lookMap).length;
+    const lookName = lookSetName(target);
 
     useEffect(() => {
         const sync = () => {
@@ -188,6 +200,25 @@ export function ChatPluginManager({ onBack }: { onBack: () => void }) {
                         {statusText}
                     </span>
 
+                    {/* 和各 CSS 编辑框一样：左边是日间那份开关，右边是某套搭配的；切到那套搭配时插件跟着起停 */}
+                    {plugins.length > 0 && (
+                        <div className="night-side" style={{ margin: "0 4px 14px" }}>
+                            <NightSideSwitch side={side} onChange={setSide} target={target} onTarget={setTarget} />
+                            {side === "night" && (
+                                <div className="night-side-hint">
+                                    {lookCount > 0 ? (
+                                        <>
+                                            现在改的是{lookName}的开关，标着「跟随日间」的跟日间一样。
+                                            <button type="button" className="night-side-copy" onClick={() => clearChatPluginLookMap(target)}>全部跟随日间</button>
+                                        </>
+                                    ) : (
+                                        <>{lookName}现在全部跟随日间。在这里开关就是{lookName}单独设。</>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    )}
+
                     {plugins.length === 0 ? (
                         <div className="menu-group">
                             <div className="ui-empty">
@@ -204,10 +235,14 @@ export function ChatPluginManager({ onBack }: { onBack: () => void }) {
                                 const errorCount = pluginErrors(p.manifest.id);
                                 const hasSettings = (p.manifest.settings?.length ?? 0) > 0;
                                 const settingsOpen = settingsOpenId === p.manifest.id;
-                                const running = p.enabled && !safeMode && runtimeState.activeIds.includes(p.manifest.id);
+                                // 开关显示的是正在看的那一侧（日间 / 某套搭配）；运行状态按现在真正用的那套
+                                const onInSide = side === "day" ? p.enabled : chatPluginEnabledIn(p, target);
+                                const followsDay = side === "night" && !(p.manifest.id in lookMap);
+                                const onNow = isChatPluginOnNow(p);
+                                const running = onNow && !safeMode && runtimeState.activeIds.includes(p.manifest.id);
                                 // 日历增强插件已并进源码，运行时故意不启动它：标「已内置」，不当成故障
                                 const absorbed = isAbsorbedCalendarPlugin(p.manifest);
-                                const notRunning = p.enabled && !safeMode && !running && !absorbed;
+                                const notRunning = onNow && !safeMode && !running && !absorbed;
                                 return (
                                     <div className="menu-group" key={p.manifest.id}>
                                         {/* 头部 */}
@@ -222,6 +257,7 @@ export function ChatPluginManager({ onBack }: { onBack: () => void }) {
                                                     {p.manifest.author && <span style={{ opacity: 0.5, fontWeight: 400, marginLeft: 6 }}>{p.manifest.author}</span>}
                                                     {notRunning && <span style={{ color: "var(--c-danger)", fontWeight: 400, marginLeft: 6 }}>未运行</span>}
                                                     {absorbed && <span style={{ opacity: 0.5, fontWeight: 400, marginLeft: 6 }}>已内置</span>}
+                                                    {followsDay && <span style={{ opacity: 0.5, fontWeight: 400, marginLeft: 6 }}>跟随日间</span>}
                                                 </span>
                                                 {p.manifest.description && <span className="menu-desc">{p.manifest.description}</span>}
                                                 {!!p.manifest.permissions?.length && <span className="menu-desc" style={{ opacity: 0.6 }}>声明用途：{p.manifest.permissions.join("、")}</span>}
@@ -237,7 +273,7 @@ export function ChatPluginManager({ onBack }: { onBack: () => void }) {
                                                         <Settings2 size={17} strokeWidth={1.6} />
                                                     </button>
                                                 )}
-                                                <Toggle checked={p.enabled} onChange={(v: boolean) => setChatPluginEnabled(p.manifest.id, v)} />
+                                                <Toggle checked={onInSide} onChange={(v: boolean) => setChatPluginEnabledIn(p.manifest.id, v, side === "day" ? DAY_SET_ID : target)} />
                                             </div>
                                         </div>
 

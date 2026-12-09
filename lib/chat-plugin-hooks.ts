@@ -10,7 +10,7 @@ import type {
     ChatPluginTransformPoint,
     Disposable,
 } from "./chat-plugin-types";
-import { recordChatPluginLog, setChatPluginEnabled } from "./chat-plugin-storage";
+import { disableChatPluginEverywhere, recordChatPluginLog } from "./chat-plugin-storage";
 
 const TRANSFORM_TIMEOUT_MS = 8000;
 /** 连续失败达到该次数自动禁用插件（成功一次即清零） */
@@ -84,7 +84,7 @@ class ChatPluginHookBus {
                 message: `连续失败 ${AUTO_DISABLE_THRESHOLD} 次，已自动禁用该插件（可在插件管理页重新启用）`,
                 level: "error",
             });
-            setChatPluginEnabled(pluginId, false);
+            disableChatPluginEverywhere(pluginId);
             this.onAutoDisable?.(pluginId);
         }
     }

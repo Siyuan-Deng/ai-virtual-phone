@@ -21,12 +21,14 @@ import { simpleLLMCall } from "./api-helpers";
 import { generateDiaryEntryForCharacter } from "./diary-entry-engine";
 import { loadDiaryEntries, createDiaryEntry, deleteDiaryEntry } from "./diary-entry-storage";
 import { getChatPluginHookBus } from "./chat-plugin-hooks";
+import { NIGHT_MODE_CHANGED_EVENT, NIGHT_SET_CHANGED_EVENT, activeLookSet, nightSlotKeys, tickNightAuto } from "./night-mode";
 import { loadChatPluginModule } from "./chat-plugin-loader";
 import {
     CHAT_PLUGINS_CHANGED_EVENT,
     getChatPluginVar,
     setChatPluginVar,
     unsetChatPluginVar,
+    isChatPluginOnNow,
     loadChatPlugins,
     readChatPluginData,
     writeChatPluginData,
@@ -134,25 +136,38 @@ class ChatPluginRuntime {
         const bus = getChatPluginHookBus();
         bus.onAutoDisable = (pluginId) => { void this.stopPlugin(pluginId); };
 
+        // 按现在该用的那套搭配起插件：自动切换（按时间 / 跟系统）先对一次表，免得先按上次那套起、马上又换
+        if (document.visibilityState === "visible") tickNightAuto();
+        const bootLookSet = activeLookSet();
         for (const installed of loadChatPlugins()) {
-            if (installed.enabled) await this.startPlugin(installed);
+            if (isChatPluginOnNow(installed)) await this.startPlugin(installed);
         }
         kvRemove(BOOT_GUARD_KEY);
         this.finishStart();
+        // 起插件那会儿换了搭配：监听还没挂上，补对一次
+        if (activeLookSet() !== bootLookSet) this.queueApply();
         bus.emitEvent("app.ready", {});
+    }
+
+    private queueApply(): void {
+        this.reloading = this.reloading.then(() => this.applyPluginListChange());
     }
 
     private finishStart(): void {
         this.started = true;
-        window.addEventListener(CHAT_PLUGINS_CHANGED_EVENT, () => {
-            this.reloading = this.reloading.then(() => this.applyPluginListChange());
+        window.addEventListener(CHAT_PLUGINS_CHANGED_EVENT, () => this.queueApply());
+        // 换了一套搭配，或者哪套里的插件开关改了：按现在那套重新起停
+        window.addEventListener(NIGHT_MODE_CHANGED_EVENT, () => this.queueApply());
+        window.addEventListener(NIGHT_SET_CHANGED_EVENT, (event) => {
+            const key = (event as CustomEvent<{ key?: string }>).detail?.key ?? "";
+            if (key === "" || key === nightSlotKeys.chatPlugins) this.queueApply();
         });
     }
 
-    /** 对齐"存储里的启用集合"与"内存里的运行集合"（免刷新启停/覆盖安装/设置变更） */
+    /** 对齐"存储里的启用集合"（按现在用的那套搭配）与"内存里的运行集合"（免刷新启停/覆盖安装/设置变更/换搭配） */
     private async applyPluginListChange(): Promise<void> {
         const installedList = loadChatPlugins();
-        const wanted = new Map(installedList.filter(p => p.enabled).map(p => [p.manifest.id, p]));
+        const wanted = new Map(installedList.filter(isChatPluginOnNow).map(p => [p.manifest.id, p]));
         if (isChatPluginSafeMode()) return;
 
         for (const id of [...this.active.keys()]) {
