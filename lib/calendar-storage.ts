@@ -486,12 +486,13 @@ export function validateScheduleDraft(item: {
   endTime: string;
   location: string;
   title: string;
-}): string | null {
+}, options: { allowOvernight?: boolean } = {}): string | null {
   const start = normalizeTime(item.startTime);
   const end = normalizeTime(item.endTime);
   if (!item.date || !/^\d{4}-\d{2}-\d{2}$/.test(item.date)) return "请选择日期";
   if (!start || !end) return "请输入正确的时间格式";
-  if (start >= end) return "结束时间需要晚于开始时间";
+  // 跨天（结束日期在后面、结束时间不晚于开始时间）由调用方拆成每天一段，这里不拦
+  if (start >= end && !options.allowOvernight) return "结束时间需要晚于开始时间；要跨到第二天，把结束日期改成第二天";
   if (!item.title.trim()) return "请输入事项";
   return null;
 }
