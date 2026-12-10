@@ -311,6 +311,8 @@ export type BindingSlot = {
     voiceConfigId?: string;
     presetId?: string;
     userIdentityId?: string;
+    /** 角色 / 应用层可以绑好几个身份（我一个人演几个人）：按选的顺序，第一个同 userIdentityId；只有一个时不存 */
+    userIdentityIds?: string[];
     worldBookIds?: string[];
     regexIds?: string[];
 };

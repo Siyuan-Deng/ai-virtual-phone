@@ -33,6 +33,8 @@ import {
     loadWorldBooks,
     loadRegexes,
     resolveUserIdentity,
+    resolveUserIdentities,
+    joinUserIdentityNames,
 } from "./settings-storage";
 import { assemblePromptPayload, applyOutputRegex, type LLMMessage, type LLMContentPart } from "./llm-prompt-assembler";
 import { MacroEngine, postProcessTrim } from "./macro-engine";
@@ -1898,7 +1900,10 @@ export async function buildChatPromptMessages(
         ? []
         : (activeSlot.regexIds || []).map(id => allRegexes.find(r => r.id === id)).filter(Boolean) as typeof allRegexes;
 
-    const userIdentity = resolveUserIdentity(character.id, resolvedAppId);
+    // 角色可以绑好几个身份：都进提示词，{{user}} 写成「小满、阿澈」
+    const userIdentities = resolveUserIdentities(character.id, resolvedAppId);
+    const userIdentity = userIdentities[0] ?? null;
+    const userMacroName = joinUserIdentityNames(userIdentities);
     const attachedImages = config.enableImageRecognition === true ? options?.attachedImages : undefined;
     const historyForPrompt: ChatMessage[] = attachedImages?.length
         ? [
@@ -1934,11 +1939,12 @@ export async function buildChatPromptMessages(
         includeNativeToolHistory: usesNativeActions,
         excludeOfflineSessionId: options?.excludeOfflineSessionId,
         promptTimestampOptions,
+        userName: userMacroName,
     });
     const wbActivationContext = options?.extraActivationText?.trim()
         ? [historyActivationContext, options.extraActivationText.trim()].filter(Boolean).join("\n")
         : historyActivationContext;
-    const userThoughtPrefix = new MacroEngine(character.name, userIdentity?.name || "用户").expand(loadUserThoughtPrompts().prefix).trim();
+    const userThoughtPrefix = new MacroEngine(character.name, userMacroName).expand(loadUserThoughtPrompts().prefix).trim();
     const attachUserThought = createUserThoughtRunAttacher(truncatedHistory, userThoughtPrefix);
     const promptHistory = applyVisionImagePromptLimit(
         truncatedHistory.map(msg => ({ ...msg, content: attachUserThought(msg, msg.content) })),
@@ -1992,6 +1998,7 @@ export async function buildChatPromptMessages(
         worldBooks,
         regexes,
         userIdentity,
+        userIdentities,
         appId: resolvedAppId,
         appTags: effectiveAppTags,
         initialStateValues: getLatestCharacterStateValues(character.id),
@@ -2206,8 +2213,7 @@ export async function generateChatFanwaiCompletion(
 ): Promise<{ rawText: string; reasoning?: string }> {
     const character = loadCharacters().find(c => c.id === session.contactId);
     if (!character) throw new ChatEngineError(`Character not found: ${session.contactId}`);
-    const identity = resolveUserIdentity(character.id, "chat");
-    const names = { user: identity?.name || "用户", char: character.name };
+    const names = { user: joinUserIdentityNames(resolveUserIdentities(character.id, "chat")), char: character.name };
     // 番外这部分（之前的番外、这次的指令和格式、接着写）不放进聊天记录，接在整份提示词的最后：
     // 放在记录里的话，它会被包进短期记忆、带上时间戳，像是 {{user}} 在聊天里发的一句话，
     // 后面还跟着预设里「怎么以角色身份回这条消息」的一大段（微信体、分条、性格连贯……），模型就会写得不像番外
@@ -2241,7 +2247,7 @@ export async function generateChatFanwaiCompletion(
     const { config, preset, regexes } = built;
     const llmMessages = [...built.llmMessages, ...tail];
     let reasoning = "";
-    const meta = { characterName: character.name, userName: identity?.name };
+    const meta = { characterName: character.name, userName: names.user };
     let rawOutput: string;
     if (isSessionStreamingEnabled(session, true) && options?.onStreamDelta) {
         const streamResult = await sendLLMStreamRequest(config, preset, llmMessages, regexes, meta, {
