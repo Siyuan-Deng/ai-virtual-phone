@@ -6,7 +6,8 @@ import {
   loadRegexes,
   loadWorldBooks,
   resolveBinding,
-  resolveUserIdentity,
+  resolveUserIdentities,
+  joinUserIdentityNames,
 } from "./settings-storage";
 import type { ApiConfig, PresetConfig, RegexConfig, WorldBookConfig } from "./settings-types";
 import { assemblePromptPayload, type LLMMessage } from "./llm-prompt-assembler";
@@ -203,8 +204,8 @@ export async function generateStoryCompletion(
   const effectiveContextExcludedTags = options?.sessionContextExcludedTags?.trim() || DEFAULT_STORY_CONTEXT_EXCLUDED_TAGS;
   const llmMessages = await buildStoryPromptMessages(characterId, history, preset, regexes, worldBooks, effectiveContextExcludedTags);
 
-  const userIdentity = resolveUserIdentity(characterId, "story");
-  const macroEngine = new MacroEngine(character.name, userIdentity?.name ?? "用户");
+  // 角色可以绑好几个身份：{{user}} 写成「小满、阿澈」
+  const macroEngine = new MacroEngine(character.name, joinUserIdentityNames(resolveUserIdentities(characterId, "story")));
 
   // 剧情一次生成很长：优先流式，避免 iOS Safari 约 60 秒无数据就断开（见 sendLLMRequestPreferStream）
   const rawOutput = await sendLLMRequestPreferStream(apiConfig, preset, llmMessages, regexes, {
@@ -268,8 +269,8 @@ export async function generateStoryContinuation(
   };
   const llmMessages = await buildStoryPromptMessages(characterId, [...history, instruction], preset, regexes, worldBooks, effectiveContextExcludedTags);
 
-  const userIdentity = resolveUserIdentity(characterId, "story");
-  const macroEngine = new MacroEngine(character.name, userIdentity?.name ?? "用户");
+  // 角色可以绑好几个身份：{{user}} 写成「小满、阿澈」
+  const macroEngine = new MacroEngine(character.name, joinUserIdentityNames(resolveUserIdentities(characterId, "story")));
 
   const rawOutput = await sendLLMRequestPreferStream(apiConfig, preset, llmMessages, regexes, {
     characterName: character.name,
@@ -306,13 +307,16 @@ async function buildStoryPromptMessages(
     throw new ChatEngineError(`Character not found: ${characterId}`);
   }
 
-  const userIdentity = resolveUserIdentity(characterId, "story");
+  // 角色可以绑好几个身份：都进提示词，{{user}} 写成「小满、阿澈」
+  const userIdentities = resolveUserIdentities(characterId, "story");
+  const userIdentity = userIdentities[0] ?? null;
+  const userMacroName = joinUserIdentityNames(userIdentities);
   const historyMessages = pinPendingInstructions(
     history.filter(isPromptStoryMessage).map((message) => toHistoryMessage(message, contextExcludedTags)),
   );
   const memConfig = loadMemoryConfig();
   const { recentBlocks, truncatedHistory, wbActivationContext, unifiedRecentItems } = prepareShortTermContext(characterId, "story", {
-    userName: userIdentity?.name ?? "用户",
+    userName: userMacroName,
     history: historyMessages,
   });
 
@@ -326,7 +330,7 @@ async function buildStoryPromptMessages(
   // 侧栏开关关着就一点都不带
   const thoughtEnabled = isStoryUserThoughtEnabled();
   const userThoughtPrefix = thoughtEnabled
-    ? new MacroEngine(character.name, userIdentity?.name || "用户").expand(loadUserThoughtPrompts().prefix).trim()
+    ? new MacroEngine(character.name, userMacroName).expand(loadUserThoughtPrompts().prefix).trim()
     : "";
   const attachUserThought = createUserThoughtRunAttacher(truncatedHistory, userThoughtPrefix);
 
@@ -339,6 +343,7 @@ async function buildStoryPromptMessages(
     worldBooks,
     regexes,
     userIdentity,
+    userIdentities,
     appId: "story",
     scheduleSummary: buildCalendarScheduleMarker("character", characterId, getWeekStartIso(now)),
     currentSchedule: getCurrentCalendarScheduleForPrompt("character", characterId, now),
@@ -387,8 +392,7 @@ export function rebuildStorySessionRenderCache(
   const effectiveFoldTags = options?.sessionFoldTags?.trim() || DEFAULT_STORY_FOLD_TAGS;
 
   const character = loadCharacters().find((c) => c.id === characterId);
-  const userIdentity = resolveUserIdentity(characterId, "story");
-  const macroEngine = new MacroEngine(character?.name ?? "", userIdentity?.name ?? "用户");
+  const macroEngine = new MacroEngine(character?.name ?? "", joinUserIdentityNames(resolveUserIdentities(characterId, "story")));
 
   const rebuilt = loadStoryMessages(sessionId).map((message) => {
     if (message.role !== "assistant") {

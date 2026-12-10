@@ -197,6 +197,13 @@ export function BindingManager() {
             if (s.apiConfigId && !validSets.api.has(s.apiConfigId)) { s.apiConfigId = undefined; changed = true; }
             if (s.voiceConfigId && !validSets.voice.has(s.voiceConfigId)) { s.voiceConfigId = undefined; changed = true; }
             if (s.presetId && !validSets.preset.has(s.presetId)) { s.presetId = undefined; changed = true; }
+            if (s.userIdentityIds) {
+                // 多选的身份：删掉的面具拿掉，第一个跟 userIdentityId 对齐，只剩一个就不存这一组
+                const f = s.userIdentityIds.filter(id => validSets.identity.has(id));
+                if (f.length !== s.userIdentityIds.length || f[0] !== s.userIdentityId) changed = true;
+                s.userIdentityIds = f.length > 1 ? f : undefined;
+                if (f.length > 0) s.userIdentityId = f[0];
+            }
             if (s.userIdentityId && !validSets.identity.has(s.userIdentityId)) { s.userIdentityId = undefined; changed = true; }
             if (s.worldBookIds) {
                 const f = s.worldBookIds.filter(id => validSets.wb.has(id));
@@ -313,6 +320,22 @@ export function BindingManager() {
         persist(setCharacterBinding(config, newBinding));
     };
 
+    /** 一次改好几项（身份多选要同时写 userIdentityId 和 userIdentityIds） */
+    const handleUpdatePatch = (patch: Partial<BindingSlot>) => {
+        if (level === "global") {
+            persist({ ...config, globalDefaults: { ...config.globalDefaults, ...patch } });
+            return;
+        }
+        const binding = getCharacterBinding(config, selectedCharId);
+        if (level === "character") {
+            persist(setCharacterBinding(config, { ...binding, defaults: { ...binding.defaults, ...patch } }));
+        } else if (level === "app" && selectedAppId) {
+            const appSlot = binding.appOverrides[selectedAppId] || {};
+            const newOverrides = { ...binding.appOverrides, [selectedAppId]: { ...appSlot, ...patch } };
+            persist(setCharacterBinding(config, { ...binding, appOverrides: newOverrides }));
+        }
+    };
+
     const resetAppBinding = () => {
         if (!selectedAppId) return;
         const binding = getCharacterBinding(config, selectedCharId);
@@ -335,7 +358,10 @@ export function BindingManager() {
         if (slot.apiConfigId) target.apiConfigId = slot.apiConfigId;
         if (slot.voiceConfigId) target.voiceConfigId = slot.voiceConfigId;
         if (slot.presetId) target.presetId = slot.presetId;
-        if (slot.userIdentityId) target.userIdentityId = slot.userIdentityId;
+        if (slot.userIdentityId) {
+            target.userIdentityId = slot.userIdentityId;
+            target.userIdentityIds = slot.userIdentityIds && slot.userIdentityIds.length > 1 ? [...slot.userIdentityIds] : undefined;
+        }
         if (slot.worldBookIds && slot.worldBookIds.length > 0) target.worldBookIds = [...slot.worldBookIds];
         if (slot.regexIds && slot.regexIds.length > 0) target.regexIds = [...slot.regexIds];
         return target;
@@ -495,8 +521,21 @@ export function BindingManager() {
         }
     };
 
+    /** 这一层绑的身份（按顺序）；没多选时就是那一个 */
+    const slotIdentityIds = (slot: BindingSlot): string[] => (
+        slot.userIdentityIds && slot.userIdentityIds.length > 1
+            ? slot.userIdentityIds
+            : slot.userIdentityId ? [slot.userIdentityId] : []
+    );
+
     const getSlotFieldValueDisplay = (slot: BindingSlot, field: BindingField): { text: string; isEmpty: boolean } => {
         const options = getBindingFieldOptions(field);
+        if (field === "userIdentityId") {
+            const ids = slotIdentityIds(slot).filter(id => options.some(item => item.id === id));
+            if (ids.length > 1) {
+                return { text: ids.map(id => options.find(item => item.id === id)?.name || "").join("、"), isEmpty: false };
+            }
+        }
         if (isMultiBindingField(field)) {
             const selectedIds = (slot[field] || []).filter(id => options.some(item => item.id === id));
             if (selectedIds.length === 0) return { text: "", isEmpty: true };
@@ -833,8 +872,20 @@ export function BindingManager() {
         const selectedIds = isMulti ? ((currentSlot[field as MultiBindingField] || []).filter(id => options.some(item => item.id === id))) : [];
         const selectedValue = !isMulti ? currentSlot[field as SingleBindingField] : undefined;
         const emptyLabel = level === "global" ? "未设置" : getInheritedFieldLabel(field, inheritLabel);
+        // 角色 / 应用层的身份可以多选：一个角色绑好几个面具，先点的那个是主身份
+        const isIdentityMulti = field === "userIdentityId" && level !== "global";
+        const identityIds = isIdentityMulti ? slotIdentityIds(currentSlot).filter(id => options.some(item => item.id === id)) : [];
+        const toggleIdentity = (id: string) => {
+            const next = identityIds.includes(id) ? identityIds.filter(item => item !== id) : [...identityIds, id];
+            handleUpdatePatch({ userIdentityId: next[0], userIdentityIds: next.length > 1 ? next : undefined });
+        };
+        const showDone = isMulti || isIdentityMulti;
 
         const clearSelection = () => {
+            if (isIdentityMulti) {
+                handleUpdatePatch({ userIdentityId: undefined, userIdentityIds: undefined });
+                return;
+            }
             handleUpdate(field, undefined);
             if (!isMulti) setActiveSlotSheetField(null);
         };
@@ -866,7 +917,7 @@ export function BindingManager() {
                             <X size={17} />
                         </button>
                         <h3 className="binding-picker-title">选择{label}</h3>
-                        {isMulti ? (
+                        {showDone ? (
                             <button
                                 type="button"
                                 className="binding-picker-done-btn"
@@ -909,10 +960,10 @@ export function BindingManager() {
                                 <button
                                     type="button"
                                     className="binding-sheet-option"
-                                    data-selected={isMulti ? selectedIds.length === 0 : !selectedValue}
+                                    data-selected={isMulti ? selectedIds.length === 0 : isIdentityMulti ? identityIds.length === 0 : !selectedValue}
                                     onClick={clearSelection}
                                 >
-                                    <span className="binding-sheet-check">{(isMulti ? selectedIds.length === 0 : !selectedValue) && <Check size={15} />}</span>
+                                    <span className="binding-sheet-check">{(isMulti ? selectedIds.length === 0 : isIdentityMulti ? identityIds.length === 0 : !selectedValue) && <Check size={15} />}</span>
                                     <span className="binding-sheet-option-text">{emptyLabel}</span>
                                 </button>
                             )}
@@ -920,7 +971,7 @@ export function BindingManager() {
                                 <div className="binding-sheet-empty">暂无可选{label}，请先在对应设置页面创建。</div>
                             ) : (
                                 options.map(option => {
-                                    const selected = isMulti ? selectedIds.includes(option.id) : selectedValue === option.id;
+                                    const selected = isMulti ? selectedIds.includes(option.id) : isIdentityMulti ? identityIds.includes(option.id) : selectedValue === option.id;
                                     return (
                                         <button
                                             key={option.id}
@@ -931,6 +982,8 @@ export function BindingManager() {
                                             onClick={() => {
                                                 if (isMulti) {
                                                     toggleMulti(option.id);
+                                                } else if (isIdentityMulti) {
+                                                    toggleIdentity(option.id);
                                                 } else {
                                                     handleUpdate(field, option.id);
                                                     setActiveSlotSheetField(null);

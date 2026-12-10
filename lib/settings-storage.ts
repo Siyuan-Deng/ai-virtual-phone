@@ -1092,6 +1092,7 @@ export function resolveBinding(
         voiceConfigId: global.voiceConfigId,
         presetId: global.presetId,
         userIdentityId: global.userIdentityId,
+        userIdentityIds: global.userIdentityIds && global.userIdentityIds.length > 1 ? [...global.userIdentityIds] : undefined,
         worldBookIds: global.worldBookIds ? [...global.worldBookIds] : undefined,
         regexIds: global.regexIds ? [...global.regexIds] : undefined,
     };
@@ -1100,7 +1101,11 @@ export function resolveBinding(
         if (slot.apiConfigId) resolved.apiConfigId = slot.apiConfigId;
         if (slot.voiceConfigId) resolved.voiceConfigId = slot.voiceConfigId;
         if (slot.presetId) resolved.presetId = slot.presetId;
-        if (slot.userIdentityId) resolved.userIdentityId = slot.userIdentityId;
+        if (slot.userIdentityId) {
+            resolved.userIdentityId = slot.userIdentityId;
+            // 绑了好几个身份就整组换上；只绑一个时把上一层的多选也盖掉
+            resolved.userIdentityIds = slot.userIdentityIds && slot.userIdentityIds.length > 1 ? [...slot.userIdentityIds] : undefined;
+        }
         if (slot.worldBookIds && slot.worldBookIds.length > 0) resolved.worldBookIds = [...slot.worldBookIds];
         if (slot.regexIds && slot.regexIds.length > 0) resolved.regexIds = [...slot.regexIds];
     };
@@ -1270,6 +1275,27 @@ export function resolveUserIdentity(characterId?: string, appId?: string): UserI
         return identities.find(i => i.id === resolved.userIdentityId) || identities[0];
     }
     return identities[0];
+}
+
+/**
+ * 这个角色（在这个应用里）绑的全部身份：一个角色可以绑好几个面具，我一个人演几个人。
+ * 第一个就是 resolveUserIdentity 给的那个；只绑了一个时返回一个。
+ */
+export function resolveUserIdentities(characterId?: string, appId?: string): UserIdentity[] {
+    const primary = resolveUserIdentity(characterId, appId);
+    if (!primary) return [];
+    const resolved = resolveBinding(loadBindingConfig(), characterId, appId);
+    const ids = resolved.userIdentityIds || [];
+    if (ids.length < 2 || ids[0] !== primary.id) return [primary];
+    const identities = loadUserIdentities();
+    const list = ids.map(id => identities.find(identity => identity.id === id)).filter((identity): identity is UserIdentity => Boolean(identity));
+    return list.length > 1 ? list : [primary];
+}
+
+/** 几个身份的名字连起来当 {{user}}：「小满、阿澈」 */
+export function joinUserIdentityNames(identities: UserIdentity[], fallback = "用户"): string {
+    const names = identities.map(identity => identity.name?.trim()).filter(Boolean);
+    return names.length > 0 ? names.join("、") : fallback;
 }
 
 // --- Migration from legacy CharacterSettingsOverride ---

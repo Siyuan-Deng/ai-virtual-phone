@@ -18,6 +18,7 @@ import { buildCharacterTimeContext, buildGroupTimeContext, type CharacterTimeCon
 import { formatShoppingPaymentRequestHistory } from "./shopping-payment-request";
 import { buildGroupAdminBracketText } from "./group-admin";
 import { formatUserReactionNote } from "./chat-reactions";
+import { resolveUserIdentities } from "./settings-storage";
 
 export type LLMMessageRole = "system" | "user" | "assistant" | "tool";
 export type LLMToolCallPayload = { id: string; name: string; args: Record<string, unknown>; thoughtSignature?: string };
@@ -51,6 +52,8 @@ export interface AssemblerInput {
     worldBooks: WorldBookConfig[];
     regexes: RegexConfig[];
     userIdentity?: UserIdentity | null;
+    /** 角色绑了好几个身份（绑定里多选）时的全部身份，第一个同 userIdentity。不传就按角色 + appId 的绑定自己找 */
+    userIdentities?: UserIdentity[];
     userName?: string;
     appId?: string;
     /** Multi-tag filtering: entry is included only when ALL its tags ⊆ appTags. Overrides appId for tag matching. */
@@ -333,20 +336,44 @@ export function buildUserPersonaText(userIdentity: UserIdentity | null | undefin
  */
 export function buildGroupUserPersonasText(identities: UserIdentity[], activeName: string): string {
     const names = identities.map(identity => identity.name).join(", ");
-    const lines: string[] = [
+    return [
         `The user plays ${identities.length} separate members of this group: ${names}. They are different people in the story, but every line from any of them is written by the user — never write lines for any of them. Their messages in the chat history are labelled with their own names.`,
         `The user is currently speaking as ${activeName}.`,
-    ];
-    for (const identity of identities) {
-        const parts: string[] = [`[${identity.name}]`];
-        if (identity.gender && identity.gender !== "保密") parts.push(`Gender: ${identity.gender}`);
-        if (identity.age) parts.push(`Age: ${identity.age}`);
-        if (identity.occupation) parts.push(`Occupation: ${identity.occupation}`);
-        if (identity.bio) parts.push(`Bio: ${identity.bio}`);
-        if (identity.customSettings) parts.push(identity.customSettings);
-        lines.push(parts.join("\n"));
+        ...identities.map(describeUserIdentityBlock),
+    ].join("\n\n");
+}
+
+/**
+ * 一个角色绑了好几个身份（单聊、剧情……）：用户一个人演这几个人，各写一段人设。
+ * 用户的一条消息里可能是其中一个、也可能几个人一起说话；模型不能替他们任何一个说话或行动。
+ */
+export function buildMultiUserPersonaText(identities: UserIdentity[]): string {
+    const names = identities.map(identity => identity.name).join(", ");
+    return [
+        `The user plays ${identities.length} people at once: ${names}. They are different people in the story, but every line and action from any of them is written by the user — one message may come from one of them or several. Never write lines or actions for any of them.`,
+        ...identities.map(describeUserIdentityBlock),
+    ].join("\n\n");
+}
+
+/** 自动找角色绑的几个身份：第一个得跟传进来的 userIdentity 是同一个，才认（别的场景传了别的身份就不掺） */
+function autoBoundUserIdentities(characterId: string | undefined, appId: string, primary: UserIdentity | null | undefined): UserIdentity[] {
+    if (!characterId || !primary) return [];
+    try {
+        const list = resolveUserIdentities(characterId, appId);
+        return list.length > 1 && list[0].id === primary.id ? list : [];
+    } catch {
+        return [];
     }
-    return lines.join("\n\n");
+}
+
+function describeUserIdentityBlock(identity: UserIdentity): string {
+    const parts: string[] = [`[${identity.name}]`];
+    if (identity.gender && identity.gender !== "保密") parts.push(`Gender: ${identity.gender}`);
+    if (identity.age) parts.push(`Age: ${identity.age}`);
+    if (identity.occupation) parts.push(`Occupation: ${identity.occupation}`);
+    if (identity.bio) parts.push(`Bio: ${identity.bio}`);
+    if (identity.customSettings) parts.push(identity.customSettings);
+    return parts.join("\n");
 }
 
 // ── Helper: determine processing order from prompt_order ──
@@ -720,7 +747,12 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
     const timedWakeElapsedMinutes = input.timedWakeElapsedMinutes ?? 0;
     const timedWakeIntent = input.timedWakeIntent ?? "";
     const periodCareContext = input.periodCareContext ?? "";
-    const resolvedUserName = userIdentity?.name || userName;
+    // 角色绑了好几个身份：人设都写进去，{{user}} 写成「小满、阿澈」
+    const boundIdentities = input.userIdentities ?? autoBoundUserIdentities(character?.id, appId, userIdentity);
+    const multiIdentities = boundIdentities.length > 1 ? boundIdentities : null;
+    const resolvedUserName = multiIdentities
+        ? multiIdentities.map(identity => identity.name).join("、")
+        : (userIdentity?.name || userName);
     const blocks: PromptBlock[] = [];
     const timeAware = resolveTimeAware(input.timeAware);
     const promptTimeContext = input.timeContext ?? buildCharacterTimeContext(character.timeZone);
@@ -759,7 +791,9 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
         engine.lastMessage = history.length > 0 ? history[history.length - 1].content : "";
         engine.description = character.persona ?? "";
         engine.personality = character.personality ?? "";
-        engine.persona = userIdentity?.bio ?? "";
+        engine.persona = multiIdentities
+            ? multiIdentities.map(identity => `${identity.name}：${identity.bio || ""}`).join("\n")
+            : userIdentity?.bio ?? "";
         engine.stateStr = stateStr;
         engine.followUpCount = followUpCount;
         engine.followUpDelay = followUpDelay;
@@ -829,7 +863,9 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
         engine.cocreateArchivedChapterContext = input.cocreateArchivedChapterContext ?? "";
         engine.cocreateWriterNotebook = input.cocreateWriterNotebook ?? "";
 
-        const userPersonaText = buildUserPersonaText(userIdentity, resolvedUserName);
+        const userPersonaText = multiIdentities
+            ? buildMultiUserPersonaText(multiIdentities)
+            : buildUserPersonaText(userIdentity, resolvedUserName);
         const processingOrder = buildProcessingOrder(preset!);
 
         // Classify WB entries for marker placement
