@@ -8,11 +8,12 @@
 // 真要写逻辑那是另一回事，不该在这里开口子。
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { ArrowDown, ArrowUp, Pencil, Plus, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Info, Pencil, Plus, Trash2, X } from "lucide-react";
 import { describeMixCondition } from "@/lib/mixology/state";
 import { isMixBuiltinId } from "@/lib/mixology/storage";
 import {
     MIX_KIND_LABELS,
+    MIX_KIND_SECTION_LABELS,
     MIX_SLOT_STACK,
     type MixCompareOp,
     type MixCondition,
@@ -256,6 +257,8 @@ export function MixSlotEditor({
     onClose: () => void;
 }) {
     const [editingIndex, setEditingIndex] = useState<number | null>(null);
+    /** 标题旁的 ⓘ：这一格怎么生效、怎么排序的说明，默认收着 */
+    const [noteOpen, setNoteOpen] = useState(false);
     const stackMode = MIX_SLOT_STACK[kind];
 
     // ── 长按拖动排序 ──────────────────────────────────
@@ -399,14 +402,31 @@ export function MixSlotEditor({
             <div className="mix-sheet-mask" onClick={onClose}>
                 <div className="mix-sheet" onClick={(e) => e.stopPropagation()}>
                     <div className="mix-sheet-head">
-                        <div className="mix-sheet-title">这一格的{MIX_KIND_LABELS[kind]}</div>
+                        {/* 标题跟酒柜的分栏一致：大字是种类，括号里是它管什么（浅一档） */}
+                        <div className="mix-sheet-title mix-sheet-title-row">
+                            <span>
+                                {MIX_KIND_LABELS[kind]}
+                                <span className="mix-sheet-title-sub">（{MIX_KIND_SECTION_LABELS[kind]}）</span>
+                            </span>
+                            <button
+                                type="button"
+                                className="mix-title-info"
+                                data-on={noteOpen ? "true" : undefined}
+                                aria-expanded={noteOpen}
+                                aria-label="这一格的说明"
+                                onClick={() => setNoteOpen((v) => !v)}
+                            >
+                                <Info size={15} />
+                            </button>
+                        </div>
                         {onCreate ? (
                             <button type="button" className="mix-icon-btn" onClick={onCreate} aria-label={`自建一件${MIX_KIND_LABELS[kind]}`} title={`自建一件${MIX_KIND_LABELS[kind]}`}><Plus size={18} /></button>
                         ) : null}
                         <button type="button" className="mix-icon-btn" onClick={onClose} aria-label="关闭"><X size={18} /></button>
                     </div>
                     <div className="mix-sheet-body">
-                        <div className="mix-struct-note">
+                        {noteOpen ? (
+                        <div className="mix-struct-note mix-recipe-note">
                             {kind === "ticket" || kind === "encore"
                                 ? "这一格里条件满足的会全部上场，每件各自成块——一轮可以同时带多个状态栏/小剧场，按下面的顺序排列。"
                                 : stackMode === "concat"
@@ -414,6 +434,7 @@ export function MixSlotEditor({
                                     : "这一格从上往下找，用第一件条件满足的；其余的这一轮不出场。"}
                             {entries.length > 1 ? "长按一条可以拖动排序。" : ""}
                         </div>
+                        ) : null}
 
                         <div className="mix-stack-list" ref={listRef} data-dragging={drag ? "true" : undefined}>
                             {entries.map((entry, index) => {

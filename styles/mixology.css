@@ -4009,6 +4009,12 @@
     margin: 0 0 12px;
 }
 
+/* 弹层标题里括号那段（「基底（扮演总纲）」）：比标题浅一档、不加粗 */
+.mix-sheet-title-sub {
+    font-weight: 400;
+    color: var(--mix-dim);
+}
+
 .mix-histlimit {
     display: flex;
     align-items: center;
