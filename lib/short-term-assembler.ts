@@ -44,7 +44,7 @@ import {
     resolvePromptTimeAware,
     type PromptTimestampOptions,
 } from "./prompt-time";
-import { formatUserReactionNote } from "./chat-reactions";
+import { formatUserReactionNote, isUserReactionNotice } from "./chat-reactions";
 
 function formatPhotoDirectiveForPrompt(msg: ChatMessage): string {
     const description = msg.mediaData?.label?.trim() || "图片";
@@ -109,7 +109,7 @@ export type UnifiedRecentItem =
     };
 
 function isPromptHiddenChatMessage(
-    msg: Pick<ChatMessage, "mediaType" | "nativeToolResult" | "nativeToolCalls">,
+    msg: Pick<ChatMessage, "role" | "mediaType" | "nativeToolResult" | "nativeToolCalls">,
     options?: { includeNativeToolHistory?: boolean },
 ): boolean {
     // 文本协议的 tool_call / tool_result 是正常上下文。只有原生工具轮的
@@ -118,7 +118,9 @@ function isPromptHiddenChatMessage(
         || (msg.mediaType === "tool_result" && !!msg.nativeToolResult && !options?.includeNativeToolHistory)
         || msg.mediaType === "tool_notice"
         || isCalendarChangeNotice(msg)
-        || msg.mediaType === "memory_write_request";
+        || msg.mediaType === "memory_write_request"
+        // {{user}} 贴表情的灰字：被贴的那条后面已经带了「我给这条消息贴了表情」，不再重复
+        || isUserReactionNotice(msg);
 }
 
 function renderCharacterMacro(text: string, charName?: string | null): string {
