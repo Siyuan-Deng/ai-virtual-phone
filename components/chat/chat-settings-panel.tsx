@@ -38,13 +38,14 @@ import { triggerDeleteFriendReaction } from "@/lib/friend-request-engine";
 import { loadCharacters } from "@/lib/character-storage";
 import { isAgentComputerConfigured } from "@/lib/agent-computer";
 import { CharacterComputerPage } from "./character-computer-page";
-import { resolveUserIdentity, loadApiConfigs, loadBindingConfig, loadPresets, resolveBinding } from "@/lib/settings-storage";
+import { resolveUserIdentity, loadApiConfigs, loadBindingConfig, loadPresets, loadUserIdentities, resolveBinding } from "@/lib/settings-storage";
+import { getActiveGroupUserIdentity, getGroupUserIdentities, getGroupUserNickname } from "@/lib/group-user-identities";
 import { getStatusRegionConfig, saveStatusRegionConfig, presetSupportsStatusRegion, isCustomStatusRegionActive, STATUS_REGION_SCHEME_TARGET, STATUS_REGION_UPDATED_EVENT, type StatusRegionConfig } from "@/lib/chat-status-region";
 import { downloadFile } from "@/lib/download-utils";
 import { getSchemes, saveScheme, deleteScheme, type CSSScheme } from "@/lib/css-scheme-storage";
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
 import { KeyboardAutoSendDebounceItem } from "@/components/chat/keyboard-auto-send-debounce-item";
-import { BookOpen, ChevronRight, Image as ImageIcon, Video, Mic, User, UserMinus, UserPlus, Users, Pin, MessageSquare, Search, AlertCircle, Code, Laptop, Trash2, Smile, SmilePlus, Hash, Heart, Sparkles, X, Play, Upload, Download, Save, FolderOpen, type LucideIcon } from "lucide-react";
+import { BookOpen, ChevronRight, Image as ImageIcon, Video, Mic, User, UserMinus, UserPlus, Users, Pin, MessageSquare, Plus, Search, AlertCircle, Code, Laptop, Trash2, Smile, SmilePlus, Hash, Heart, Sparkles, X, Play, Upload, Download, Save, FolderOpen, type LucideIcon } from "lucide-react";
 import { BINDING_ACCENTS, CONTENT_APP_ACCENTS } from "@/lib/ui-accent-colors";
 import CSSSchemeBar from "@/components/ui/css-scheme-picker";
 import { BottomSheet, ConfirmDialog } from "@/components/ui/modal";
@@ -590,6 +591,19 @@ export function ChatSettingsPanel({
     // 聊天窗口里用的人设（按这个角色的绑定），网名没填时显示它的名字
     const chatUserName = resolveUserIdentity(session.contactId, "chat")?.name || userIdentity?.name || "我";
 
+    // ── 我在群里的身份（双 user 群）──
+    // 没选过身份的老群：只有绑定的那一个；再加一个身份时它变成主身份
+    const [, setIdentityVersion] = useState(0);
+    const [identityNicknameEdit, setIdentityNicknameEdit] = useState<{ id: string; name: string; draft: string } | null>(null);
+    const [showAddIdentity, setShowAddIdentity] = useState(false);
+    const allUserIdentities = loadUserIdentities();
+    const groupIdentities = getGroupUserIdentities(session, allUserIdentities);
+    const myGroupIdentities = groupIdentities.length > 0 ? groupIdentities : (userIdentity ? [userIdentity] : []);
+    const activeGroupIdentity = getActiveGroupUserIdentity(session, allUserIdentities);
+    const showIdentityGroup = session.isGroup && !session.isSpectator && myGroupIdentities.length > 0;
+    const identityNickname = (id: string) => (groupIdentities.length > 0 ? getGroupUserNickname(session, id) : userNickname.trim());
+    const addIdentityCandidates = allUserIdentities.filter(identity => !myGroupIdentities.some(item => item.id === identity.id));
+
     // ── Group member management ──
     const [, setRosterVersion] = useState(0); // bump to re-render after admin actions
     const [memberActionKey, setMemberActionKey] = useState<string | null>(null);
@@ -597,19 +611,26 @@ export function ChatSettingsPanel({
     const [showInvitePicker, setShowInvitePicker] = useState(false);
     const [allowAdminOnUser, setAllowAdminOnUser] = useState(session.allowAdminActionsOnUser === true);
     if (session.isGroup) pruneExpiredGroupMutes(session);
-    const userName = userIdentity?.name || "用户";
+    // 管理操作的通知用现在发言的身份署名
+    const userName = activeGroupIdentity?.name || userIdentity?.name || "用户";
     const ownerKey = session.isGroup ? getGroupOwnerKey(session) : "";
     const roleLabel = (key: string): string => {
         const role = getGroupRole(session, key);
         return role === "owner" ? "群主" : role === "admin" ? "管理员" : "";
     };
-    type MemberEntry = { key: string; name: string; avatar?: string; muteMs: number };
+    type MemberEntry = { key: string; name: string; avatar?: string; avatars?: (string | undefined)[]; muteMs: number };
     const memberEntries: MemberEntry[] = session.isGroup
         ? [
-            ...(session.isSpectator ? [] : [{
+            // 几个身份合成一个「我」：群主 / 管理员 / 禁言一起算
+            ...(session.isSpectator ? [] : [groupIdentities.length > 1 ? {
+                key: GROUP_SELF_KEY,
+                name: `我（${groupIdentities.map(identity => identity.name).join("、")}）`,
+                avatars: groupIdentities.map(identity => identity.avatarUrl || undefined),
+                muteMs: getGroupMuteRemainingMs(session, GROUP_SELF_KEY),
+            } : {
                 key: GROUP_SELF_KEY,
                 name: `${userName}（我）`,
-                avatar: userIdentity?.avatarUrl || undefined,
+                avatar: (activeGroupIdentity || userIdentity)?.avatarUrl || undefined,
                 muteMs: getGroupMuteRemainingMs(session, GROUP_SELF_KEY),
             }]),
             ...groupChars.map(c => ({
@@ -693,6 +714,43 @@ export function ChatSettingsPanel({
             saveChatSessions(sessions);
             Object.assign(session, updates);
         }
+    };
+
+    /** 再加一个身份进群：老群先把绑定的那个记成主身份；群里出一条「A邀请B加入了群聊」 */
+    const addGroupIdentity = (identityId: string) => {
+        const added = allUserIdentities.find(identity => identity.id === identityId);
+        if (!added) return;
+        const ids = [...myGroupIdentities.map(identity => identity.id), identityId];
+        const actorName = (activeGroupIdentity || myGroupIdentities[0])?.name || userName;
+        updateSession({
+            userIdentityIds: ids,
+            activeUserIdentityId: activeGroupIdentity?.id || ids[0],
+        });
+        pushChatMessage({
+            sessionId: session.id,
+            role: "user",
+            content: buildGroupAdminNoticeText("invite", actorName, added.name),
+            mediaType: "group_admin_notice",
+            mediaData: { adminAction: "invite", adminActorName: actorName, adminTargetName: added.name },
+        });
+        setShowAddIdentity(false);
+        setIdentityVersion(v => v + 1);
+    };
+    /** 改某个身份的群昵称：主身份写原来的 userNickname，其余身份各存一份 */
+    const saveIdentityNickname = (identityId: string, value: string) => {
+        const next = value.trim();
+        const firstId = groupIdentities[0]?.id;
+        if (groupIdentities.length === 0 || identityId === firstId) {
+            setUserNickname(next);
+            updateSession({ userNickname: next || undefined });
+        } else {
+            const map = { ...(session.userIdentityNicknames || {}) };
+            if (next) map[identityId] = next;
+            else delete map[identityId];
+            updateSession({ userIdentityNicknames: Object.keys(map).length > 0 ? map : undefined });
+        }
+        setIdentityNicknameEdit(null);
+        setIdentityVersion(v => v + 1);
     };
 
     const handleClearHistory = () => {
@@ -903,6 +961,7 @@ export function ChatSettingsPanel({
                             <ChevronRight size={16} />
                         </div>
                     </button>
+                    {!showIdentityGroup && (
                     <button className="menu-item" onClick={() => setUserNicknameDraft(userNickname)}>
                         <ChatInfoIcon icon={User} color={BINDING_ACCENTS.identity} />
                         <div className="menu-label-group"><span className="menu-label">{session.isGroup ? "我在群里的昵称" : "我的网名"}</span></div>
@@ -911,6 +970,7 @@ export function ChatSettingsPanel({
                             <ChevronRight size={16} />
                         </div>
                     </button>
+                    )}
                     <button className="menu-item" onClick={openSearchPanel}>
                         <ChatInfoIcon icon={Search} color={BINDING_ACCENTS.api} />
                         <div className="menu-label-group"><span className="menu-label">查找聊天记录</span></div>
@@ -927,6 +987,49 @@ export function ChatSettingsPanel({
                         </button>
                     )}
                 </div>
+
+                {/* 我在群里的身份：一个群里可以有好几个我，点身份改群昵称 */}
+                {showIdentityGroup && (
+                    <div className="menu-group" data-ui="group-identities">
+                        <div className="menu-item" style={{ cursor: "default" }}>
+                            <ChatInfoIcon icon={User} color={BINDING_ACCENTS.identity} />
+                            <div className="menu-label-group"><span className="menu-label">我在群里的身份</span></div>
+                        </div>
+                        {myGroupIdentities.map(identity => {
+                            const nick = identityNickname(identity.id);
+                            const speaking = myGroupIdentities.length > 1 && identity.id === activeGroupIdentity?.id;
+                            return (
+                                <button
+                                    key={identity.id}
+                                    className="menu-item"
+                                    style={{ paddingLeft: 72 }}
+                                    onClick={() => setIdentityNicknameEdit({ id: identity.id, name: identity.name, draft: nick })}
+                                >
+                                    <div className="w-[24px] h-[24px] rounded-full overflow-hidden bg-[var(--c-input)] shrink-0 flex items-center justify-center">
+                                        {identity.avatarUrl ? <img src={identity.avatarUrl} className="w-full h-full object-cover" alt="" /> : <span className="ts-11">{(identity.name || "我")[0]}</span>}
+                                    </div>
+                                    <div className="menu-label-group" style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: 6 }}>
+                                        <span className="menu-label">{identity.name}</span>
+                                        {speaking && <span className="chat-identity-speaking">发言中</span>}
+                                    </div>
+                                    <div className="menu-right">
+                                        <span className="menu-desc mr-1">{nick ? `昵称 ${nick}` : "未设昵称"}</span>
+                                        <ChevronRight size={14} />
+                                    </div>
+                                </button>
+                            );
+                        })}
+                        {addIdentityCandidates.length > 0 && (
+                            <button className="menu-item" style={{ paddingLeft: 72 }} onClick={() => setShowAddIdentity(true)}>
+                                <div className="w-[24px] h-[24px] rounded-full shrink-0 flex items-center justify-center text-[var(--c-icon)]" style={{ border: "1px dashed currentColor" }}>
+                                    <Plus size={14} />
+                                </div>
+                                <div className="menu-label-group"><span className="menu-label">再加一个身份</span></div>
+                                <div className="menu-right"><ChevronRight size={14} /></div>
+                            </button>
+                        )}
+                    </div>
+                )}
 
                 {/* Group member management */}
                 {session.isGroup && (
@@ -954,9 +1057,19 @@ export function ChatSettingsPanel({
                                     style={{ paddingLeft: 72, ...(actionable ? {} : { cursor: "default" }) }}
                                     onClick={() => { if (actionable) setMemberActionKey(entry.key); }}
                                 >
+                                    {entry.avatars ? (
+                                        <div className="chat-member-avatar-stack">
+                                            {entry.avatars.map((url, i) => (
+                                                <div key={i} className="w-[24px] h-[24px] rounded-full overflow-hidden bg-[var(--c-input)] shrink-0 flex items-center justify-center">
+                                                    {url ? <img src={url} className="w-full h-full object-cover" alt="" /> : <ChatFallbackAvatar />}
+                                                </div>
+                                            ))}
+                                        </div>
+                                    ) : (
                                     <div className="w-[24px] h-[24px] rounded-full overflow-hidden bg-[var(--c-input)] shrink-0 flex items-center justify-center">
                                         {entry.avatar ? <img src={entry.avatar} className="w-full h-full object-cover" alt="" /> : <ChatFallbackAvatar />}
                                     </div>
+                                    )}
                                     <div className="menu-label-group">
                                         <span className="menu-label">{entry.name}</span>
                                         {entry.muteMs > 0 && (
@@ -1567,6 +1680,45 @@ export function ChatSettingsPanel({
                             </div>
                         )}
                         <button className="ui-btn ui-btn-ghost w-full" onClick={() => setShowInvitePicker(false)}>取消</button>
+                    </div>
+                </div>
+            )}
+
+            {/* 再加一个身份 */}
+            {showAddIdentity && (
+                <div className="modal-overlay" onClick={() => setShowAddIdentity(false)}>
+                    <div className="modal-dialog" onClick={e => e.stopPropagation()}>
+                        <span className="modal-header-title">再加一个身份</span>
+                        <div className="chat-contact-list">
+                            {addIdentityCandidates.map(identity => (
+                                <div key={identity.id} className="chat-contact-item" onClick={() => addGroupIdentity(identity.id)}>
+                                    <div className="chat-contact-avatar">
+                                        {identity.avatarUrl ? <img src={identity.avatarUrl} alt="" /> : <ChatFallbackAvatar />}
+                                    </div>
+                                    <span className="chat-contact-name">{identity.name}</span>
+                                </div>
+                            ))}
+                        </div>
+                        <button className="ui-btn ui-btn-ghost w-full" onClick={() => setShowAddIdentity(false)}>取消</button>
+                    </div>
+                </div>
+            )}
+
+            {/* 某个身份的群昵称 */}
+            {identityNicknameEdit && (
+                <div className="modal-overlay">
+                    <div className="modal-dialog">
+                        <div className="ts-17 font-semibold text-center text-[var(--c-text)]">{identityNicknameEdit.name}在群里的昵称</div>
+                        <Input
+                            type="text"
+                            value={identityNicknameEdit.draft}
+                            onChange={e => setIdentityNicknameEdit({ ...identityNicknameEdit, draft: e.target.value })}
+                            placeholder={identityNicknameEdit.name}
+                        />
+                        <div className="flex gap-3 w-full">
+                            <button onClick={() => setIdentityNicknameEdit(null)} className="ui-btn ui-btn-ghost flex-1">取消</button>
+                            <button onClick={() => saveIdentityNickname(identityNicknameEdit.id, identityNicknameEdit.draft)} className="ui-btn ui-btn-success flex-1">保存</button>
+                        </div>
                     </div>
                 </div>
             )}

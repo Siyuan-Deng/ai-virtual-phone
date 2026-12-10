@@ -96,6 +96,12 @@ export type ChatSession = {
     groupMutes?: Record<string, string>; // (characterId | "self") → mute expiry ISO
     allowAdminActionsOnUser?: boolean; // characters may kick/mute the user (default off)
     isSpectator?: boolean; // 围观群：用户不在群内，只能生成/线下
+    /** 双 user 群：我在群里用的身份（面具 id），按建群时选的顺序，第一个是主身份（消息在右边）。空 = 老群，照旧用绑定的人设 */
+    userIdentityIds?: string[];
+    /** 现在以哪个身份发言（userIdentityIds 里的一个）；空 = 第一个 */
+    activeUserIdentityId?: string;
+    /** 主身份以外每个身份在群里的昵称（只改显示）；主身份的昵称还是 userNickname */
+    userIdentityNicknames?: Record<string, string>;
 };
 
 export type ChatMessageStatus = "sending" | "sent" | "read" | "failed";
@@ -293,6 +299,7 @@ export type ChatMessage = {
     // Group chat fields
     senderCharacterId?: string; // which character sent this assistant message in a group chat
     senderName?: string; // cached display name to avoid repeated lookups
+    senderIdentityId?: string; // 双 user 群：{{user}} 这条是哪个身份（面具 id）发的；没有 = 主身份
 };
 
 export type ChatAppSettings = {
@@ -1140,9 +1147,10 @@ export function createOrGetSession(contactId: string): ChatSession {
     return newSession;
 }
 
-export function createGroupSession(groupName: string, participantIds: string[], options?: { isSpectator?: boolean }): ChatSession {
+export function createGroupSession(groupName: string, participantIds: string[], options?: { isSpectator?: boolean; userIdentityIds?: string[] }): ChatSession {
     const sessions = loadChatSessions();
     const isSpectator = options?.isSpectator === true;
+    const userIdentityIds = isSpectator ? [] : (options?.userIdentityIds || []);
     const newSession: ChatSession = {
         id: `sess_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         contactId: `group_${Date.now()}`, // synthetic contactId for group
@@ -1158,6 +1166,7 @@ export function createGroupSession(groupName: string, participantIds: string[], 
         // 围观群用户不在群内，群主落在第一位成员头上
         groupOwnerId: isSpectator ? participantIds[0] : "self",
         ...(isSpectator ? { isSpectator: true } : {}),
+        ...(userIdentityIds.length > 0 ? { userIdentityIds, activeUserIdentityId: userIdentityIds[0] } : {}),
     };
     saveChatSessions([newSession, ...sessions]);
     return newSession;
@@ -1232,6 +1241,16 @@ export function isCalendarChangeNotice(msg: object): boolean {
     return value.calendarChangeNotice === true || value.origin === "calendar_character_action";
 }
 
+/** 双 user 群里 {{user}} 发的每一条记上是哪个身份说的（现在的发言身份）；番外跟着正篇的群 */
+function stampGroupUserIdentity(msg: ChatMessage): void {
+    if (msg.role !== "user" || msg.senderIdentityId) return;
+    const baseId = msg.sessionId.startsWith(CHAT_FANWAI_SESSION_PREFIX) ? msg.sessionId.slice(CHAT_FANWAI_SESSION_PREFIX.length) : msg.sessionId;
+    const sess = _sessionsCache.find(s => s.id === baseId);
+    const ids = sess?.isGroup && !sess.isSpectator ? sess.userIdentityIds || [] : [];
+    if (ids.length < 2) return;
+    msg.senderIdentityId = sess?.activeUserIdentityId && ids.includes(sess.activeUserIdentityId) ? sess.activeUserIdentityId : ids[0];
+}
+
 export function pushChatMessage(msg: Omit<ChatMessage, "id" | "createdAt" | "status"> & {
     status?: ChatMessageStatus;
     createdAt?: string;
@@ -1243,6 +1262,7 @@ export function pushChatMessage(msg: Omit<ChatMessage, "id" | "createdAt" | "sta
         order: getNextMessageOrder(msg.sessionId),
         status: msg.status || "sent"
     };
+    stampGroupUserIdentity(newMsg);
 
     // 聊天插件织入点：消息落库前同步改写（全部消息路径都会经过这里）
     const pluginResult = runChatPluginTransformSync("message.beforePersist", { message: newMsg });
@@ -2141,6 +2161,7 @@ export function replaceMessageWithParts(
             followUpIndex: original.followUpIndex,
             senderCharacterId: original.senderCharacterId,
             senderName: original.senderName,
+            senderIdentityId: original.senderIdentityId,
         };
         _messagesCache.splice(idx + i, 0, newMsg);
         dbPutMessage(newMsg);
