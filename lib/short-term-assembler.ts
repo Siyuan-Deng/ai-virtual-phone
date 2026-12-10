@@ -8,6 +8,7 @@ import { buildGroupAdminBracketText } from "./group-admin";
 import { loadMomentPosts, loadMomentComments } from "./moments-storage";
 import { loadCharacters } from "./character-storage";
 import { resolveUserIdentity } from "./settings-storage";
+import { groupUserNameResolver } from "./group-user-identities";
 import { loadMemoryConfig } from "./memory-storage";
 import { resolveShortTermTokenBudget, type MemoryConfig } from "./memory-types";
 import { estimateTokens } from "./token-counter";
@@ -196,13 +197,15 @@ export function loadNativeTimeline(
     // Process group sessions
     for (const gs of groupSessions) {
         const messages = loadChatMessages(gs.id);
+        // 双 user 群：{{user}} 的消息按身份写名字
+        const userNameOf = groupUserNameResolver(gs, userName);
         for (const msg of messages) {
             if (msg.isRetracted) continue;
             if (isPromptHiddenChatMessage(msg)) continue;
             if (options?.afterTimestamp && msg.createdAt <= options.afterTimestamp) continue;
 
             let sender: string;
-            if (msg.role === "user") sender = userName;
+            if (msg.role === "user") sender = userNameOf(msg);
             else if (msg.role === "tool") sender = "工具";
             else if (isSystemInstructionMessage(msg)) sender = "系统指令";
             else if (msg.role === "system") continue; // skip system messages in group timeline

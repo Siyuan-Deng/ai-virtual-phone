@@ -1611,6 +1611,129 @@
 .chat-role-badge-owner { background: #f0a020; }
 .chat-role-badge-admin { background: #4f9cf0; }
 
+/* ── 双 user 群：不是主身份发的消息画在左边，像群友一样（头像在左、名字 +「我」、白气泡）──
+   [data-identity] 是身份 id，[data-user-side="left"] 只在非主身份那几条上 */
+.chat-msg-wrapper[data-user-side="left"] { justify-content: flex-start; }
+.chat-msg-wrapper[data-user-side="left"] > .chat-msg-avatar { order: -1; }
+.chat-msg-wrapper[data-user-side="left"] .chat-bubble-role-user {
+  background: var(--c-bubble-other);
+  color: var(--c-text-title);
+}
+.chat-self-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 5px;
+  font-size: calc(9px*var(--app-text-scale,1));
+  line-height: 1.55;
+  border-radius: 3px;
+  background: color-mix(in srgb, #4f9cf0 15%, transparent);
+  color: #4f9cf0;
+  font-weight: 500;
+  vertical-align: 1px;
+}
+
+/* 标题下面「以 XX 发言 ▾」：和「对方正在输入」同一个位置，生成时让给输入提示 */
+.chat-speaker-switch {
+  position: absolute;
+  bottom: -14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: calc(10px*var(--app-text-scale,1));
+  line-height: 1;
+  color: var(--c-icon);
+  white-space: nowrap;
+  cursor: pointer;
+  max-width: min(100%, calc(100vw - 132px));
+}
+.chat-speaker-switch img {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.chat-speaker-switch-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-speaker-list {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0 8px;
+}
+.chat-speaker-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 4px;
+  border: 0;
+  background: none;
+  color: var(--c-text-title);
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--ui-radius);
+}
+.chat-speaker-option:active { background: var(--c-input); }
+.chat-speaker-option[data-active] { color: var(--c-success); }
+.chat-speaker-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--c-input);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--c-text);
+}
+.chat-speaker-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.chat-speaker-name {
+  flex: 1;
+  min-width: 0;
+  font-size: calc(14px*var(--app-text-scale,1));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 群设置「我在群里的身份」：现在发言的那个 */
+.chat-identity-speaking {
+  display: inline-block;
+  padding: 0 6px;
+  font-size: calc(10px*var(--app-text-scale,1));
+  line-height: 1.6;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--c-success) 14%, transparent);
+  color: var(--c-success);
+  white-space: nowrap;
+}
+/* 群成员管理里「我（A、B）」叠在一起的头像 */
+.chat-member-avatar-stack {
+  display: flex;
+  flex-shrink: 0;
+}
+.chat-member-avatar-stack > div + div {
+  margin-left: -10px;
+  box-shadow: 0 0 0 2px var(--c-panel);
+}
+
+/* 建群：「角色」「我的面具」两组 */
+.group-create-section-label {
+  align-self: flex-start;
+  margin-bottom: -8px;
+  font-size: calc(12px*var(--app-text-scale,1));
+  color: var(--c-icon);
+}
+.group-create-identity-list { max-height: 160px; }
+
 /* ── Media message bubble (transparent bg) ── */
 .chat-bubble-media {
   background: transparent !important;

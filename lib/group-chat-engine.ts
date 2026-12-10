@@ -84,7 +84,8 @@ import type { DebugPromptSnapshot } from "./debug-store";
 import { throwIfAborted } from "./abort-utils";
 import { buildCharacterTimeContext, buildGroupTimeContext } from "./character-time";
 import { getPromptTimestampOptionsForTimeContext } from "./prompt-time";
-import { formatQuickReactionsForPrompt, formatUserReactionNote } from "./chat-reactions";
+import { formatQuickReactionsForPrompt, formatUserReactionNote, isUserReactionNotice } from "./chat-reactions";
+import { getActiveGroupUserIdentity, getGroupUserIdentities, groupUserNameResolver } from "./group-user-identities";
 
 /** 这一轮有没有说出用户能看见的话：去掉状态栏、内心想法和动作指令后还剩字 */
 function hasVisibleReplyText(text: string): boolean {
@@ -109,16 +110,27 @@ export function annotateGroupHistory(
     messages: ChatMessage[],
     participantIds: string[],
     userName: string,
+    /** 双 user 群：{{user}} 的消息按身份写名字 */
+    userNameOf?: (msg: ChatMessage) => string,
 ): ChatMessage[] {
     const chars = loadCharacters();
     const charMap = new Map(chars.map(c => [c.id, c.name]));
+    // 双 user 群：贴表情的是哪个身份，看「X回应了…」那条提示
+    const reactorByTarget = new Map<string, string>();
+    if (userNameOf) {
+        for (const msg of messages) {
+            if (isUserReactionNotice(msg) && msg.mediaData?.reactionTargetId && msg.mediaData.reactionBy) {
+                reactorByTarget.set(msg.mediaData.reactionTargetId, msg.mediaData.reactionBy);
+            }
+        }
+    }
 
     return messages.map(msg => {
         if (msg.role === "system") return msg;
 
         let senderName: string;
         if (msg.role === "user") {
-            senderName = userName;
+            senderName = userNameOf ? userNameOf(msg) : userName;
         } else {
             // assistant message — use senderName or look up from senderCharacterId
             senderName = msg.senderName || charMap.get(msg.senderCharacterId || "") || "未知";
@@ -131,10 +143,10 @@ export function annotateGroupHistory(
             const charName = msg.role === "user"
                 ? (msg.mediaData?.recipientName || "群聊")
                 : senderName;
-            content = formatRichMediaForHistory(msg, userName, charName, true);
+            content = formatRichMediaForHistory(msg, msg.role === "user" ? senderName : userName, charName, true);
         }
         if (msg.role === "assistant" && msg.userReaction) {
-            content += `（${formatUserReactionNote(userName, msg.userReaction).replace("上面", "")}）`;
+            content += `（${formatUserReactionNote(reactorByTarget.get(msg.id) || userName, msg.userReaction).replace("上面", "")}）`;
         }
 
         return {
@@ -329,7 +341,9 @@ async function buildGroupChatPromptMessages(
         ? []
         : (activeSlot.regexIds || []).map(id => allRegexes.find(r => r.id === id)).filter(Boolean) as typeof allRegexes;
 
-    const userIdentity = resolveUserIdentity(undefined, "group_chat");
+    // 双 user 群：现在以谁发言就是 {{user}}；历史里每条按身份写名字
+    const groupUserIdentities = getGroupUserIdentities(session);
+    const userIdentity = getActiveGroupUserIdentity(session) ?? resolveUserIdentity(undefined, "group_chat");
     const userName = userIdentity?.name ?? "用户";
     const baseAppTags = options?.appTags ?? ["group_chat", "text"];
     // 围观群：追加 spectator tag 激活围观语境条目（tags 子集过滤，老条目不受影响）。
@@ -396,7 +410,12 @@ async function buildGroupChatPromptMessages(
 
     const enabledTools = options?.disableTools ? [] : getEnabledTools("group_chat");
     const usesNativeActions = Boolean(nativeToolProtocolForConfig(config) && enabledTools.length > 0);
-    const annotatedHistory = annotateGroupHistory(history, participantIds, userName);
+    const annotatedHistory = annotateGroupHistory(
+        history,
+        participantIds,
+        userName,
+        groupUserIdentities.length > 1 ? groupUserNameResolver(session, userName) : undefined,
+    );
     const {
         truncatedHistory: truncatedAnnotatedHistory,
         wbActivationContext,
@@ -464,7 +483,7 @@ async function buildGroupChatPromptMessages(
     const groupRoster = buildGroupRosterMacro(
         session,
         members.map(m => ({ id: m.character.id, name: m.character.name })),
-        userName,
+        groupUserIdentities.length > 1 ? groupUserIdentities.map(identity => identity.name).join("、") : userName,
     );
 
     const llmMessages = assembleGroupPromptPayload({
@@ -474,6 +493,7 @@ async function buildGroupChatPromptMessages(
         regexes,
         appTags: activeAppTags,
         userIdentity,
+        userIdentities: groupUserIdentities.length > 1 ? groupUserIdentities : undefined,
         userName,
         groupName: session.groupName,
         memberNames: memberNames.join("、"),

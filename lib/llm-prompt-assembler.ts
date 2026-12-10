@@ -327,6 +327,28 @@ export function buildUserPersonaText(userIdentity: UserIdentity | null | undefin
     return parts.join("\n");
 }
 
+/**
+ * 双 user 群：用户在群里有好几个身份，各写一段人设。
+ * 说清楚这几个人都是用户在演、各是各的群成员，模型不能替他们任何一个说话。
+ */
+export function buildGroupUserPersonasText(identities: UserIdentity[], activeName: string): string {
+    const names = identities.map(identity => identity.name).join(", ");
+    const lines: string[] = [
+        `The user plays ${identities.length} separate members of this group: ${names}. They are different people in the story, but every line from any of them is written by the user — never write lines for any of them. Their messages in the chat history are labelled with their own names.`,
+        `The user is currently speaking as ${activeName}.`,
+    ];
+    for (const identity of identities) {
+        const parts: string[] = [`[${identity.name}]`];
+        if (identity.gender && identity.gender !== "保密") parts.push(`Gender: ${identity.gender}`);
+        if (identity.age) parts.push(`Age: ${identity.age}`);
+        if (identity.occupation) parts.push(`Occupation: ${identity.occupation}`);
+        if (identity.bio) parts.push(`Bio: ${identity.bio}`);
+        if (identity.customSettings) parts.push(identity.customSettings);
+        lines.push(parts.join("\n"));
+    }
+    return lines.join("\n\n");
+}
+
 // ── Helper: determine processing order from prompt_order ──
 function buildProcessingOrder(preset: PresetConfig): Prompt[] {
     if (!preset.prompt_order?.length) return preset.prompts;
@@ -1704,6 +1726,8 @@ export interface GroupAssemblerInput {
     regexes: RegexConfig[];
     appTags?: string[];
     userIdentity?: UserIdentity | null;
+    /** 双 user 群里我用的全部身份（两个及以上才用）；userIdentity 是现在发言的那个 */
+    userIdentities?: UserIdentity[];
     userName?: string;
     groupName?: string;
     memberNames?: string;
@@ -1865,6 +1889,10 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
     } = input;
     const activeTags = input.appTags ? [...input.appTags] : ["group_chat"];
     const resolvedUserName = userIdentity?.name || userName;
+    // 双 user 群：{{user}} 是几个身份一起（「小满、阿澈」）——历史里 user 那几条是他们轮流说的
+    const macroUserName = input.userIdentities && input.userIdentities.length > 1
+        ? input.userIdentities.map(identity => identity.name).join("、")
+        : resolvedUserName;
     const blocks: PromptBlock[] = [];
     const timeAware = resolveTimeAware(input.timeAware);
     const groupTimeContext = input.timeContext
@@ -1886,7 +1914,9 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
     const SKIP_IN_MEMBER = new Set(["personaDescription"]);
 
     // 1. User persona block before members and chat history.
-    const userPersonaText = buildUserPersonaText(userIdentity, resolvedUserName);
+    const userPersonaText = input.userIdentities && input.userIdentities.length > 1
+        ? buildGroupUserPersonasText(input.userIdentities, resolvedUserName)
+        : buildUserPersonaText(userIdentity, resolvedUserName);
     blocks.push({
         text: wrapXml("personaDescription", userPersonaText),
         role: "system",
@@ -1927,7 +1957,7 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
         for (const wb of m.worldBooks) {
             if (!isSharedBook(wb.id) || seenSharedBooks.has(wb.id)) continue;
             seenSharedBooks.add(wb.id);
-            const bookEngine = new MacroEngine((bookBinderNames.get(wb.id) ?? []).join("、"), resolvedUserName);
+            const bookEngine = new MacroEngine((bookBinderNames.get(wb.id) ?? []).join("、"), macroUserName);
             applyTimeContextToMacroEngine(bookEngine, groupTimeContext);
             const activated = (wb.entries || []).filter(entry =>
                 !entry.disable && isWorldBookEntryActivated(entry, activationContext));
@@ -1962,7 +1992,7 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
 
     for (const m of members) {
         const char = m.character;
-        const engine = new MacroEngine(char.name, resolvedUserName);
+        const engine = new MacroEngine(char.name, macroUserName);
         applyTimeContextToMacroEngine(
             engine,
             input.memberTimeContexts?.[char.id] ?? buildCharacterTimeContext(char.timeZone),
@@ -2097,7 +2127,7 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
         const memberNameStr = memberNames || members.map(m => m.character.name).join("、");
 
         // Create a macro engine for group-level prompts ({{char}} = all member names)
-        const groupEngine = new MacroEngine(memberNameStr, resolvedUserName);
+        const groupEngine = new MacroEngine(memberNameStr, macroUserName);
         applyTimeContextToMacroEngine(groupEngine, groupTimeContext);
         groupEngine.group = groupName || "";
         groupEngine.lastUserMessage = history.filter(msg => resolveHistoryPromptRole(msg) === "user").pop()?.content ?? "";

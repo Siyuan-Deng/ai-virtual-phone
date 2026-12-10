@@ -5,6 +5,7 @@
 
 import { ChatSession, loadChatSessions, saveChatSessions } from "./chat-storage";
 import { loadCharacters } from "./character-storage";
+import { getGroupUserIdentities } from "./group-user-identities";
 
 export const GROUP_SELF_KEY = "self";
 
@@ -144,6 +145,8 @@ export function resolveGroupMemberKeyByName(
     const trimmed = name.trim();
     if (!trimmed) return null;
     if (trimmed === userName || trimmed === "你") return GROUP_SELF_KEY;
+    // 双 user 群：哪个身份都是「我」
+    if (getGroupUserIdentities(session).some(identity => identity.name === trimmed)) return GROUP_SELF_KEY;
     const chars = loadCharacters();
     const inGroup = (session.participantIds || [])
         .map(id => chars.find(c => c.id === id))

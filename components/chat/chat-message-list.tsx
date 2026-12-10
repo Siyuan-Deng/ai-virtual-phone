@@ -5,7 +5,8 @@ import { ChevronLeft } from "lucide-react";
 import { loadChatSessions, loadChatContacts, ChatSession, createOrGetSession, createGroupSession, pushChatMessage, addChatContact, loadChatMessages, getLastVisibleSessionMessage, getChatMessagePreview } from "@/lib/chat-storage";
 import { loadCharacters } from "@/lib/character-storage";
 import { Character } from "@/lib/character-types";
-import { resolveUserIdentity } from "@/lib/settings-storage";
+import { loadUserIdentities, resolveUserIdentity } from "@/lib/settings-storage";
+import { getGroupUserIdentities, groupUserAvatarKey } from "@/lib/group-user-identities";
 import type { UserIdentity } from "@/components/settings/user-identity";
 import { PENDING_REPLY_PREFIX } from "@/lib/friend-request-engine";
 import { clearRequestsForCharacter, dispatchFriendRequestUpdated } from "@/lib/friend-request-storage";
@@ -632,13 +633,19 @@ export function ChatMessageList({ onCloseApp, activeSession, onSelectSession, on
             {showGroupCreate && (
                 <GroupCreateModal
                     onClose={() => setShowGroupCreate(false)}
-                    onCreate={(groupName, participantIds, isSpectator) => {
-                        const newSession = createGroupSession(groupName, participantIds, { isSpectator });
-                        const userName = resolveUserIdentity()?.name ?? "用户";
+                    onCreate={(groupName, participantIds, isSpectator, userIdentityIds) => {
+                        const newSession = createGroupSession(groupName, participantIds, { isSpectator, userIdentityIds });
+                        const allIdentities = loadUserIdentities();
+                        // 双 user 群：第一个身份邀请其余的人（角色 + 别的身份）
+                        const identityNames = userIdentityIds
+                            .map(id => allIdentities.find(item => item.id === id)?.name)
+                            .filter((name): name is string => Boolean(name));
+                        const userName = identityNames[0] ?? resolveUserIdentity()?.name ?? "用户";
                         const allChars = loadCharacters();
-                        const memberNames = participantIds
-                            .map(id => allChars.find(c => c.id === id)?.name ?? "未知")
-                            .join("、");
+                        const memberNames = [
+                            ...participantIds.map(id => allChars.find(c => c.id === id)?.name ?? "未知"),
+                            ...identityNames.slice(1),
+                        ].join("、");
                         pushChatMessage({
                             sessionId: newSession.id,
                             role: "system",
@@ -766,9 +773,17 @@ function SessionItem({ session, onSelect, isPinned }: { session: ChatSession, on
     // Group chat: build grid of participant avatars (2×2)
     const isGroup = session.isGroup;
     const userIdentity = isGroup ? resolveUserIdentity(undefined, "group_chat") : null;
+    // 双 user 群：几个身份都进九宫格
+    const groupIdentities = isGroup ? getGroupUserIdentities(session) : [];
     const groupAvatarItems = isGroup
         ? [
-            ...(userIdentity ? [{ id: "self", name: userIdentity.name || "我", avatar: avatarUrls.self || userIdentity.avatarUrl || "" }] : []),
+            ...(groupIdentities.length > 0
+                ? groupIdentities.map(identity => ({
+                    id: `self:${identity.id}`,
+                    name: identity.name,
+                    avatar: avatarUrls[groupUserAvatarKey(session, identity.id)] || identity.avatarUrl || "",
+                }))
+                : userIdentity ? [{ id: "self", name: userIdentity.name || "我", avatar: avatarUrls.self || userIdentity.avatarUrl || "" }] : []),
             ...((session.participantIds || [])
                 .map(id => chars.find(c => c.id === id))
                 .filter(Boolean) as Character[])
