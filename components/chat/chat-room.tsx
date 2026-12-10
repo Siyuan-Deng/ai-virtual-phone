@@ -12,7 +12,7 @@ import { MessageBubble, MediaDetailModal, prewarmStickerCache, BilingualTextBloc
 import { GeneratedImageErrorDialog } from "./generated-image-error-dialog";
 import { PhotoInputModal, TextPhotoModal, VoiceRecordModal, RedPacketModal, LocationInputModal, SystemInstructionModal } from "./rich-input-modals";
 import { EmojiGlyph, EmojiPanel, StickerPanel } from "./emoji-panel";
-import { collectReactionChips, formatReactionNoticeText, getCharReactions, getQuickReactions, matchAllowedReaction, resolveReactionTarget, stripEmojiVariation } from "@/lib/chat-reactions";
+import { collectReactionChips, formatReactionNoticeText, formatUserReactionNoticeText, getCharReactions, getQuickReactions, isUserReactionNotice, matchAllowedReaction, resolveReactionTarget, stripEmojiVariation } from "@/lib/chat-reactions";
 import { StickerSearchSuggest } from "./sticker-search-suggest";
 import { StateValuesPanel } from "./state-values-panel";
 import { generateChatCompletion, generateOfflineChatCompletion, generateChatFanwaiCompletion, flattenCompletionResult, ChatEngineError } from "@/lib/chat-engine";
@@ -1550,14 +1550,45 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         const at = freshChipAtRef.current.get(key);
         return at !== undefined && Date.now() - at < 1200;
     };
-    /** {{user}} 给角色的某条消息贴表情；再点同一个 = 取消 */
+    /** {{user}} 给角色的某条消息贴表情；再点同一个 = 取消。
+     *  跟角色贴表情一样在最后落一条「你回应了XX的消息：💗」；取消就把那条删掉，换表情就删旧的、落新的 */
     const selectUserReaction = (messageId: string, emoji: string) => {
-        const current = messages.find(m => m.id === messageId)?.userReaction;
-        const next = current && stripEmojiVariation(current) === stripEmojiVariation(emoji) ? undefined : emoji;
-        if (updateChatMessage(messageId, { userReaction: next })) {
-            setMessages(prev => prev.map(m => (m.id === messageId ? { ...m, userReaction: next } : m)));
-        }
         setReactionPicker(null);
+        const target = messages.find(m => m.id === messageId);
+        if (!target) return;
+        const current = target.userReaction;
+        const next = current && stripEmojiVariation(current) === stripEmojiVariation(emoji) ? undefined : emoji;
+        if (!updateChatMessage(messageId, { userReaction: next })) return;
+        const sessionId = target.sessionId;
+        const oldNoticeIds = loadChatMessages(sessionId)
+            .filter(m => isUserReactionNotice(m) && m.mediaData?.reactionTargetId === messageId)
+            .map(m => m.id);
+        if (oldNoticeIds.length > 0) deleteChatMessagesByIds(sessionId, oldNoticeIds);
+        let notice: ChatMessage | null = null;
+        if (next) {
+            const userName = userIdentity?.name || "我";
+            const targetName = target.senderName || character?.name || "对方";
+            notice = pushChatMessage({
+                sessionId,
+                role: "user",
+                content: formatUserReactionNoticeText(userName, targetName, next),
+                mediaType: "reaction",
+                mediaData: {
+                    reactionEmoji: next,
+                    reactionPreview: (target.content || String(target.mediaData?.label ?? "")).replace(/\s+/g, " ").trim().slice(0, 40),
+                    reactionTargetId: messageId,
+                    reactionBy: userName,
+                    recipientName: targetName,
+                },
+            });
+        }
+        const dropped = new Set(oldNoticeIds);
+        setMessages(prev => {
+            const kept = prev
+                .filter(m => !dropped.has(m.id))
+                .map(m => (m.id === messageId ? { ...m, userReaction: next } : m));
+            return notice ? [...kept, notice] : kept;
+        });
     };
     /** 双击角色气泡：在气泡右边竖着弹三个快捷表情（挂在聊天窗上，按气泡位置算，滚动就收起） */
     const openReactionPicker = (messageId: string, bubble: HTMLElement) => {
@@ -6845,6 +6876,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                             <>
                                                 {msg.mediaType === "reaction"
                                                     ? (() => {
+                                                        if (isUserReactionNotice(msg)) {
+                                                            const targetName = msg.mediaData?.recipientName || character?.name || "对方";
+                                                            return <>你回应了{sysNoticeCharName(targetName)}的消息：<EmojiGlyph emoji={msg.mediaData?.reactionEmoji || ""} /></>;
+                                                        }
                                                         const reactor = msg.mediaData?.reactionBy || msg.senderName || character?.name || "对方";
                                                         return <>{sysNoticeCharName(reactor)}回应了你的消息：<EmojiGlyph emoji={msg.mediaData?.reactionEmoji || ""} /></>;
                                                     })()

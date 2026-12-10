@@ -13,6 +13,7 @@ import { kvGet, kvSet, registerKvMigration } from "./kv-db";
 import { emitChatPluginEvent, runChatPluginTransformSync } from "./chat-plugin-hooks";
 import { parseAIResponse } from "./rich-message-parser";
 import { formatRichMediaForHistory } from "./llm-prompt-assembler";
+import { isUserReactionNotice, stripEmojiVariation } from "./chat-reactions";
 import { extractTextToolDirectiveText } from "./text-tool-protocol";
 
 export const DEFAULT_VISION_IMAGE_PROMPT_LIMIT = 1;
@@ -171,7 +172,7 @@ export type ChatMessage = {
         contactCardName?: string; // 名片被推荐人名字（渲染时按推荐人同世界实时解析，未建档也可成卡）
         senderName?: string;      // 转账发起人显示名（群聊）
         recipientId?: string;     // 转账收款人角色 ID
-        recipientName?: string;   // 转账收款人显示名
+        recipientName?: string;   // 转账收款人显示名；{{user}} 贴表情的提示里 = 被回应的人
         claimedBy?: string[];     // 群红包已领取人名列表
         claimedAmounts?: Record<string, number>; // 拼手气红包：每人领取金额
         walletTransactionId?: string; // 发送红包/转账时扣款流水
@@ -407,6 +408,7 @@ export function getChatMessagePreview(msg: ChatMessage): string {
     if (callCancel) return `你取消了${callCancel[1]}`;
 
     if (msg.mediaType === "reaction" && msg.mediaData?.reactionEmoji) {
+        if (isUserReactionNotice(msg)) return `你回应了${msg.mediaData.recipientName || "对方"}的消息：${msg.mediaData.reactionEmoji}`;
         const sess = _sessionsCache.find(s => s.id === msg.sessionId);
         const reactor = msg.mediaData.reactionBy || msg.senderName || (!sess?.isGroup
             ? loadCharacters().find(c => c.id === sess?.contactId)?.name
@@ -1593,6 +1595,28 @@ function expandToolExecutionDeleteSet(messages: ChatMessage[]): ChatMessage[] {
     return expanded;
 }
 
+/** {{user}} 贴表情的那条灰字被删了：跟角色那边一样，被贴那条下面的小方框也跟着没（清掉它的 userReaction）。
+ *  已经换成别的表情了（换表情时先删旧灰字）就不动；要在 _messagesCache 去掉删除项之后跑 */
+function dropUserReactionsOfDeletedNotices(deletedMessages: readonly ChatMessage[]): void {
+    const changed: ChatMessage[] = [];
+    for (const notice of deletedMessages) {
+        if (!isUserReactionNotice(notice)) continue;
+        const targetId = notice.mediaData?.reactionTargetId;
+        const emoji = notice.mediaData?.reactionEmoji;
+        if (!targetId || !emoji) continue;
+        const idx = _messagesCache.findIndex(m => m.id === targetId);
+        if (idx < 0) continue;
+        const target = _messagesCache[idx];
+        if (!target.userReaction || stripEmojiVariation(target.userReaction) !== stripEmojiVariation(emoji)) continue;
+        if (_messagesCache.some(m => isUserReactionNotice(m) && m.mediaData?.reactionTargetId === targetId)) continue;
+        const next = { ...target };
+        delete next.userReaction;
+        _messagesCache[idx] = next;
+        changed.push(next);
+    }
+    if (changed.length > 0) dbPutMessages(changed);
+}
+
 export function deleteChatMessage(messageId: string) {
     const targetMsg = _messagesCache.find(m => m.id === messageId);
     if (!targetMsg) return;
@@ -1603,6 +1627,7 @@ export function deleteChatMessage(messageId: string) {
     _messagesCache = _messagesCache.filter(message => !deletedIds.has(message.id));
     carryFoldedPanelToRemainingBatch(deletedMessages);
     syncDeletedResponseBatchMetadata(deletedMessages);
+    dropUserReactionsOfDeletedNotices(deletedMessages);
     dbDeleteMessagesByIds([...deletedIds]);
 
     // Recalculate the last message for the session to update the preview
@@ -1639,6 +1664,7 @@ export function deleteChatMessagesFrom(messageId: string) {
 
     _messagesCache = _messagesCache.filter(m => !deletedIdSet.has(m.id));
     syncDeletedResponseBatchMetadata(deletedMessages);
+    dropUserReactionsOfDeletedNotices(deletedMessages);
     dbDeleteMessagesByIds(deletedIds);
 
     const lastMsg = getLastVisibleSessionMessage(sessionId);
@@ -1674,6 +1700,7 @@ export function deleteChatMessagesByIds(sessionId: string, messageIds: string[])
     _messagesCache = _messagesCache.filter(m => m.sessionId !== sessionId || !deletedIdSet.has(m.id));
     carryFoldedPanelToRemainingBatch(deletedMessages);
     syncDeletedResponseBatchMetadata(deletedMessages);
+    dropUserReactionsOfDeletedNotices(deletedMessages);
     dbDeleteMessagesByIds(deletedIds);
     reindexSessionMessageOrders(sessionId);
 
@@ -2149,6 +2176,7 @@ function carryUserReactions(oldMessages: readonly ChatMessage[], newMessages: Ch
     const reacted = oldMessages.filter(m => m.userReaction && isReactableAssistantBubble(m));
     if (reacted.length === 0) return;
     const taken = new Set<string>();
+    const moved = new Map<string, string>();
     for (const old of reacted) {
         const sender = old.senderCharacterId || "";
         const oldBubbles = oldMessages.filter(m => isReactableAssistantBubble(m) && (m.senderCharacterId || "") === sender);
@@ -2161,7 +2189,18 @@ function carryUserReactions(oldMessages: readonly ChatMessage[], newMessages: Ch
         if (!target || taken.has(target.id)) continue;
         target.userReaction = old.userReaction;
         taken.add(target.id);
+        moved.set(old.id, target.id);
     }
+    // 那条「你回应了XX的消息」灰字也改指新 id，之后取消 / 删提示还能对上
+    const changedNotices: ChatMessage[] = [];
+    _messagesCache.forEach((msg, idx) => {
+        const to = isUserReactionNotice(msg) ? moved.get(msg.mediaData?.reactionTargetId || "") : undefined;
+        if (!to) return;
+        const next = { ...msg, mediaData: { ...msg.mediaData, reactionTargetId: to } };
+        _messagesCache[idx] = next;
+        changedNotices.push(next);
+    });
+    if (changedNotices.length > 0) dbPutMessages(changedNotices);
 }
 
 export function replaceResponseBatchWithParts(

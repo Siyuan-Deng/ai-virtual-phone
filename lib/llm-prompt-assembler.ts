@@ -1308,6 +1308,8 @@ export function formatRichMediaForHistory(msg: ChatMessage, userName: string, ch
         case "quote":
             return `[引用:${d?.quotePreview ?? ""}]${msg.content}`;
         case "reaction":
+            // {{user}} 自己贴表情的灰字不进上下文（被贴的那条后面已经写了）
+            if (msg.role === "user") return "";
             return d?.reactionEmoji ? `[回应:${d.reactionEmoji}:${d.reactionPreview ?? ""}]` : "";
         case "music": {
             const artist = d?.musicArtist ? `-${d.musicArtist}` : "";

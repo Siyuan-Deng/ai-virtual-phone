@@ -2,7 +2,9 @@ import type { ChatMessage, ChatSession } from "./chat-storage";
 
 /**
  * 聊天贴表情（回应）。
- * - {{user}} 贴给角色消息的：存在那条角色消息的 userReaction 上，不出系统提示。
+ * - {{user}} 贴给角色消息的：存在那条角色消息的 userReaction 上；同时跟角色那边一样落一条 mediaType "reaction"
+ *   的提示（role user），界面上是「你回应了XX的消息：💗」灰字。这条提示只给人看，不进提示词（提示词里已经有
+ *   「我给上面这条消息贴了表情」）；取消 / 换表情时旧提示删掉，删掉提示时表情也跟着清掉，两边同进同出。
  * - 角色贴给 {{user}} 消息的：AI 回复里的 [回应:表情:原文]，存成一条 mediaType "reaction" 的消息，
  *   界面上是「XX回应了你的消息：💗」灰字，同时在被回应的那条下面出小方框。
  *   被回应的是哪条从这条提示上算（reactionTargetId，没有就按原文找），所以删掉 / 重试那一轮时
@@ -56,6 +58,16 @@ export function formatReactionNoticeText(reactorName: string, emoji: string): st
     return `${reactorName || "对方"}回应了你的消息：${emoji}`;
 }
 
+/** {{user}} 贴表情那条提示：跟角色的「XX回应了你的消息」同一个说法，反过来 */
+export function formatUserReactionNoticeText(userName: string, targetName: string, emoji: string): string {
+    return `${userName || "我"}回应了${targetName || "对方"}的消息：${emoji}`;
+}
+
+/** {{user}} 自己贴表情时落的那条灰字提示（不是角色贴的） */
+export function isUserReactionNotice(msg: Pick<ChatMessage, "role" | "mediaType">): boolean {
+    return msg.role === "user" && msg.mediaType === "reaction";
+}
+
 /** 提示词里 {{user}} 贴的表情：跟撤回提示一样，接在那条消息后面 */
 export function formatUserReactionNote(userName: string, emoji: string): string {
     return `${userName || "我"}给上面这条消息贴了表情：${emoji}`;
@@ -75,7 +87,8 @@ function messageMatchText(msg: ChatMessage): string {
 function isReactableUserMessage(msg: ChatMessage): boolean {
     if (msg.role !== "user" || msg.isRetracted) return false;
     if (msg.mediaType === "tool_result" || msg.mediaType === "tool_notice" || msg.mediaType === "tool_call"
-        || msg.mediaType === "memory_write_request" || msg.mediaType === "poke" || msg.mediaType === "system_instruction") return false;
+        || msg.mediaType === "memory_write_request" || msg.mediaType === "poke" || msg.mediaType === "reaction"
+        || msg.mediaType === "system_instruction") return false;
     return true;
 }
 
@@ -120,7 +133,8 @@ export function collectReactionChips(messages: readonly ChatMessage[]): Map<stri
         if (msg.userReaction && msg.role === "assistant") {
             put(msg.id, "user", msg.userReaction);
         }
-        if (msg.mediaType === "reaction" && !msg.isRetracted) {
+        // {{user}} 自己那条提示只是灰字，小方框按上面的 userReaction 算
+        if (msg.mediaType === "reaction" && !msg.isRetracted && !isUserReactionNotice(msg)) {
             const emoji = msg.mediaData?.reactionEmoji;
             if (!emoji) return;
             const stored = msg.mediaData?.reactionTargetId;
