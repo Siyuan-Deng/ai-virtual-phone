@@ -6787,13 +6787,13 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     // 番外指令卡后面第一条总是标时间：故事里的时间和发指令的时间没关系
                     const showTime = shouldShowTimestamp(msg.createdAt, prevVisibleMsg?.createdAt ?? null)
                         || (fanwaiMode && !!prevVisibleMsg?.fanwai && uiRole(msg) !== "system");
-                    // 双 user 群：这条是哪个身份说的；不是主身份的画在左边（像群友，名字旁带「我」）
+                    // 双 user 群：这条是哪个身份说的；现在发言的身份在右边，别的身份跟角色一样在左边、带名字
                     const userIdentityIdOf = (m: ChatMessage): string => (groupUserIdentities.find(item => item.id === m.senderIdentityId) || groupUserIdentities[0])?.id || "";
                     // 只管气泡：「X回应了…」「拍了拍」这些 role=user 的灰字提示照旧居中
                     const msgUserIdentity = msg.role === "user" && uiRole(msg) === "user" && groupUserIdentities.length > 0
                         ? groupUserIdentities.find(item => item.id === msg.senderIdentityId) || groupUserIdentities[0]
                         : null;
-                    const isSecondarySelf = !!msgUserIdentity && isMultiUser && msgUserIdentity.id !== groupUserIdentities[0].id;
+                    const isOtherSelf = !!msgUserIdentity && isMultiUser && msgUserIdentity.id !== userIdentity?.id;
                     const msgUserName = msgUserIdentity ? groupUserDisplayName(msgUserIdentity) : "";
                     const isConsecutive = prevVisibleMsg && !showTime && uiRole(prevVisibleMsg) === uiRole(msg) && uiRole(msg) !== "system"
                         && (!session.isGroup || prevVisibleMsg.senderCharacterId === msg.senderCharacterId)
@@ -6877,7 +6877,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                 className="chat-msg-wrapper"
                                 data-role={uiRole(msg)}
                                 {...(msgUserIdentity ? { "data-identity": msgUserIdentity.id } : {})}
-                                {...(isSecondarySelf ? { "data-user-side": "left" } : {})}
+                                {...(isOtherSelf ? { "data-user-side": "left" } : {})}
                                 {...(isEmptyBubble && renderMsg.reasoningText ? { "data-reasoning-empty": "" } : {})}
                                 {...(isConsecutive ? { "data-consecutive": "" } : {})}
                                 {...(activeMessageId === msg.id ? { "data-active": "" } : {})}
@@ -7084,8 +7084,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                             {session.isGroup && msg.role !== "user" && (
                                                 <span className="chat-group-sender-name">{msg.senderName || ""}{renderGroupRoleBadge(msg.senderCharacterId)}</span>
                                             )}
-                                            {isSecondarySelf && (
-                                                <span className="chat-group-sender-name">{msgUserName}<span className="chat-self-badge">我</span></span>
+                                            {isOtherSelf && (
+                                                <span className="chat-group-sender-name">{msgUserName}</span>
                                             )}
                                             <div
                                             {...(editingMessageId !== msg.id ? {

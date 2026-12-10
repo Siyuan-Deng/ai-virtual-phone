@@ -96,7 +96,7 @@ export type ChatSession = {
     groupMutes?: Record<string, string>; // (characterId | "self") → mute expiry ISO
     allowAdminActionsOnUser?: boolean; // characters may kick/mute the user (default off)
     isSpectator?: boolean; // 围观群：用户不在群内，只能生成/线下
-    /** 双 user 群：我在群里用的身份（面具 id），按建群时选的顺序，第一个是主身份（消息在右边）。空 = 老群，照旧用绑定的人设 */
+    /** 双 user 群：我在群里用的身份（面具 id），按建群时选的顺序，第一个是主身份。空 = 老群，照旧用绑定的人设 */
     userIdentityIds?: string[];
     /** 现在以哪个身份发言（userIdentityIds 里的一个）；空 = 第一个 */
     activeUserIdentityId?: string;

@@ -1611,27 +1611,14 @@
 .chat-role-badge-owner { background: #f0a020; }
 .chat-role-badge-admin { background: #4f9cf0; }
 
-/* ── 双 user 群：不是主身份发的消息画在左边，像群友一样（头像在左、名字 +「我」、白气泡）──
-   [data-identity] 是身份 id，[data-user-side="left"] 只在非主身份那几条上 */
+/* ── 双 user 群：现在发言的身份在右边，别的身份画在左边，跟角色一样（头像在左、名字、白气泡）──
+   [data-identity] 是身份 id，[data-user-side="left"] 只在不是现在发言的身份那几条上 */
 .chat-msg-wrapper[data-user-side="left"] { justify-content: flex-start; }
 .chat-msg-wrapper[data-user-side="left"] > .chat-msg-avatar { order: -1; }
 .chat-msg-wrapper[data-user-side="left"] .chat-bubble-role-user {
   background: var(--c-bubble-other);
   color: var(--c-text-title);
 }
-.chat-self-badge {
-  display: inline-block;
-  margin-left: 4px;
-  padding: 0 5px;
-  font-size: calc(9px*var(--app-text-scale,1));
-  line-height: 1.55;
-  border-radius: 3px;
-  background: color-mix(in srgb, #4f9cf0 15%, transparent);
-  color: #4f9cf0;
-  font-weight: 500;
-  vertical-align: 1px;
-}
-
 /* 标题下面「以 XX 发言 ▾」：和「对方正在输入」同一个位置，生成时让给输入提示 */
 .chat-speaker-switch {
   position: absolute;
