@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Copy, History, ImagePlus, Info, MoreHorizontal, Pencil, Plus, RotateCcw, Send, Square, SquareTerminal, Sun, Trash2, WandSparkles, X, Zap } from "lucide-react";
-import { addMixInstruction, clearMixTurns, continueMix, deleteMixInstruction, resolveMixApiConfig, editMixTurn, generateMixOpening, generateMixReply, isMixGeneratedOpeningOnly, canReplayMixFrom, limitMixTurns, MIX_STORE_SNAPSHOT_TURNS, mixTurnRawText, recordMixPanelStore, refreshMixOpening, regenerateMixTail, rerollMixReply, rerunMixFilters, runMixEditSync, runMixSessionEnd, setMixTurnSummary, truncateMixAfterTurn } from "@/lib/mixology/engine";
+import { addMixInstruction, clearMixTurns, continueMix, deleteMixInstruction, resolveMixApiConfig, editMixTurn, generateMixOpening, generateMixReply, isMixGeneratedOpeningOnly, canReplayMixFrom, limitMixTurns, MIX_STORE_SNAPSHOT_TURNS, mixTurnRawText, recordMixPanelStore, refreshMixOpening, regenerateMixTail, rerollMixReply, rerunMixFilters, runMixEditSync, runMixSessionEnd, setMixTurnSummary, stopMixKeepingPartial, truncateMixAfterTurn } from "@/lib/mixology/engine";
 import { loadMixQuickInstructions, MIX_SUMMARY_ROUNDS_MAX, MIX_SUMMARY_ROUNDS_MIN, saveMixQuickInstructions } from "@/lib/mixology/prefs";
 import { extractMixSummary, listMixSummaryRows, stripMixSummary, stripMixSummaryStreaming } from "@/lib/mixology/summary";
 import { findMixConnector, getMixMaterial, getMixSession, isMixBuiltinId, listMixPickables, loadMixSessionBg, MIX_CABINET_UPDATED_EVENT, patchMixSessionMeta, resolveMixRecipeMaterials, saveMixMaterial, saveMixSession, saveMixSessionBg } from "@/lib/mixology/storage";
@@ -983,6 +983,8 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
             commit();
             await pending;
             commit();
+            // 停止输出、写出来的那半截存下了：也说一声停了
+            if (stoppedRef.current) onToast("已停止输出");
         } catch (error) {
             commit();
             const message = error instanceof Error ? error.message : "生成失败，请重试。";
@@ -1010,14 +1012,14 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
     };
 
     /**
-     * 停止输出：掐断这次请求。写了一半的不存（半个状态栏、写一半的标记行都不算数），
-     * 你刚发的那句留着，想要可以重说或续写——和聊天、剧情的停止一样。
-     * 正文已经写完、正在跑出杯后那几道的话就停不住了，这一轮照常落库。
+     * 停止输出：掐断这次请求，已经写出来的那段留下，存成这一轮的回复（写到哪留到哪）。
+     * 一个字正文都还没写出来就停：什么都不存，你刚发的那句留着，想要可以重说或续写。
+     * 退出对局时顺手掐断的不算这个，照旧不存。
      */
     const stopGeneration = () => {
-        if (!busyRef.current) return;
+        if (!busyRef.current || !abortRef.current) return;
         stoppedRef.current = true;
-        abortRef.current?.abort();
+        stopMixKeepingPartial(abortRef.current);
     };
 
     /** 点快捷指令：气泡上只有按钮上的字，输入框里打了一半的话留着不动 */
