@@ -18,6 +18,7 @@ import { scopeMixCss } from "@/lib/mixology/css-scope";
 import { MIX_KIND_LABELS, MIX_OPENING_GENERATE, MIX_SLOT_ORDER, mixEncoreRenderHtml, mixEntryFor, mixPanelLayoutOf, mixPanelSlotOf, mixSlotEntries, mixTurnEncoreBlocks, mixTurnTicketBlocks, type MixCharacterCard, type MixFilterRule, type MixMaterial, type MixMaterialKind, type MixMechanismMaterial, type MixPanelLayout, type MixSession, type MixSlotEntry, type MixState, type MixTicketMaterial, type MixTurn, type MixDialogueButton } from "@/lib/mixology/types";
 import { applyMixFilterRules, mixInsertMark, mixStreamText, placeMixBlocks } from "@/lib/mixology/prose";
 import { splitMixThinkStreaming } from "@/lib/mixology/think";
+import { describeMixFailure } from "@/lib/mixology/failure";
 import { MixProseView } from "./prose-view";
 import { MixRichText } from "./rich-text";
 import { KindGlyph, MixConfirm, MixKindAvatar, MixRoundsStepper } from "./mixology-shared";
@@ -254,6 +255,13 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
     const [session, setSession] = useState<MixSession | null>(() => getMixSession(sessionId));
     const [input, setInput] = useState("");
     const [busy, setBusy] = useState(false);
+    /**
+     * 上一次生成失败：挂在失败时对局的最后一条上（通常是你刚发的那句），
+     * 那句旁边亮一个红色感叹号、下面一行小字写原因。不落库——退出对局就没了，
+     * 再生成一次、或者最后一条换了（删了、编辑了），它也就不显示了。
+     */
+    const [failure, setFailure] = useState<{ turnId: string; message: string } | null>(null);
+    const [failOpen, setFailOpen] = useState(false);
     /**
      * 正在写的那一段。模型每吐一小段就回调一次，一个 token 重渲染一次太浪费，
      * 所以先攒在 ref 里，按帧合批推给界面。
@@ -708,7 +716,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
     /** 内容长高了（新一轮到达、生成态切换、流式又写出一段）按当前落点再落一次 */
     useEffect(() => {
         applyStick();
-    }, [session?.turns.length, busy, live, applyStick]);
+    }, [session?.turns.length, busy, live, failure, failOpen, applyStick]);
 
     /**
      * 滚动区里的沙盒 iframe——开场画布、每轮的小票与小剧场、末尾的静态小品——高度都是
@@ -954,8 +962,16 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
         );
     }
 
-    const run = async (action: (signal: AbortSignal, commit: () => void, onDelta: (chunk: string, kind?: "think") => void) => Promise<unknown>) => {
+    /**
+     * send：这次是发言（发出去的那句要先落库）；restore：失败时放回输入框的字。
+     * 发言在落库之前就失败了（比如落杯前钩子出错），这句话根本没进对局，
+     * 没有哪条消息可挂感叹号，只能退回弹一句提示。
+     */
+    const run = async (action: (signal: AbortSignal, commit: () => void, onDelta: (chunk: string, kind?: "think") => void) => Promise<unknown>, opts?: { send?: boolean; restore?: string }) => {
         if (busy) return;
+        setFailure(null);
+        setFailOpen(false);
+        const tailBefore = getMixSession(sessionId)?.turns.at(-1)?.id;
         const controller = new AbortController();
         abortRef.current = controller;
         stoppedRef.current = false;
@@ -988,8 +1004,18 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
         } catch (error) {
             commit();
             const message = error instanceof Error ? error.message : "生成失败，请重试。";
-            if (!controller.signal.aborted) onToast(message);
-            else if (stoppedRef.current) onToast("已停止输出");
+            if (!controller.signal.aborted) {
+                const tail = getMixSession(sessionId)?.turns.at(-1);
+                if (!tail || (opts?.send && tail.id === tailBefore)) {
+                    onToast(message);
+                    const restore = opts?.restore;
+                    if (restore) setInput((current) => current || restore);
+                } else {
+                    setFailure({ turnId: tail.id, message });
+                }
+            } else if (stoppedRef.current) {
+                onToast("已停止输出");
+            }
         } finally {
             if (liveFrameRef.current) {
                 window.cancelAnimationFrame(liveFrameRef.current);
@@ -1027,7 +1053,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
         if (busyRef.current) return;
         setRecipeOpen(false);
         stickRef.current = "bottom";
-        void run((signal, commit, onDelta) => generateMixReply(sessionId, label, signal, commit, onDelta, { shortcut: label }));
+        void run((signal, commit, onDelta) => generateMixReply(sessionId, label, signal, commit, onDelta, { shortcut: label }), { send: true });
     };
 
     /** 发一条系统指令：只落库成一张卡、不生成，等下一次开口或续写时一起发给模型 */
@@ -1088,23 +1114,25 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
         // 一开口就把落点钉到底：用户那一轮要等落杯前钩子跑完才落库，
         // 这中间界面还是「没人开过口」的样子，不钉住就会被拽回扉页顶上
         stickRef.current = "bottom";
-        void run((signal, commit, onDelta) => generateMixReply(sessionId, text, signal, commit, onDelta));
+        void run((signal, commit, onDelta) => generateMixReply(sessionId, text, signal, commit, onDelta), { send: true, restore: text });
     };
 
     sayRef.current = (text: string) => {
         if (busyRef.current) return;
         stickRef.current = "bottom";
-        void run((signal, commit, onDelta) => generateMixReply(sessionId, text, signal, commit, onDelta));
+        void run((signal, commit, onDelta) => generateMixReply(sessionId, text, signal, commit, onDelta), { send: true });
     };
 
-    const copyTurn = (turn: MixTurn) => {
+    const copyTurn = (turn: MixTurn) => copyText(turn.text);
+
+    const copyText = (text: string) => {
         const done = () => onToast("已复制");
         if (navigator.clipboard?.writeText) {
-            navigator.clipboard.writeText(turn.text).then(done, () => onToast("复制失败"));
+            navigator.clipboard.writeText(text).then(done, () => onToast("复制失败"));
             return;
         }
         const ta = document.createElement("textarea");
-        ta.value = turn.text;
+        ta.value = text;
         document.body.appendChild(ta);
         ta.select();
         try { document.execCommand("copy"); done(); } catch { onToast("复制失败"); }
@@ -1223,6 +1251,22 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
      * 最后是你的发言（上次没生成出来）就按这句重新生成。
      */
     const tailTurn = session.turns[session.turns.length - 1];
+    /** 失败标记只在它挂的那条还是最后一条、而且没在生成时显示 */
+    const failedTail = failure && !busy && tailTurn?.id === failure.turnId ? failure : null;
+
+    /**
+     * 失败那行的「重试」：最后一条是你的发言就按它重新生成，否则让角色接着往下写；
+     * 「定制开场白」的局开场还没写出来（只有系统指令），重试就是再写一段开场
+     */
+    const retryFailure = () => {
+        if (busyRef.current || !tailTurn) return;
+        stickRef.current = "bottom";
+        void run((signal, _commit, onDelta) => (canWriteOpening
+            ? generateMixOpening(sessionId, signal, onDelta)
+            : tailTurn.role === "user"
+                ? regenerateMixTail(sessionId, signal, onDelta)
+                : continueMix(sessionId, signal, onDelta)));
+    };
     // 「定制开场白」开的局：开场还没写出来（停了 / 失败了），这颗键就是「再写一段开场」
     const canWriteOpening = session.openingIndex === MIX_OPENING_GENERATE && session.turns.every((t) => t.role === "system");
     const canQuickRetell = canWriteOpening
@@ -1685,7 +1729,8 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                         );
                     }
                     return turn.role === "user" ? (
-                        <div className="mix-user-turn" data-turn-id={turn.id} data-mix-round="true" key={turn.id}>
+                        <div className="mix-user-turn" data-turn-id={turn.id} data-mix-round="true" data-failed={failedTail?.turnId === turn.id ? "true" : undefined} key={turn.id}>
+                            {failedTail?.turnId === turn.id ? <span className="mix-fail-mark" aria-label="没调出来">!</span> : null}
                             <div className="mix-user-bubble" data-pressed={pressed} {...pressHandlers(turn.id)}>{turn.text}</div>
                         </div>
                     ) : (
@@ -1706,6 +1751,29 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                         </div>
                     );
                 })}
+                {failedTail ? (() => {
+                    // 失败那一行：挂在最后一条下面。最后一条是你的发言，感叹号已经画在气泡旁边；
+                    // 不是（续写失败之类），感叹号就放在这行开头，整行靠左
+                    const info = describeMixFailure(failedTail.message);
+                    const solo = tailTurn?.role !== "user";
+                    return (
+                        <div className="mix-fail-note" data-solo={solo ? "true" : undefined}>
+                            <div className="mix-fail-line">
+                                {solo ? <span className="mix-fail-mark" aria-hidden="true">!</span> : null}
+                                <span className="mix-fail-title">没调出来</span>
+                                <span className="mix-fail-reason"> · {info.code ? `${info.code} ` : ""}{info.reason}</span>
+                                <button type="button" className="mix-fail-act" data-act="retry" onClick={retryFailure}>重试</button>
+                                <button type="button" className="mix-fail-act" data-act="detail" onClick={() => setFailOpen((open) => !open)}>{failOpen ? "收起" : "看报错"}</button>
+                            </div>
+                            {failOpen ? (
+                                <div className="mix-fail-raw">
+                                    <pre>{failedTail.message}</pre>
+                                    <button type="button" className="mix-fail-copy" onClick={() => copyText(failedTail.message)}><Copy size={12} />复制</button>
+                                </div>
+                            ) : null}
+                        </div>
+                    );
+                })() : null}
                 {busy ? (() => {
                     // 模型写在正文开头的 <think> 先拆出来，和接口单独回传的思维链并成一颗折叠条
                     const split = splitMixThinkStreaming(mixStreamText(live));
