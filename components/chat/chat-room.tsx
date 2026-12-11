@@ -2239,7 +2239,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const loadMoreAnchorRef = useRef<ScrollAnchorSnapshot | null>(null);
     const loadMoreResizeObserverRef = useRef<ResizeObserver | null>(null);
     const loadMoreAnchorTimerRef = useRef<number | null>(null);
-    const initialScrollVersionRef = useRef(0);
+    // 是不是停在最底下附近：滚动时更新；在底部时内容后来变高就跟着贴到底（见下面的 ResizeObserver）
+    const isNearBottomRef = useRef(true);
     const pendingSearchJumpRef = useRef<PendingMessageJump | null>(null);
     const searchJumpHighlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -2352,7 +2353,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         if (!hasMore || loadingMoreRef.current) return;
         stopLoadMoreAnchorTracking();
         loadingMoreRef.current = true;
-        initialScrollVersionRef.current += 1;
         const el = scrollRef.current;
         if (el) {
             loadMoreAnchorRef.current = captureScrollAnchor();
@@ -2406,6 +2406,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             }
             loadMoreScrollRestoreRef.current = null;
             loadingMoreRef.current = false;
+            // 往上翻出来的旧消息要停在原处，不能被「贴到底」拽回去；之后滚动时会重新算
+            isNearBottomRef.current = false;
             prevMsgCountRef.current = displayMessages.length;
             watchLoadMoreAnchorImages(anchor);
             return;
@@ -2420,6 +2422,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             const target = targetId ? document.getElementById(`message-${targetId}`) as HTMLElement | null : null;
             if (targetId && target) {
                 pendingSearchJumpRef.current = null;
+                isNearBottomRef.current = false;
                 scrollElementWithinContainer(el, target, { behavior: "smooth", block: "center" });
                 flashMessageHighlight(targetId);
             } else {
@@ -2432,32 +2435,13 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         if (needsInitialScrollRef.current && displayMessages.length > 0 && el) {
             needsInitialScrollRef.current = false;
             prevMsgCountRef.current = displayMessages.length;
-            const scrollVersion = ++initialScrollVersionRef.current;
-
-            // Wait for all images inside the scroll container to finish loading, then scroll once
-            const imgs = Array.from(el.querySelectorAll("img"));
-            const pending = imgs.filter(img => !img.complete);
-            console.log(`[SCROLL] imgs total=${imgs.length}, pending=${pending.length}`);
-
-            if (pending.length === 0) {
-                el.scrollTop = el.scrollHeight;
-                console.log(`[SCROLL] done (no pending), sH=${el.scrollHeight}`);
-            } else {
-                let loaded = 0;
-                const onDone = () => {
-                    loaded++;
-                    if (loaded >= pending.length) {
-                        if (initialScrollVersionRef.current !== scrollVersion || loadingMoreRef.current) return;
-                        el.scrollTop = el.scrollHeight;
-                        console.log(`[SCROLL] done (all loaded), sH=${el.scrollHeight}`);
-                    }
-                };
-                for (const img of pending) {
-                    img.addEventListener("load", onDone, { once: true });
-                    img.addEventListener("error", onDone, { once: true });
-                }
-            }
+            // 打开就直接到最新一条，不等图片：以前等所有图片加载完才滚，等的时候停在最上面（手机上能看到闪一下），
+            // 有一张图一直没回音就一直停在上面。图片后来撑高的部分由下面的 ResizeObserver 贴到底
+            isNearBottomRef.current = true;
+            el.scrollTop = el.scrollHeight;
         } else if (displayMessages.length > prevMsgCountRef.current && el) {
+            // 来了新消息就到底；直接记成「在底部」，新消息里的图片后来撑高也会跟着贴到底
+            isNearBottomRef.current = true;
             el.scrollTop = el.scrollHeight;
         }
         prevMsgCountRef.current = displayMessages.length;
@@ -2466,21 +2450,51 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     useLayoutEffect(() => {
         if (!offlineMode) return;
         const el = scrollRef.current;
-        if (el) el.scrollTop = el.scrollHeight;
+        if (!el) return;
+        isNearBottomRef.current = true;
+        el.scrollTop = el.scrollHeight;
     }, [offlineMode, offlineTurns.length, isOfflineGenerating, pendingOfflineUserText]);
 
     // 流式预览增量更新时跟随滚动到底：仅在用户本来就停在底部附近时跟随，
     // 用户上翻历史/查看旧消息时绝不拽回底部（否则长回复生成中根本无法阅读）。
-    const isNearBottomRef = useRef(true);
     useEffect(() => {
         const el = scrollRef.current;
         if (!el) return;
+        let lastScrollTop = el.scrollTop;
         const onScroll = () => {
-            // 距底部 < 120px 视为"在底部附近"；用户上翻即停用自动跟随
-            isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+            // 距底部 < 120px 视为"在底部附近"；用户往上翻才停用自动跟随。
+            // 不能只看离底部多远：滚到底的那次 scroll 事件晚一帧才到，图片要是这一帧里撑高了，会被误当成「翻上去了」
+            const top = el.scrollTop;
+            if (el.scrollHeight - top - el.clientHeight < 120) isNearBottomRef.current = true;
+            else if (top < lastScrollTop) isNearBottomRef.current = false;
+            lastScrollTop = top;
         };
         el.addEventListener("scroll", onScroll, { passive: true });
         return () => el.removeEventListener("scroll", onScroll);
+    }, []);
+    // 停在底部时，内容后来变高了（头像、照片、表情包晚一步加载出来；iPhone 上没有 Chrome 那种自带的滚动锚定）
+    // 就跟着贴到底，最新一条一直看得到。往上翻了、正在加载更早的消息、正在跳到某条消息时都不动
+    useEffect(() => {
+        const el = scrollRef.current;
+        if (!el || typeof ResizeObserver === "undefined") return;
+        const pinToBottom = () => {
+            if (!isNearBottomRef.current || loadingMoreRef.current || loadMoreAnchorRef.current || pendingSearchJumpRef.current) return;
+            if (el.scrollHeight - el.scrollTop - el.clientHeight > 1) el.scrollTop = el.scrollHeight;
+        };
+        const resizeObserver = new ResizeObserver(pinToBottom);
+        resizeObserver.observe(el);
+        Array.from(el.children).forEach(child => resizeObserver.observe(child));
+        const mutationObserver = new MutationObserver(records => {
+            for (const record of records) {
+                record.addedNodes.forEach(node => { if (node instanceof Element) resizeObserver.observe(node); });
+                record.removedNodes.forEach(node => { if (node instanceof Element) resizeObserver.unobserve(node); });
+            }
+        });
+        mutationObserver.observe(el, { childList: true });
+        return () => {
+            resizeObserver.disconnect();
+            mutationObserver.disconnect();
+        };
     }, []);
     // 只在接近底部时才跟随，且用 rAF 合并到下一帧，避免每帧 setState 后 layout 抖动
     const streamFollowRef = useRef(0);
@@ -6331,7 +6345,6 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         stopLoadMoreAnchorTracking();
         loadMoreScrollRestoreRef.current = null;
         loadingMoreRef.current = false;
-        initialScrollVersionRef.current += 1;
         needsInitialScrollRef.current = false;
         pendingSearchJumpRef.current = {
             messageId,
