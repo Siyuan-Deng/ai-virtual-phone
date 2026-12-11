@@ -13,7 +13,7 @@ import { applyMixMacros, assembleMixPrompt, MIX_DEFAULT_USER_NAME, MIX_ENCORE_CL
 import { applyMixFilterRules, extractMixBlocks, type MixExtractedBlock } from "./prose";
 import { buildMixRecap, MIX_SUMMARY_RULE, replaceMixSummary } from "./summary";
 import { splitMixThink } from "./think";
-import { loadMixFloatPresetOn, loadMixSummaryDefault } from "./prefs";
+import { loadMixFloatPresetOn, loadMixSummaryDefault, loadMixSummaryRounds } from "./prefs";
 import {
     getMixMaterial,
     getMixSession,
@@ -289,8 +289,9 @@ export function startMixSession(
         openingIndex,
         turns: [],
         state: initialMixState(ticketMats),
-        // 设置里「新对局默认开剧情摘要」：只管开局这一下，之后在修改方案里照常开关
-        ...(loadMixSummaryDefault() ? { summaryMemory: true } : {}),
+        // 设置里「自动摘要」：开局就打开剧情摘要，并按设置里选的轮数回传原文（更早的只发摘要）；
+        // 只管开局这一下，之后在修改方案里照常开关、照常调轮数
+        ...(loadMixSummaryDefault() ? { summaryMemory: true, historyLimit: loadMixSummaryRounds() } : {}),
         createdAt: Date.now(),
         updatedAt: Date.now(),
     };

@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Copy, History, ImagePlus, Info, MoreHorizontal, Pencil, Plus, RotateCcw, Send, Square, SquareTerminal, Sun, Trash2, WandSparkles, X, Zap } from "lucide-react";
 import { addMixInstruction, continueMix, deleteMixInstruction, resolveMixApiConfig, editMixTurn, generateMixReply, canReplayMixFrom, limitMixTurns, MIX_STORE_SNAPSHOT_TURNS, mixTurnRawText, recordMixPanelStore, refreshMixOpening, regenerateMixTail, rerollMixReply, rerunMixFilters, runMixEditSync, runMixSessionEnd, setMixTurnSummary, truncateMixAfterTurn } from "@/lib/mixology/engine";
-import { loadMixQuickInstructions, saveMixQuickInstructions } from "@/lib/mixology/prefs";
+import { loadMixQuickInstructions, MIX_SUMMARY_ROUNDS_MAX, MIX_SUMMARY_ROUNDS_MIN, saveMixQuickInstructions } from "@/lib/mixology/prefs";
 import { extractMixSummary, listMixSummaryRows, stripMixSummary, stripMixSummaryStreaming } from "@/lib/mixology/summary";
 import { findMixConnector, getMixMaterial, getMixSession, isMixBuiltinId, listMixPickables, loadMixSessionBg, MIX_CABINET_UPDATED_EVENT, patchMixSessionMeta, resolveMixRecipeMaterials, saveMixMaterial, saveMixSession, saveMixSessionBg } from "@/lib/mixology/storage";
 import { loadApiConfigs } from "@/lib/settings-storage";
@@ -20,7 +20,7 @@ import { applyMixFilterRules, mixInsertMark, mixStreamText, placeMixBlocks } fro
 import { splitMixThinkStreaming } from "@/lib/mixology/think";
 import { MixProseView } from "./prose-view";
 import { MixRichText } from "./rich-text";
-import { KindGlyph, MixConfirm, MixKindAvatar } from "./mixology-shared";
+import { KindGlyph, MixConfirm, MixKindAvatar, MixRoundsStepper } from "./mixology-shared";
 import { MixTicketFrame } from "./ticket-frame";
 import { audioToBlob, MixMechanismInline, MixMechanismPanel, sendMixDialogue } from "./mechanism-panel";
 import { MixTrustedSlot } from "./trusted-slot";
@@ -2147,16 +2147,23 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                             {histOpen ? (
                                 <div className="mix-histlimit">
                                     <span>回传轮数</span>
-                                    <input
-                                        type="range"
-                                        min={1}
-                                        max={60}
-                                        step={1}
-                                        value={session.historyLimit ?? 60}
-                                        onChange={(e) => setHistoryLimit(Number(e.target.value))}
+                                    {/* − / + 一轮一轮调，中间的数字能直接打；不限时框里写「不限」 */}
+                                    <MixRoundsStepper
+                                        label="回传轮数"
+                                        value={session.historyLimit}
+                                        min={MIX_SUMMARY_ROUNDS_MIN}
+                                        max={MIX_SUMMARY_ROUNDS_MAX}
+                                        allowUnlimited
+                                        onChange={setHistoryLimit}
                                     />
-                                    <b>{session.historyLimit ?? "不限"}</b>
-                                    <button type="button" className="mix-dock-chip" onClick={() => setHistoryLimit(undefined)}>不限</button>
+                                    <button
+                                        type="button"
+                                        className="mix-dock-chip"
+                                        data-on={session.historyLimit ? undefined : "true"}
+                                        onClick={() => setHistoryLimit(undefined)}
+                                    >
+                                        不限
+                                    </button>
                                 </div>
                             ) : null}
                             {histOpen ? (
