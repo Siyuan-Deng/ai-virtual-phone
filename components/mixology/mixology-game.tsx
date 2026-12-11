@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Copy, History, ImagePlus, Info, MoreHorizontal, Pencil, Plus, RotateCcw, Send, Square, SquareTerminal, Sun, Trash2, WandSparkles, X, Zap } from "lucide-react";
-import { addMixInstruction, continueMix, deleteMixInstruction, resolveMixApiConfig, editMixTurn, generateMixReply, canReplayMixFrom, limitMixTurns, MIX_STORE_SNAPSHOT_TURNS, mixTurnRawText, recordMixPanelStore, refreshMixOpening, regenerateMixTail, rerollMixReply, rerunMixFilters, runMixEditSync, runMixSessionEnd, setMixTurnSummary, truncateMixAfterTurn } from "@/lib/mixology/engine";
+import { addMixInstruction, clearMixTurns, continueMix, deleteMixInstruction, resolveMixApiConfig, editMixTurn, generateMixOpening, generateMixReply, isMixGeneratedOpeningOnly, canReplayMixFrom, limitMixTurns, MIX_STORE_SNAPSHOT_TURNS, mixTurnRawText, recordMixPanelStore, refreshMixOpening, regenerateMixTail, rerollMixReply, rerunMixFilters, runMixEditSync, runMixSessionEnd, setMixTurnSummary, truncateMixAfterTurn } from "@/lib/mixology/engine";
 import { loadMixQuickInstructions, MIX_SUMMARY_ROUNDS_MAX, MIX_SUMMARY_ROUNDS_MIN, saveMixQuickInstructions } from "@/lib/mixology/prefs";
 import { extractMixSummary, listMixSummaryRows, stripMixSummary, stripMixSummaryStreaming } from "@/lib/mixology/summary";
 import { findMixConnector, getMixMaterial, getMixSession, isMixBuiltinId, listMixPickables, loadMixSessionBg, MIX_CABINET_UPDATED_EVENT, patchMixSessionMeta, resolveMixRecipeMaterials, saveMixMaterial, saveMixSession, saveMixSessionBg } from "@/lib/mixology/storage";
@@ -15,7 +15,7 @@ import { AppApiPickerDialog } from "@/components/settings/app-api-picker-dialog"
 import { applyMixMacros, MIX_DEFAULT_USER_NAME } from "@/lib/mixology/assembler";
 import { buildMixConditionContext, pickActiveMixMaterials } from "@/lib/mixology/state";
 import { scopeMixCss } from "@/lib/mixology/css-scope";
-import { MIX_KIND_LABELS, MIX_SLOT_ORDER, mixEncoreRenderHtml, mixEntryFor, mixPanelLayoutOf, mixPanelSlotOf, mixSlotEntries, mixTurnEncoreBlocks, mixTurnTicketBlocks, type MixCharacterCard, type MixFilterRule, type MixMaterial, type MixMaterialKind, type MixMechanismMaterial, type MixPanelLayout, type MixSession, type MixSlotEntry, type MixState, type MixTicketMaterial, type MixTurn, type MixDialogueButton } from "@/lib/mixology/types";
+import { MIX_KIND_LABELS, MIX_OPENING_GENERATE, MIX_SLOT_ORDER, mixEncoreRenderHtml, mixEntryFor, mixPanelLayoutOf, mixPanelSlotOf, mixSlotEntries, mixTurnEncoreBlocks, mixTurnTicketBlocks, type MixCharacterCard, type MixFilterRule, type MixMaterial, type MixMaterialKind, type MixMechanismMaterial, type MixPanelLayout, type MixSession, type MixSlotEntry, type MixState, type MixTicketMaterial, type MixTurn, type MixDialogueButton } from "@/lib/mixology/types";
 import { applyMixFilterRules, mixInsertMark, mixStreamText, placeMixBlocks } from "@/lib/mixology/prose";
 import { splitMixThinkStreaming } from "@/lib/mixology/think";
 import { MixProseView } from "./prose-view";
@@ -822,6 +822,14 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
         }
     }, [sessionId, onToast]);
 
+    // 开局选了「定制开场白」：进来时对局还空着，就先让模型写一段（停了 / 没写出来，点「重说」再写）。
+    // 延后一拍再发：开发期严格模式「挂载 → 卸载 → 再挂载」，卸载那下会掐掉刚发出的请求
+    const autoOpeningRef = useRef<(() => void) | null>(null);
+    useEffect(() => {
+        const timer = window.setTimeout(() => autoOpeningRef.current?.(), 0);
+        return () => window.clearTimeout(timer);
+    }, [sessionId]);
+
     // 退出对局：跑一次收摊钩子并收掉这一局的全部沙盒，别让它们挂在页面上。
     // 延后一拍再判：开发期的严格模式会「挂载 → 立刻卸载 → 再挂载」，
     // 直接在清理函数里收摊会在刚进对局时就把这一局收掉。
@@ -992,6 +1000,13 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
             busyRef.current = false;
             setBusy(false);
         }
+    };
+
+    autoOpeningRef.current = () => {
+        const fresh = getMixSession(sessionId);
+        if (!fresh || fresh.openingIndex !== MIX_OPENING_GENERATE || fresh.turns.length) return;
+        stickRef.current = "bottom";
+        void run((signal, _commit, onDelta) => generateMixOpening(sessionId, signal, onDelta));
     };
 
     /**
@@ -1206,16 +1221,34 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
      * 最后是你的发言（上次没生成出来）就按这句重新生成。
      */
     const tailTurn = session.turns[session.turns.length - 1];
-    const canQuickRetell = Boolean(tailTurn) && tailTurn?.role !== "system" && (tailTurn?.role === "user" || session.turns.length > 1);
+    // 「定制开场白」开的局：开场还没写出来（停了 / 失败了），这颗键就是「再写一段开场」
+    const canWriteOpening = session.openingIndex === MIX_OPENING_GENERATE && session.turns.every((t) => t.role === "system");
+    const canQuickRetell = canWriteOpening
+        || (Boolean(tailTurn) && tailTurn?.role !== "system" && (tailTurn?.role === "user" || session.turns.length > 1 || isMixGeneratedOpeningOnly(session)));
     const quickRetell = () => {
-        if (!tailTurn || busy || !canQuickRetell) return;
-        askRetell(tailTurn.id);
+        if (busy || !canQuickRetell) return;
+        if (canWriteOpening) {
+            stickRef.current = "bottom";
+            void run((signal, _commit, onDelta) => generateMixOpening(sessionId, signal, onDelta));
+            return;
+        }
+        if (tailTurn) askRetell(tailTurn.id);
     };
 
     /** 删除这条（角色的、你的都一样）：它和之后的全删掉（中间抽掉一条，后面那些记住的值、机括存储就对不上了） */
     const doDelete = (turnId: string) => {
         const keep = turnBefore(turnId);
-        if (keep) doRewind(keep.id);
+        if (keep) {
+            doRewind(keep.id);
+            return;
+        }
+        // 前面一条都没有：删的是开场白，整局回到空白
+        try {
+            clearMixTurns(sessionId);
+            setSession(getMixSession(sessionId));
+        } catch (error) {
+            onToast(error instanceof Error ? error.message : "删除失败");
+        }
     };
 
     const openTurnMenu = (turnId: string, clientX: number, clientY: number) => {
@@ -1292,10 +1325,10 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                 retell,
             ];
         }
-        // 开场白（第一条）不能删、不能重说；续写只接在最后一条后面
-        const opening = idx === 0;
+        // 开场白（第一条）能删（删了对局回到空白），不能重说——AI 写的那段除外；续写只接在最后一条后面
+        const opening = idx === 0 && !(isLast && isMixGeneratedOpeningOnly(session));
         return [
-            ...(opening ? [] : [del]),
+            del,
             ...(opening ? [] : [retell]),
             copy,
             edit,
@@ -2510,6 +2543,12 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                     ? { title: "回溯到这条消息？", body: <>这条消息之后的 {later} 条内容将被删除。{mechanismRewindHint(confirm.turnId)}</>, ok: "回溯" }
                     : confirm.type === "delete" && instruct
                         ? { title: "删除这条系统指令？", body: <>只删这一条，前后的内容都不动。</>, ok: "删除" }
+                    : confirm.type === "delete" && !mine && !turnBefore(confirm.turnId)
+                        ? {
+                            title: "删除开场白？",
+                            body: <>{later ? `开场白和之后的 ${later} 条内容都会被删除，对局回到空白。` : "删掉后对局是空白的，直接发消息就能开始。"}{mechanismRewindHint(keepId)}</>,
+                            ok: "删除",
+                        }
                     : confirm.type === "delete"
                         ? {
                             title: mine ? "删除这句？" : "删除这条回复？",
