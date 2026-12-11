@@ -2215,6 +2215,105 @@
     margin-top: 16px;
 }
 
+/*
+ * 生成失败：你那句气泡旁边一个红色感叹号，下面一行小字「没调出来 · 原因  重试  看报错」。
+ * 美化可以改：.mix-user-turn[data-failed] / .mix-fail-mark / .mix-fail-note（续写失败时带 data-solo，整行靠左）/
+ * .mix-fail-title / .mix-fail-reason / .mix-fail-act（data-act="retry"|"detail"）/ .mix-fail-raw / .mix-fail-copy
+ */
+.mix-user-turn[data-failed="true"] {
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+
+.mix-fail-mark {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #ff5b4f;
+    color: #fff;
+    font: 800 13px/20px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+    text-align: center;
+}
+
+.mix-fail-note {
+    margin: 0 0 14px;
+    text-align: right;
+    font-size: 11.5px;
+    line-height: 1.6;
+    color: var(--mix-dim);
+}
+
+.mix-fail-note[data-solo="true"] {
+    margin-top: 10px;
+    text-align: left;
+}
+
+.mix-fail-note[data-solo="true"] .mix-fail-mark {
+    display: inline-block;
+    width: 16px;
+    height: 16px;
+    margin-right: 6px;
+    font-size: 11px;
+    line-height: 16px;
+    vertical-align: -3px;
+}
+
+.mix-fail-title {
+    color: #ff8a80;
+    font-weight: 600;
+}
+
+.mix-fail-act {
+    margin-left: 10px;
+    padding: 0;
+    border: none;
+    background: none;
+    font: inherit;
+    color: var(--mix-text);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    text-decoration-color: rgba(255, 255, 255, 0.35);
+    cursor: pointer;
+}
+
+.mix-fail-raw {
+    margin: 6px 0 0 auto;
+    max-width: 92%;
+    padding: 8px 10px 4px;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.42);
+    text-align: left;
+}
+
+.mix-fail-note[data-solo="true"] .mix-fail-raw {
+    margin-left: 0;
+}
+
+.mix-fail-raw pre {
+    margin: 0;
+    max-height: 180px;
+    overflow-y: auto;
+    font: 10.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: rgba(255, 255, 255, 0.72);
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+
+.mix-fail-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 4px;
+    padding: 2px 0;
+    border: none;
+    background: none;
+    font-size: 11px;
+    color: var(--mix-dim);
+    cursor: pointer;
+}
+
 /* Toast */
 .mix-toast {
     position: absolute;
