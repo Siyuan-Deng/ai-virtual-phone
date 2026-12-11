@@ -25,6 +25,7 @@ import {
     normalizeMixConnectorNames,
     normalizeMixDialogueButton,
     MIX_CONNECTOR_NAME_RE,
+    mixEntryFor,
 } from "./types";
 import {
     MIX_CABINET_UPDATED_EVENT,
@@ -591,7 +592,8 @@ export function mixToolSaveRecipe(args: Record<string, unknown>): ToolResult {
         if (SINGLE_KINDS.includes(kind) && entries.length >= 1) {
             return { name: NAME, success: false, error: `${MIX_KIND_LABELS[kind]}槽位只放 1 件。` };
         }
-        const entry: MixSlotEntry = { materialId: material.id };
+        // 没另写生效条件时，用材料自己写好的默认条件（单件格不挂条件）
+        const entry: MixSlotEntry = SINGLE_KINDS.includes(kind) ? { materialId: material.id } : mixEntryFor(material);
         if (record?.when !== undefined && !SINGLE_KINDS.includes(kind)) {
             const when = normalizePartCondition(record.when);
             if (!when) {

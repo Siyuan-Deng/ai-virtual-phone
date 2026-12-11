@@ -5,13 +5,16 @@
 import { downloadFile } from "@/lib/download-utils";
 import {
     MIX_SLOT_ORDER,
+    MIX_UNCONDITIONED_KINDS,
     createMixId,
     type MixCharacterCard,
+    type MixCondition,
     type MixMaterial,
     type MixMaterialKind,
     type MixRecipe,
     type MixSlotEntry,
 } from "./types";
+import { normalizePartCondition } from "./hall-parts";
 import { getMixMaterial, isMixBuiltinId, loadMixRecipes, MIX_CABINET_UPDATED_EVENT, saveMixMaterial, saveMixRecipe, withKeptMixCover } from "./storage";
 import { normalizeMixCardProfile } from "./card-freeform";
 import { stripMixWorldbookLink } from "./library-import";
@@ -210,6 +213,24 @@ function isMixKind(value: unknown): value is MixMaterialKind {
 }
 
 /**
+ * 材料文件里写好的默认生效条件：认 defaultWhen，手写时顺手写成 when 的也认
+ * （和配方里那一条的写法一样）。形状不对就当没写，不拦导入。
+ * 原版 Float 的文件没有这两个字段，读出来就是没有条件，照常一直出现。
+ */
+function readMixDefaultWhen(record: Record<string, unknown>): MixCondition | undefined {
+    if (MIX_UNCONDITIONED_KINDS.includes(record.kind as MixMaterialKind)) return undefined;
+    const raw = record.defaultWhen !== undefined ? record.defaultWhen : record.when;
+    return raw === undefined ? undefined : (normalizePartCondition(raw) as MixCondition | undefined);
+}
+
+/** 带着默认条件落库：材料上不留 when 这个别名，只留认出来的 defaultWhen */
+function withMixDefaultWhen<T extends Record<string, unknown>>(record: T): T {
+    const { when: _when, defaultWhen: _defaultWhen, ...rest } = record;
+    const defaultWhen = readMixDefaultWhen(record);
+    return (defaultWhen ? { ...rest, defaultWhen } : rest) as unknown as T;
+}
+
+/**
  * AI 代写的 JSON 有两类高频毛病，直接 JSON.parse 会挂，导入前先救一把：
  * ① 包了 ``` 代码围栏、或前后带了说明文字——掐出首个 { 到最后一个 } 之间的部分；
  * ② 字符串值里混进了真实换行/制表符（JSON 不允许控制字符）——就地转义。
@@ -308,7 +329,7 @@ export function parseMixMaterialsFromJson(text: string): MixMaterial[] {
             continue;
         }
         materials.push(stripMixWorldbookLink({
-            ...(record as unknown as MixMaterial),
+            ...(withMixDefaultWhen(record) as unknown as MixMaterial),
             id: createMixId("mixmat"),
             publishedId: undefined,
             publishedAt: undefined,
@@ -404,7 +425,7 @@ export function parseMixRecipeFile(text: string): { recipe: MixRecipe; materials
         if (!isMixKind(m.kind)) continue;
         if (typeof m.id !== "string" || !m.id.trim()) continue;
         if (typeof m.name !== "string" || !m.name.trim()) continue;
-        materials.push(m as unknown as MixMaterial);
+        materials.push(withMixDefaultWhen(m) as unknown as MixMaterial);
     }
     const id = typeof rawRecipe.id === "string" && rawRecipe.id.trim() ? rawRecipe.id : createMixId("mixrec");
     const now = Date.now();

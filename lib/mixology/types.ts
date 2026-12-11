@@ -170,6 +170,12 @@ export type MixMaterialMeta = {
     imported?: boolean;
     /** 封面是玩家自己在本地配的（导入的角色卡也能配）：再次导入/入柜同一件时保留这张 */
     localCover?: boolean;
+    /**
+     * 默认生效条件：这件材料放进配方某一格时，那一条先带上它（JSON 里写好，
+     * 比如只在点了快捷指令、或聊到某个词时才进提示词的尾调）。放进去以后在格子里随便改，
+     * 改的是配方里那一条，材料本身不动。原版 Float 不认这个字段，导入时原样留着不用，不影响开局。
+     */
+    defaultWhen?: MixCondition;
     createdAt: number;
     updatedAt: number;
 };
@@ -707,6 +713,20 @@ export function mixSlotEntries(slots: MixSlotsRaw | undefined, kind: MixMaterial
     if (typeof raw === "string") return [{ materialId: raw }];
     return raw.filter((entry) => entry && typeof entry.materialId === "string" && entry.materialId);
 }
+
+/**
+ * 新放进一格的那一条：材料自己写了默认生效条件就带上（没写就是一直出现）。
+ * 角色卡、面具、序言这三格不挂条件（配方页那边也不收），默认条件在这里不生效。
+ */
+export function mixEntryFor(material: Pick<MixMaterialMeta, "id" | "kind" | "defaultWhen">): MixSlotEntry {
+    if (material.defaultWhen && !MIX_UNCONDITIONED_KINDS.includes(material.kind)) {
+        return { materialId: material.id, when: material.defaultWhen };
+    }
+    return { materialId: material.id };
+}
+
+/** 不挂生效条件的格（与 hall-parts 的 SINGLE_PART_KINDS 同一份名单） */
+export const MIX_UNCONDITIONED_KINDS: readonly MixMaterialKind[] = ["character", "persona", "preface"];
 
 /** 一格里第一件材料的 id（角色卡、面具这种单件格用） */
 export function mixSlotFirstId(slots: MixSlotsRaw | undefined, kind: MixMaterialKind): string | undefined {
