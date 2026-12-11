@@ -15,7 +15,7 @@ import { AppApiPickerDialog } from "@/components/settings/app-api-picker-dialog"
 import { applyMixMacros, MIX_DEFAULT_USER_NAME } from "@/lib/mixology/assembler";
 import { buildMixConditionContext, pickActiveMixMaterials } from "@/lib/mixology/state";
 import { scopeMixCss } from "@/lib/mixology/css-scope";
-import { MIX_KIND_LABELS, MIX_SLOT_ORDER, mixEncoreRenderHtml, mixPanelLayoutOf, mixPanelSlotOf, mixSlotEntries, mixTurnEncoreBlocks, mixTurnTicketBlocks, type MixCharacterCard, type MixFilterRule, type MixMaterial, type MixMaterialKind, type MixMechanismMaterial, type MixPanelLayout, type MixSession, type MixSlotEntry, type MixState, type MixTicketMaterial, type MixTurn, type MixDialogueButton } from "@/lib/mixology/types";
+import { MIX_KIND_LABELS, MIX_SLOT_ORDER, mixEncoreRenderHtml, mixEntryFor, mixPanelLayoutOf, mixPanelSlotOf, mixSlotEntries, mixTurnEncoreBlocks, mixTurnTicketBlocks, type MixCharacterCard, type MixFilterRule, type MixMaterial, type MixMaterialKind, type MixMechanismMaterial, type MixPanelLayout, type MixSession, type MixSlotEntry, type MixState, type MixTicketMaterial, type MixTurn, type MixDialogueButton } from "@/lib/mixology/types";
 import { applyMixFilterRules, mixInsertMark, mixStreamText, placeMixBlocks } from "@/lib/mixology/prose";
 import { splitMixThinkStreaming } from "@/lib/mixology/think";
 import { MixProseView } from "./prose-view";
@@ -1410,8 +1410,9 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
             onToast("已移出，下一轮生效。");
             return;
         }
-        // 追加在末尾：叠放是按顺序依次生效的，新加的排在已有的后面
-        writeSlot(kind, [...entries, { materialId }]);
+        // 追加在末尾：叠放是按顺序依次生效的，新加的排在已有的后面；材料写了默认生效条件就带上
+        const material = getMixMaterial(materialId);
+        writeSlot(kind, [...entries, material ? mixEntryFor(material) : { materialId }]);
         onToast("已加入，下一轮生效。");
     };
 
@@ -2407,7 +2408,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                                     if (material.kind === "mechanism") { disposeMixSandboxesForMaterial(material.id); disposeMixTrustedForMaterial(material.id); }
                                     if (matEditor.slot && !matEditor.initial) {
                                         // 从「+」现场新建的就是为这一格建的：保存即入格，排在已有的后面
-                                        writeSlot(matEditor.slot, [...mixSlotEntries(session.recipe.slots, matEditor.slot), { materialId: material.id }]);
+                                        writeSlot(matEditor.slot, [...mixSlotEntries(session.recipe.slots, matEditor.slot), mixEntryFor(material)]);
                                         onToast(`「${material.name}」已入柜并放进本局，下一轮生效。`);
                                     } else {
                                         if (material.kind === "character" && material.id === mixSlotEntries(session.recipe.slots, "character")[0]?.materialId) {

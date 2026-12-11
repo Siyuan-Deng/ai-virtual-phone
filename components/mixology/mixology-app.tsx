@@ -46,6 +46,7 @@ import {
     type MixMaterialKind,
     type MixRecipe,
     type MixSession,
+    mixEntryFor,
     mixSlotEntries,
     mixSlotFirstId,
     type MixSlotEntry,
@@ -1441,7 +1442,8 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                                         const current = mixSlotEntries(prev, slotPicker);
                                                         // 已经在这一格里就不重复加
                                                         if (current.some((e) => e.materialId === material.id)) return prev;
-                                                        return { ...prev, [slotPicker]: [...current, { materialId: material.id }] };
+                                                        // 材料写了默认生效条件就带上，放进去以后在格子里照样能改
+                                                        return { ...prev, [slotPicker]: [...current, mixEntryFor(material)] };
                                                     });
                                                     setSlotPicker(null);
                                                 };

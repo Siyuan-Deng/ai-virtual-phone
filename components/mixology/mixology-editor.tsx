@@ -510,6 +510,8 @@ export function MixMaterialEditor({ kind, initial, onSave, onCancel, guideOpen }
             tags: tags.length ? tags : undefined,
             // 只有角色卡收封面、面具收头像：其余种类连老材料残留的 cover 也在这一步洗掉
             cover: isCharacter || kind === "persona" ? cover || undefined : undefined,
+            // 默认生效条件只从文件里来，编辑器里没有这一栏：改别的字段时原样带着，别洗掉
+            defaultWhen: initial?.defaultWhen,
             createdAt: initial?.createdAt ?? Date.now(),
             updatedAt: Date.now(),
         };
