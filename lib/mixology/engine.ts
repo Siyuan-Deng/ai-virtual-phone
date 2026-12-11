@@ -12,7 +12,7 @@ import type { MixHookSection } from "./mechanism-protocol";
 import { applyMixMacros, assembleMixPrompt, MIX_DEFAULT_USER_NAME, MIX_ENCORE_CLOSE, MIX_ENCORE_OPEN, MIX_TICKET_CLOSE, MIX_TICKET_OPEN, mixNamedOpen, type MixAssembledPrompt } from "./assembler";
 import { applyMixFilterRules, extractMixBlocks, type MixExtractedBlock } from "./prose";
 import { buildMixRecap, MIX_SUMMARY_RULE, replaceMixSummary } from "./summary";
-import { splitMixThink } from "./think";
+import { splitMixThink, splitMixThinkStreaming } from "./think";
 import { loadMixFloatPresetOn, loadMixSummaryDefault, loadMixSummaryRounds } from "./prefs";
 import {
     getMixMaterial,
@@ -547,6 +547,15 @@ export type MixDeltaHandler = (text: string, kind?: "think") => void;
  * 流式只影响"过程怎么看"，落库、拆块、滤网、机括都还是拿到完整正文之后才做——
  * 半个状态栏块、写了一半的标记行都不该被当成结果。
  */
+/** 按了「停止输出」的那几次请求：写到哪留到哪。退出对局时顺手掐断的不在里面，照旧一个字不存 */
+const mixKeepPartial = new WeakSet<AbortSignal>();
+
+/** 停止输出：掐断请求，但已经写出来的那段照常存成这一轮的回复 */
+export function stopMixKeepingPartial(controller: AbortController): void {
+    mixKeepPartial.add(controller.signal);
+    controller.abort();
+}
+
 async function runMixGeneration(
     session: MixSession,
     nudge: string | undefined,
@@ -602,28 +611,38 @@ async function runMixGeneration(
     // 思维链：接口单独回传的 reasoning 收在这里，不进正文、不回传给模型，只给对局画折叠条
     let reasoning = "";
     const keepReasoning = (text: string) => { reasoning = text; };
+    // 按了停止输出、已经写出来一些：存下来的就是这半截（下面的 stopError 是那次掐断，什么都没留下时照旧抛它）
+    let stopError: unknown = null;
     if (onDelta) {
         let got = false;
+        let partial = "";
         try {
             const streamed = await sendLLMStreamRequest(apiConfig, preset, messages, [], meta, llmOptions, {
-                onDelta: (chunk) => { got = true; onDelta(chunk); },
+                onDelta: (chunk) => { got = true; partial += chunk; onDelta(chunk); },
                 // 想的过程也算「来过字」：这时候再断就是真出错，别退回一次性请求再扣一遍费
                 onReasoningDelta: (chunk) => { got = true; reasoning += chunk; onDelta(chunk, "think"); },
             });
             raw = streamed.content;
         } catch (error) {
-            // 一个字都没来就报错：多半是这条接口不支持 SSE（或者中间有代理把它拆了），
-            // 退回一次性请求重试一遍；已经吐过字再断的话就是真出错了，照常抛出去
-            if (got || (error instanceof Error && signal?.aborted)) throw error;
-            reasoning = "";
-            raw = await sendLLMRequest(apiConfig, preset, messages, [], meta, { ...llmOptions, onReasoning: keepReasoning });
+            if (signal?.aborted && mixKeepPartial.has(signal) && partial.trim()) {
+                // 停止输出：写到哪留到哪，后面剥块、滤网、机括照常走（没写完的状态栏按截断那样兜底）
+                raw = partial.trim();
+                stopError = error;
+            } else {
+                // 一个字都没来就报错：多半是这条接口不支持 SSE（或者中间有代理把它拆了），
+                // 退回一次性请求重试一遍；已经吐过字再断的话就是真出错了，照常抛出去
+                if (got || (error instanceof Error && signal?.aborted)) throw error;
+                reasoning = "";
+                raw = await sendLLMRequest(apiConfig, preset, messages, [], meta, { ...llmOptions, onReasoning: keepReasoning });
+            }
         }
     } else {
         raw = await sendLLMRequest(apiConfig, preset, messages, [], meta, { ...llmOptions, onReasoning: keepReasoning });
     }
     // 模型自己把思维链写在正文最前面（<think>…</think>）：拆出来跟接口回传的并在一起，
     // 后面剥块、滤网、机括、存的原文都不带它
-    const inlineThink = splitMixThink(raw);
+    // 停在 <think> 还没闭合的时候：半截思维链也拆出来，别当正文存
+    const inlineThink = stopError ? splitMixThinkStreaming(raw) : splitMixThink(raw);
     raw = inlineThink.text;
     const think = [reasoning.trim(), inlineThink.think].filter(Boolean).join("\n\n");
     // 块对号入座：有契约的小票/尾调才是块的候选归属（纯静态小品不收块）
@@ -645,6 +664,8 @@ async function runMixGeneration(
     const encoreBlocks = stripped.encoreBlocks;
     const text = stripped.text;
     if (!text && !ticketBlocks.length) {
+        // 停的时候还只想了、正文一个字没写：当没生成过，照旧什么都不存
+        if (stopError) throw stopError;
         throw new ChatEngineError("模型没有给出内容，请再试一次。");
     }
     ticketBlocks = orderMixBlocks(ticketBlocks, contractTickets);
