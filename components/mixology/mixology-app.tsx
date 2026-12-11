@@ -170,8 +170,8 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
     } | null>(null);
     const [barSlots, setBarSlots] = useState<Partial<Record<MixMaterialKind, MixSlotEntry[]>>>({});
     /**
-     * 吧台的"改搭配存回原杯"模式：装载导入配方时记下原杯，存杯直接覆写它
-     * （保留 imported 标记与署名）。导入的配方内容动不了，但用哪件材料随便换。
+     * 吧台的"改搭配存回原杯"模式：从我的配方装载时记下原杯（自己的、导入的都算），
+     * 按调配时直接覆写它（保留 imported 标记与署名）再开局。导入的配方内容动不了，但用哪件材料随便换。
      */
     const [barEditing, setBarEditing] = useState<MixRecipe | null>(null);
     const [slotPicker, setSlotPicker] = useState<MixMaterialKind | null>(null);
@@ -286,19 +286,33 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
         setWheelIndex(best);
     }, []);
 
+    /**
+     * 存进配方的槽位：吧台上除了面具以外全部照存（顺序、触发条件都在 entry 里）。
+     * 面具是每局自己挑的，配方里原来是什么就留什么——吧台上换的面具只管这一局。
+     */
+    const slotsToKeep = (keepPersona?: MixSlotEntry[]): Partial<Record<MixMaterialKind, MixSlotEntry[]>> => {
+        const { persona: _persona, ...rest } = barSlots;
+        return keepPersona?.length ? { ...rest, persona: keepPersona } : rest;
+    };
+
     const handleBrew = () => {
         if (!mixSlotEntries(barSlots, "character").length) {
             showToast("先给第一槽挑一张角色卡。");
             return;
         }
-        // 存回原杯模式：不弹起名，直接覆写被装载的那杯（imported 与署名原样保留）
+        // 存回原杯模式：不弹起名，直接覆写被装载的那杯（imported 与署名原样保留），然后直接开局
         if (barEditing) {
-            saveMixRecipe({ ...barEditing, slots: { ...barSlots }, updatedAt: Date.now() });
+            // 从库里重读一次：装载之后改过名、发布过，都以库里那份为准
+            const base = getMixRecipe(barEditing.id) ?? barEditing;
+            const saved: MixRecipe = { ...base, slots: slotsToKeep(mixSlotEntries(base.slots, "persona")), updatedAt: Date.now() };
+            saveMixRecipe(saved);
             setBarSlots({});
             setBarEditing(null);
             refresh();
             setBarTab("mine");
-            showToast(`「${barEditing.name}」的搭配已更新。`);
+            showToast(`已存回「${saved.name}」。`);
+            // 这一局用吧台上的全部搭配开（包括这次挑的面具）
+            handleStartRecipe({ ...saved, slots: { ...barSlots } });
             return;
         }
         const character = slotMaterials.character?.[0];
@@ -315,7 +329,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
         const recipe: MixRecipe = {
             id: createMixId("mixrec"),
             name,
-            slots: { ...barSlots },
+            slots: slotsToKeep(),
             createdAt: Date.now(),
             updatedAt: Date.now(),
         };
@@ -324,7 +338,9 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
         setBarSlots({});
         refresh();
         setBarTab("mine");
-        showToast(`「${name}」已入方案。`);
+        showToast(`「${name}」已存进我的配方。`);
+        // 存完直接开局，这一局带上吧台上挑的面具
+        handleStartRecipe({ ...recipe, slots: { ...barSlots } });
     };
 
     const handleStartRecipe = (recipe: MixRecipe) => {
@@ -746,7 +762,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                     <div className="mix-bar-stage" data-centered="true">
                         {barEditing ? (
                             <div className="mix-bar-hint" style={{ color: "var(--mix-gold)" }}>
-                                正在改「{barEditing.name}」的搭配，存杯将存回这杯 ·{" "}
+                                正在改「{barEditing.name}」，调配时存回这杯（面具不存） ·{" "}
                                 <span style={{ textDecoration: "underline", cursor: "pointer" }} onClick={() => { setBarEditing(null); setBarSlots({}); }}>放弃</span>
                             </div>
                         ) : null}
@@ -1500,12 +1516,12 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                             <div className="mix-detail-label" style={{ margin: "12px 2px 6px" }}>这杯里有</div>
                             <div className="mix-detail-value">
                                 {MIX_SLOT_ORDER.filter((k) => slotMaterials[k]?.length)
-                                    .map((k) => `${MIX_KIND_LABELS[k]} · ${(slotMaterials[k] ?? []).map((m) => m.name).join(" + ")}`)
+                                    .map((k) => `${MIX_KIND_LABELS[k]} · ${(slotMaterials[k] ?? []).map((m) => m.name).join(" + ")}${k === "persona" ? "（只这一局，不存进配方）" : ""}`)
                                     .join("\n")}
                             </div>
                             <div className="mix-form-footer">
                                 <button type="button" className="mix-ghost-btn" onClick={() => setNameSheetOpen(false)}>再想想</button>
-                                <button type="button" className="mix-brew-btn" onClick={handleSaveRecipe}>存入方案</button>
+                                <button type="button" className="mix-brew-btn" onClick={handleSaveRecipe}>保存并开局</button>
                             </div>
                         </div>
                     </div>
@@ -1540,15 +1556,15 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                 className="mix-action-row"
                                 onClick={() => {
                                     setBarSlots({ ...recipeMenu.slots });
-                                    // 导入的配方：进"存回原杯"模式——材料内容动不了，但换用哪件随便
-                                    setBarEditing(recipeMenu.imported ? recipeMenu : null);
+                                    // 进"存回原杯"模式：调配时覆写这杯再开局（导入的配方材料内容动不了，但换用哪件随便）
+                                    setBarEditing(recipeMenu);
                                     setBarTab("create");
                                     setRecipeMenu(null);
-                                    showToast(recipeMenu.imported ? "已装回吧台——换好材料点存杯，直接存回这杯。" : "已装回吧台，可以微调。");
+                                    showToast("已装回吧台，改完点调配会存回这杯。");
                                 }}
                             >
                                 <SlidersHorizontal size={17} />
-                                <span>装载到吧台<i>{recipeMenu.imported ? "换用哪件材料可以改，存杯存回这杯" : "把这杯的材料放回槽位，改一改再存"}</i></span>
+                                <span>装载到吧台<i>{recipeMenu.imported ? "换用哪件材料可以改，调配时存回这杯" : "把这杯的材料放回槽位，改完调配时存回这杯"}</i></span>
                             </button>
                             <button
                                 type="button"
@@ -1697,7 +1713,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                         if (!name) return;
                                         const fresh = getMixRecipe(renaming.recipe.id) ?? renaming.recipe;
                                         saveMixRecipe({ ...fresh, name, updatedAt: Date.now() });
-                                        // 这杯正装在吧台上改着：存杯时别把旧名字写回去
+                                        // 这杯正装在吧台上改着：吧台那行提示跟着换名字
                                         if (barEditing?.id === fresh.id) setBarEditing({ ...barEditing, name });
                                         setRenaming(null);
                                         refresh();
