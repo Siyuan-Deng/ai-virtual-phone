@@ -16,7 +16,7 @@ import {
     ReceiptText,
     ScrollText,
     Sparkles,
-    UserRound, ListChecks } from "lucide-react";
+    UserRound, ListChecks, Minus, Plus } from "lucide-react";
 import type { MixCharacterCard, MixMaterial, MixMaterialKind } from "@/lib/mixology/types";
 import { isMixCardFreeform } from "@/lib/mixology/card-freeform";
 import { findMixConnector } from "@/lib/mixology/storage";
@@ -408,5 +408,71 @@ export function MaterialDetail({ material }: { material: MixMaterial }) {
             <DetailField label="简介" value={material.hook} />
             <DetailField label={`${MIX_KIND_LABELS[material.kind]}内容`} value={material.content} />
         </>
+    );
+}
+
+/**
+ * 轮数输入（设置里的「回传原文」、修改方案里的「回传轮数」）：− 和 + 一轮一轮调，
+ * 中间的数字点了能直接打。打的字失焦或回车才算数：超出范围拉回范围里，清空或不是数字就退回原来的数。
+ * allowUnlimited：value 可以是 undefined（不限）——框里显示「不限」，+ 不能点，− 从最大值往下数。
+ */
+export function MixRoundsStepper({ value, onChange, min, max, label, allowUnlimited }: {
+    value: number | undefined;
+    onChange: (rounds: number) => void;
+    min: number;
+    max: number;
+    label: string;
+    allowUnlimited?: boolean;
+}) {
+    // null = 没在打字，框里跟着 value 走
+    const [draft, setDraft] = useState<string | null>(null);
+    const commit = () => {
+        if (draft === null) return;
+        setDraft(null);
+        const n = Math.floor(Number(draft));
+        if (!draft.trim() || !Number.isFinite(n)) return;
+        const next = Math.min(max, Math.max(min, n));
+        if (next !== value) onChange(next);
+    };
+    const step = (delta: number) => {
+        const base = value ?? max + 1;
+        const next = Math.min(max, Math.max(min, base + delta));
+        if (next !== value) onChange(next);
+    };
+    return (
+        <div className="mix-stepper">
+            <button
+                type="button"
+                className="mix-stepper-btn"
+                aria-label={`${label}少一轮`}
+                disabled={value !== undefined && value <= min}
+                onClick={() => step(-1)}
+            >
+                <Minus size={14} />
+            </button>
+            <input
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                className="mix-stepper-input"
+                aria-label={label}
+                value={draft ?? (value === undefined ? "" : String(value))}
+                placeholder={allowUnlimited ? "不限" : undefined}
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => setDraft(e.target.value.replace(/[^0-9]/g, "").slice(0, 3))}
+                onBlur={commit}
+                onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+            />
+            <button
+                type="button"
+                className="mix-stepper-btn"
+                aria-label={`${label}多一轮`}
+                disabled={value === undefined || value >= max}
+                onClick={() => step(1)}
+            >
+                <Plus size={14} />
+            </button>
+            <span className="mix-stepper-unit">轮</span>
+        </div>
     );
 }

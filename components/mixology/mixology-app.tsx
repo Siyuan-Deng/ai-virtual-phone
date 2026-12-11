@@ -761,12 +761,6 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                         </div>
                     {barTab === "create" ? (
                     <div className="mix-bar-stage" data-centered="true">
-                        {barEditing ? (
-                            <div className="mix-bar-hint" style={{ color: "var(--mix-gold)" }}>
-                                正在改「{barEditing.name}」，调配时存回这杯（面具不存） ·{" "}
-                                <span style={{ textDecoration: "underline", cursor: "pointer" }} onClick={() => { setBarEditing(null); setBarSlots({}); }}>放弃</span>
-                            </div>
-                        ) : null}
                         <div className="mix-bar-hint">左右滑动切换槽位 · 点击槽位选材料 · 一格可以叠多件</div>
                         <div className="mix-wheel" ref={wheelRef} onScroll={handleWheelScroll}>
                             {MIX_SLOT_ORDER.map((kind) => {
