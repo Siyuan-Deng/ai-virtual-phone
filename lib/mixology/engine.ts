@@ -22,6 +22,8 @@ import {
 } from "./storage";
 import {
     createMixId,
+    MIX_OPENING_GENERATE,
+    MIX_OPENING_NONE,
     mixSlotEntries,
     mixSlotFirstId,
     mixTurnEncoreBlocks,
@@ -811,12 +813,55 @@ function withRolledBackState(session: MixSession, turns: MixTurn[]): MixSession 
     };
 }
 
-/** 重说：丢弃最后一条 assistant 回复重新生成（开场白除外） */
+/** 开局选「定制开场白」时，在全部指令最后加的那一句（{{user}}/{{char}} 换成名字再发） */
+export const MIX_OPENING_PROMPT = "根据{{user}}和{{char}}人设生成一个合理的开场白。";
+
+function mixOpeningNudge(session: MixSession): string {
+    return applyMixMacros(MIX_OPENING_PROMPT, session.charName, session.userName || MIX_DEFAULT_USER_NAME, session.state);
+}
+
+/** 这一局是「定制开场白」开的，而且除了系统指令就只有 AI 写的那段开场（还能整段重写） */
+export function isMixGeneratedOpeningOnly(session: MixSession): boolean {
+    const last = session.turns[session.turns.length - 1];
+    return session.openingIndex === MIX_OPENING_GENERATE
+        && last?.role === "assistant"
+        && session.turns.slice(0, -1).every((t) => t.role === "system");
+}
+
+/**
+ * 定制开场白：和平时一样发全部指令，最后补一句 MIX_OPENING_PROMPT（不落库），写出来的就是第一条回复。
+ * 只在还没开场时能用（中间夹着的系统指令不算开场）。
+ */
+export async function generateMixOpening(sessionId: string, signal?: AbortSignal, onDelta?: MixDeltaHandler): Promise<MixReplyResult> {
+    const current = getMixSession(sessionId);
+    if (!current) throw new ChatEngineError("对局不存在。");
+    if (current.turns.some((t) => t.role !== "system")) throw new ChatEngineError("这一局已经开场了。");
+    return runMixGeneration(current, mixOpeningNudge(current), signal, false, onDelta);
+}
+
+/**
+ * 删掉开场白：它和之后的全删，对局回到空白。开场记成「不要开场白」，
+ * 免得下次进来又被换回卡上那段、或者又自动写一段。
+ */
+export function clearMixTurns(sessionId: string): MixSession {
+    const current = getMixSession(sessionId);
+    if (!current) throw new ChatEngineError("对局不存在。");
+    const updated: MixSession = {
+        ...withRolledBackState(current, []),
+        openingIndex: MIX_OPENING_NONE,
+        updatedAt: Date.now(),
+    };
+    saveMixSession(updated);
+    return updated;
+}
+
+/** 重说：丢弃最后一条 assistant 回复重新生成（开场白除外；AI 写的开场白可以，照原来那句再写一遍） */
 export async function rerollMixReply(sessionId: string, signal?: AbortSignal, onDelta?: MixDeltaHandler): Promise<MixReplyResult> {
     const current = getMixSession(sessionId);
     if (!current) throw new ChatEngineError("对局不存在。");
     const last = current.turns[current.turns.length - 1];
-    if (!last || last.role !== "assistant" || current.turns.length <= 1) {
+    const generatedOpening = isMixGeneratedOpeningOnly(current);
+    if (!last || last.role !== "assistant" || (current.turns.length <= 1 && !generatedOpening)) {
         throw new ChatEngineError("现在没有可以重说的回复。");
     }
     const trimmedSession = withRolledBackState(current, current.turns.slice(0, -1));
@@ -824,9 +869,11 @@ export async function rerollMixReply(sessionId: string, signal?: AbortSignal, on
     const beforeLast = trimmedSession.turns[trimmedSession.turns.length - 1];
     // 上一条不是玩家发言（续写出来的回复、或者一条系统指令），补一个不落库的推进指令，
     // 免得请求停在 assistant / system 上没人开口
-    const nudge = beforeLast && beforeLast.role !== "user"
-        ? "（请接着上文继续推进剧情，换一个写法，不要重复。）"
-        : undefined;
+    const nudge = generatedOpening
+        ? mixOpeningNudge(trimmedSession)
+        : beforeLast && beforeLast.role !== "user"
+            ? "（请接着上文继续推进剧情，换一个写法，不要重复。）"
+            : undefined;
     return runMixGeneration(trimmedSession, nudge, signal, false, onDelta);
 }
 
@@ -849,6 +896,8 @@ export async function continueMix(sessionId: string, signal?: AbortSignal, onDel
 export function refreshMixOpening(sessionId: string): { session: MixSession; changed: boolean } | null {
     const current = getMixSession(sessionId);
     if (!current) return null;
+    // 开局选的是定制开场白 / 不要开场白（或者开场白删掉了）：第一条不是卡上的开场，别拿卡上的换掉它
+    if (current.openingIndex < 0) return { session: current, changed: false };
     const onlyOpening = current.turns.length === 1 && current.turns[0].role === "assistant";
     if (!onlyOpening) return { session: current, changed: false };
     let fresh: string;

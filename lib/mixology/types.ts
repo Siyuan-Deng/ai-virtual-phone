@@ -852,7 +852,10 @@ export type MixSession = {
     apiConfigId?: string;
     /** 用户的名字（{{user}}），空则用默认 */
     userName?: string;
-    /** 选用的开场索引 */
+    /**
+     * 选用的开场：卡上第几段（只数非空的那几段）。负数是开局选的内置两项：
+     * MIX_OPENING_GENERATE = 定制开场白（让 AI 现写一段），MIX_OPENING_NONE = 不要开场白（删掉开场白之后也记成它）
+     */
     openingIndex: number;
     turns: MixTurn[];
     /** 当前记住的值（小票里勾了「记住」的项，每轮更新） */
@@ -949,3 +952,8 @@ export function mixCloudState(item: { publishedId?: string; publishedAt?: number
 export function createMixId(prefix: string): string {
     return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 }
+
+/** 开局选「不要开场白」：对局空着进去，你直接发第一句 */
+export const MIX_OPENING_NONE = -1;
+/** 开局选「定制开场白」：进对局后照常发全部指令，最后加一句让模型按两边人设写开场 */
+export const MIX_OPENING_GENERATE = -2;

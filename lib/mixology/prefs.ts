@@ -76,7 +76,7 @@ export const saveMixSummaryDefault = (on: boolean) => saveFlag(SUMMARY_DEFAULT_K
 /** 回传轮数的范围和修改方案里那条滑块一样：1~60 */
 export const MIX_SUMMARY_ROUNDS_MIN = 1;
 export const MIX_SUMMARY_ROUNDS_MAX = 60;
-export const MIX_SUMMARY_ROUNDS_DEFAULT = 20;
+export const MIX_SUMMARY_ROUNDS_DEFAULT = 6;
 
 export function loadMixSummaryRounds(): number {
     if (typeof window === "undefined") return MIX_SUMMARY_ROUNDS_DEFAULT;

@@ -2196,6 +2196,25 @@
     border-color: rgba(141, 123, 245, 0.55);
 }
 
+/* 开场选择里接在卡上开场后面的内置两项（data-builtin="generate" 定制开场白 / "blank" 不要开场白）：图标 + 一行字 */
+.mix-opening-option[data-builtin] {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.mix-opening-option[data-builtin] svg {
+    flex: 0 0 auto;
+    color: var(--mix-violet);
+}
+
+/* 和卡上的开场隔开一点 */
+.mix-opening-option:not([data-builtin]) + .mix-opening-option[data-builtin] {
+    margin-top: 16px;
+}
+
 /* Toast */
 .mix-toast {
     position: absolute;

@@ -297,8 +297,9 @@ export function assembleMixPrompt(input: MixAssembleInput): MixAssembledPrompt {
 
     const openings = card.openings.filter((o) => o.trim());
     const idx = input.openingIndex ?? 0;
-    const opening = openings.length
-        ? apply(openings[idx >= 0 && idx < openings.length ? idx : 0].trim())
+    // 负数：开局选了「定制开场白」或「不要开场白」，不取卡上的开场
+    const opening = openings.length && idx >= 0
+        ? apply(openings[idx < openings.length ? idx : 0].trim())
         : "";
 
     return {
