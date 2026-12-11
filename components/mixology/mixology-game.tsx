@@ -5,7 +5,7 @@
 // 装饰材料的 CSS 以 <style> 注入本画面容器（认 .mix-* 官方语义类）。
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight, Copy, History, ImagePlus, Info, MoreHorizontal, Pencil, Plus, RotateCcw, Send, SquareTerminal, Sun, Trash2, WandSparkles, X, Zap } from "lucide-react";
+import { ChevronLeft, ChevronRight, Copy, History, ImagePlus, Info, MoreHorizontal, Pencil, Plus, RotateCcw, Send, Square, SquareTerminal, Sun, Trash2, WandSparkles, X, Zap } from "lucide-react";
 import { addMixInstruction, continueMix, deleteMixInstruction, resolveMixApiConfig, editMixTurn, generateMixReply, canReplayMixFrom, limitMixTurns, MIX_STORE_SNAPSHOT_TURNS, mixTurnRawText, recordMixPanelStore, refreshMixOpening, regenerateMixTail, rerollMixReply, rerunMixFilters, runMixEditSync, runMixSessionEnd, setMixTurnSummary, truncateMixAfterTurn } from "@/lib/mixology/engine";
 import { loadMixQuickInstructions, saveMixQuickInstructions } from "@/lib/mixology/prefs";
 import { extractMixSummary, listMixSummaryRows, stripMixSummary, stripMixSummaryStreaming } from "@/lib/mixology/summary";
@@ -808,6 +808,8 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
     }, [applyStick]);
 
     useEffect(() => () => abortRef.current?.abort(), []);
+    /** 这次中断是你按了「停止输出」（不是退出对局时顺手掐掉的）：只有这种才弹「已停止输出」 */
+    const stoppedRef = useRef(false);
 
     // 进对局：还没开口的局用当前角色卡重取开场白。
     // 开场白是建局时写死进 turns[0] 的一条消息，作者改完卡回来本来看不到新的那句；
@@ -948,6 +950,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
         if (busy) return;
         const controller = new AbortController();
         abortRef.current = controller;
+        stoppedRef.current = false;
         setBusy(true);
         busyRef.current = true;
         liveRef.current = "";
@@ -976,6 +979,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
             commit();
             const message = error instanceof Error ? error.message : "生成失败，请重试。";
             if (!controller.signal.aborted) onToast(message);
+            else if (stoppedRef.current) onToast("已停止输出");
         } finally {
             if (liveFrameRef.current) {
                 window.cancelAnimationFrame(liveFrameRef.current);
@@ -988,6 +992,17 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
             busyRef.current = false;
             setBusy(false);
         }
+    };
+
+    /**
+     * 停止输出：掐断这次请求。写了一半的不存（半个状态栏、写一半的标记行都不算数），
+     * 你刚发的那句留着，想要可以重说或续写——和聊天、剧情的停止一样。
+     * 正文已经写完、正在跑出杯后那几道的话就停不住了，这一轮照常落库。
+     */
+    const stopGeneration = () => {
+        if (!busyRef.current) return;
+        stoppedRef.current = true;
+        abortRef.current?.abort();
     };
 
     /** 点快捷指令：气泡上只有按钮上的字，输入框里打了一半的话留着不动 */
@@ -1818,7 +1833,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
             <div
                 className="mix-game-inputbar"
                 data-instruct={instructionMode ? "true" : undefined}
-                data-idle={shortcutKeyShown ? "true" : undefined}
+                data-idle={shortcutKeyShown && !busy ? "true" : undefined}
             >
                 {/* 指令模式：输入栏顶上一行——「系统指令」、存好的几条（点了接进框里）、× 切回 */}
                 {instructionMode ? (
@@ -1893,9 +1908,16 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                         <Zap size={16} />
                     </button>
                 ) : null}
-                <button type="button" className="mix-send-btn" onClick={handleSend} disabled={busy || !input.trim()} aria-label="发送">
-                    <Send size={16} />
-                </button>
+                {/* 生成中发送键换成停止键（mix-stop-key，还带着 mix-send-btn 的样子）；这时输入栏不算空着，闪电让位 */}
+                {busy ? (
+                    <button type="button" className="mix-send-btn mix-stop-key" onClick={stopGeneration} aria-label="停止输出" title="停止输出">
+                        <Square size={13} fill="currentColor" />
+                    </button>
+                ) : (
+                    <button type="button" className="mix-send-btn" onClick={handleSend} disabled={!input.trim()} aria-label="发送">
+                        <Send size={16} />
+                    </button>
+                )}
                 {shortcutPopOpen ? (
                     <div className="mix-shortcut-pop" ref={shortcutPopRef} role="menu">
                         <button type="button" role="menuitem" className="mix-shortcut-chip" data-kind="instruction" onClick={enterInstructionMode}>
