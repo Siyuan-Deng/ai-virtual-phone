@@ -2252,7 +2252,8 @@ export async function generateChatFanwaiCompletion(
     if (isSessionStreamingEnabled(session, true) && options?.onStreamDelta) {
         const streamResult = await sendLLMStreamRequest(config, preset, llmMessages, regexes, meta, {
             appId: "chat",
-            appTags: ["chat", "text"],
+            // chat_fanwai 只给插件认：番外不算一轮聊天（日历的「勾完待办」不往番外里塞）
+            appTags: ["chat", "text", "chat_fanwai"],
             debugSessionId: session.id,
             signal: options?.signal,
         }, {
@@ -2262,7 +2263,7 @@ export async function generateChatFanwaiCompletion(
         rawOutput = streamResult.content;
     } else {
         rawOutput = await sendLLMRequest(config, preset, llmMessages, regexes, meta, {
-            appTags: ["chat", "text"],
+            appTags: ["chat", "text", "chat_fanwai"],
             debugSessionId: session.id,
             signal: options?.signal,
             onReasoning: (t: string) => { reasoning = t; },

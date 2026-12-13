@@ -21,6 +21,7 @@ import { getChatPluginHookBus } from "./chat-plugin-hooks";
 import type { LlmRequestPayload, LlmResponsePayload } from "./chat-plugin-types";
 import { loadChatMessages, loadChatSessions, pushChatMessage, type ChatMessage, type ChatSession } from "./chat-storage";
 import { loadCharacters } from "./character-storage";
+import { isUserReactionNotice } from "./chat-reactions";
 import { resolveUserIdentity } from "./settings-storage";
 import { describeMenstrualStatus, loadMenstrualConfig, loadMenstrualRecords } from "./menstrual-storage";
 import { requestBackgroundChatReply } from "./follow-up-service";
@@ -423,6 +424,8 @@ type CompletionRecord = {
     interactionUserMessageCount?: number;
     /** 注入那一轮最后一条用户消息的指纹：之后的请求里它还在、后面又多了新的，就是真正的下一轮 */
     interactionLastUser?: string;
+    /** 注入那一轮用户在聊天里发的最后一条消息的 id（存着的消息，不看提示词）。有它就按它判断下一轮 */
+    interactionLastUserId?: string;
     responseSeen: boolean;
     lastAttemptAt?: string;
     respondedAt?: string;
@@ -488,6 +491,15 @@ function lastConversationRole(messages: Message[]): string {
         if (role === "user" || role === "assistant" || role === "tool") return role;
     }
     return "";
+}
+
+/** 聊天里用户真正发的消息 id（按顺序）。提示词里最后那条 user 不一定是用户发的：
+ *  预设常在聊天记录后面放 user 条目（每轮都一样），或者跟用户的话并成一条，用提示词文字认不出「下一轮」 */
+function storedUserMessageIds(sessionId: string | undefined): string[] {
+    if (!sessionId) return [];
+    return loadChatMessages(sessionId)
+        .filter((message) => message.role === "user" && !isUserReactionNotice(message))
+        .map((message) => message.id);
 }
 
 function privateSessionsFor(characterId: string): ChatSession[] {
@@ -687,6 +699,8 @@ function prepareCompletionMerge(payload: LlmRequestPayload, messages: Message[],
     const userHashes = userContents(original).map(shortStableHash);
     const lastUser = userHashes[userHashes.length - 1] ?? "";
     const lastRole = lastConversationRole(original);
+    const storedUserIds = storedUserMessageIds(payload.sessionId);
+    const lastUserId = storedUserIds[storedUserIds.length - 1] ?? "";
     const kept: CompletionRecord[] = [];
     const injected: CompletionRecord[] = [];
     for (const record of queue) {
@@ -705,9 +719,16 @@ function prepareCompletionMerge(payload: LlmRequestPayload, messages: Message[],
             // 下一轮的样子：注入那一轮最后一条用户消息还在，后面又来了新的。不能只看用户消息条数——
             // 历史按 token 预算截断，聊久了窗口满了条数就不涨了，以前会被当成重试，每轮都再提一遍。
             // 编辑、删了重发：那条消息没了；重试：它还是最后一条——这两种事实都要留着。
+            // 聊天优先看存着的消息 id：提示词最后那条 user 常是预设加的（每轮一样），按文字永远认不出下一轮，
+            // 窗口满了条数又不涨，就会连着几轮再提。剧情请求没有会话 id，还按提示词判断。
             // 老记录没存那条消息的指纹，回应过了就当已经过去。
-            const movedOn = userCount > Number(record.interactionUserMessageCount || 0)
-                || (record.interactionLastUser ? userHashes.slice(0, -1).includes(record.interactionLastUser) : true);
+            const lastIdIndex = record.interactionLastUserId && storedUserIds.length > 0
+                ? storedUserIds.indexOf(record.interactionLastUserId)
+                : -2;
+            const movedOn = lastIdIndex !== -2
+                ? lastIdIndex >= 0 && lastIdIndex < storedUserIds.length - 1
+                : userCount > Number(record.interactionUserMessageCount || 0)
+                    || (record.interactionLastUser ? userHashes.slice(0, -1).includes(record.interactionLastUser) : true);
             if (movedOn) continue;
             record.responseSeen = false;
         }
@@ -715,6 +736,7 @@ function prepareCompletionMerge(payload: LlmRequestPayload, messages: Message[],
             record.interactionFingerprint = fingerprint;
             record.interactionUserMessageCount = userCount;
             record.interactionLastUser = lastUser;
+            record.interactionLastUserId = lastUserId || undefined;
             record.responseSeen = false;
             record.lastAttemptAt = new Date().toISOString();
         }
@@ -1269,8 +1291,8 @@ function handleLlmRequest(payload: LlmRequestPayload): LlmRequestPayload {
         }
     }
 
-    // 预览不动待办完成的队列（那边会记「这一轮已经提过」）
-    if (!payload.preview && prepareCompletionMerge(payload, messages, extras)) changed = true;
+    // 预览不动待办完成的队列（那边会记「这一轮已经提过」）；聊天番外不是一轮互动，不带、也不算
+    if (!payload.preview && !payload.appTags?.includes("chat_fanwai") && prepareCompletionMerge(payload, messages, extras)) changed = true;
 
     try {
         const periodStatus = periodStatusForPayload(payload);
