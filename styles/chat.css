@@ -1570,6 +1570,11 @@
 .chat-msg-meta {
   display: none;
 }
+/* 一串消息从灰字（「你回应了…」）开始时，放在灰字后面那条消息上的{{user}}思维链图标：
+   主题显示了 .chat-msg-meta 也默认看不见，要用的主题自己打开 */
+.chat-user-thought-mark-after-notice {
+  display: none;
+}
 /* 引用消息里「@被引用的人」，同样默认不显示，给美化主题用 */
 .chat-quote-preview-name {
   display: none;
