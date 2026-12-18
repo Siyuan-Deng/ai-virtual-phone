@@ -335,6 +335,7 @@ type GenerationRunGuard = {
 
 /** 一串连发消息合起来的{{user}}思维链 */
 type UserThoughtRun = { text: string; seen: "all" | "some" | "none" };
+type UserThoughtRuns = { byStart: Map<number, UserThoughtRun>; afterNotice: Map<number, UserThoughtRun>; noticeStarts: Set<number> };
 
 function userThoughtSeenText(seen: UserThoughtRun["seen"], who: string): string {
     return `${who}${seen === "all" ? "已读" : seen === "none" ? "未读" : "部分已读"}`;
@@ -6071,27 +6072,38 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 
     // {{user}}思维链不管跟着哪条消息发的，都显示在这一串连发的最上面，合成一段、每条消息的换一行。
     // 一串 = 中间没有夹别人说话或系统行的连续用户消息，隔再久也算（下标 = 这一串第一条）
-    const userThoughtByRunStart = useMemo(() => {
+    // 「你回应了…」「拍了拍」这些灰字也是 role=user，一串可能从灰字开始；灰字没有「名字 时间」那行，
+    // 放不了小图标，所以另记一份：这一串第一条真正的消息（afterNotice），给美化主题放图标用
+    const userThoughtRuns = useMemo<UserThoughtRuns>(() => {
         const byStart = new Map<number, RenderChatMessage[]>();
+        const firstBubble = new Map<number, number>();
         const runStarts = new Int32Array(projectedMessages.length).fill(-1);
         projectedMessages.forEach((msg, idx) => {
             if (msg.role !== "user" || voiceCallGroups.memberSet.has(idx)) return;
             const prevIdx = prevVisibleIdxList[idx];
             const runStart = prevIdx >= 0 && runStarts[prevIdx] >= 0 ? runStarts[prevIdx] : idx;
             runStarts[idx] = runStart;
+            if (!firstBubble.has(runStart) && uiRole(msg) === "user"
+                && !isHiddenChatFlowMessage(msg, displayContentById.get(msg.id) ?? "")) firstBubble.set(runStart, idx);
             if (msg.userThought) byStart.set(runStart, [...(byStart.get(runStart) ?? []), msg]);
         });
-        const result = new Map<number, UserThoughtRun>();
+        const result: UserThoughtRuns = { byStart: new Map(), afterNotice: new Map(), noticeStarts: new Set() };
         byStart.forEach((msgs, runStart) => {
             // 看不看是角色上一条回复定的，一串里通常一样；中途改过规则才会一半一半
             const seenCount = msgs.filter(msg => msg.userThoughtSeen).length;
-            result.set(runStart, {
+            const run: UserThoughtRun = {
                 text: msgs.map(msg => msg.userThought).join("\n"),
                 seen: seenCount === msgs.length ? "all" : seenCount > 0 ? "some" : "none",
-            });
+            };
+            result.byStart.set(runStart, run);
+            const bubbleIdx = firstBubble.get(runStart);
+            if (bubbleIdx !== undefined && bubbleIdx !== runStart) {
+                result.afterNotice.set(bubbleIdx, run);
+                result.noticeStarts.add(runStart);
+            }
         });
         return result;
-    }, [projectedMessages, voiceCallGroups.memberSet, prevVisibleIdxList]);
+    }, [projectedMessages, voiceCallGroups.memberSet, prevVisibleIdxList, displayContentById]);
 
     const visibleSelectableMessageIds = useMemo(() => {
         const ids: string[] = [];
@@ -6789,7 +6801,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     if (voiceCallGroups.memberSet.has(idx)) return null;
 
                     const renderMsg = msg;
-                    const userThoughtRun = userThoughtByRunStart.get(idx);
+                    const userThoughtRun = userThoughtRuns.byStart.get(idx);
+                    const userThoughtAfterNotice = userThoughtRuns.afterNotice.get(idx);
+                    const userThoughtMark = userThoughtRun ?? userThoughtAfterNotice;
                     const isSystemInstruction = isSystemInstructionMessage(renderMsg);
                     const bubbleDisplayContent = displayContentById.get(msg.id) ?? "";
                     // 上一条可见消息：查预计算表，不再向前逐条重算显示文本
@@ -6869,7 +6883,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             {/* {{user}}思维链：和角色的一样放在消息上面，眼睛表示角色看没看。
                                 类名不和角色的共用：「隐藏思维链」只藏模型的思考，这行要留着 */}
                             {userThoughtRun && (
-                                <div className="chat-msg-wrapper" data-role="user" data-user-thought-row="" style={{ marginBottom: -8 }}>
+                                <div className="chat-msg-wrapper" data-role="user" data-user-thought-row="" {...(userThoughtRuns.noticeStarts.has(idx) ? { "data-mark-below": "" } : {})} style={{ marginBottom: -8 }}>
                                     {/* 两边都留头像那一格：美化主题把自己的消息放左边时也和气泡对齐 */}
                                     <div className="w-[40px] shrink-0" />
                                     <button
@@ -7077,15 +7091,18 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                                 {/* {{user}}思维链的小图标：跟着这一行默认看不见，给美化主题放在「名字 时间」后面，
                                                     代替消息上方那一行（data-seen：all / some / none）。
                                                     就用角色状态栏那颗图标（同一个类名、同一颗心），全局 CSS 把它换成什么这里也跟着变；
-                                                    角色看了（含看了一部分）= 状态栏展开时的样子 data-active，没看 = 收着的样子 */}
-                                                {userThoughtRun && (
+                                                    角色看了（含看了一部分）= 状态栏展开时的样子 data-active，没看 = 收着的样子。
+                                                    这一串从灰字开始时，图标放在灰字后面第一条消息上，用另一个类名
+                                                    chat-user-thought-mark-after-notice（默认不显示，上方那行照旧；
+                                                    主题要用就显示它、藏掉带 data-mark-below 的那一行） */}
+                                                {userThoughtMark && (
                                                     <button
                                                         type="button"
-                                                        className="chat-monologue-heart chat-user-thought-mark"
-                                                        data-seen={userThoughtRun.seen}
-                                                        {...(userThoughtRun.seen !== "none" ? { "data-active": "" } : {})}
-                                                        onClick={(e) => { e.stopPropagation(); setUserThoughtSheet(userThoughtRun); }}
-                                                        aria-label={`查看${thoughtLabel}，${userThoughtSeenText(userThoughtRun.seen, "角色")}`}
+                                                        className={`chat-monologue-heart ${userThoughtRun ? "chat-user-thought-mark" : "chat-user-thought-mark-after-notice"}`}
+                                                        data-seen={userThoughtMark.seen}
+                                                        {...(userThoughtMark.seen !== "none" ? { "data-active": "" } : {})}
+                                                        onClick={(e) => { e.stopPropagation(); setUserThoughtSheet(userThoughtMark); }}
+                                                        aria-label={`查看${thoughtLabel}，${userThoughtSeenText(userThoughtMark.seen, "角色")}`}
                                                         title={thoughtLabel}
                                                     >
                                                         <svg viewBox="0 0 16 16" width="14" height="14" style={{display:"block"}}>
