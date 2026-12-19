@@ -391,6 +391,7 @@ const PRIMARY_DATA_MODULES: DataModuleDefinition[] = [
           "mixology_sessions_v1",
           "mixology_builtin_version_v1",
           "mixology_profile_v1",
+          "mixology-gen-params",
         ],
         prefixes: ["map_world_theme_", "map_adventure_summary_", "ai_phone_black_market_theater_events_", "mixology_session_bg_"],
       },

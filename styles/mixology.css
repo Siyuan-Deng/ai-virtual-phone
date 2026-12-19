@@ -4231,6 +4231,78 @@
     color: var(--mix-faint);
 }
 
+/* 独家特调 API 那行和下面带开关的几行一样高、同一个间距 */
+.mix-settings-api {
+    min-height: 50px;
+    margin: 0;
+    font-family: inherit;
+    text-align: left;
+}
+
+/* 独立预设参数：开关下面一张卡（底色边框跟上下几行一样），一行一个参数，最右的开关开着才发送 */
+.mix-param-box {
+    display: block;
+    padding: 2px 12px 2px 14px;
+}
+
+.mix-param-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 50px;
+    border-bottom: 1px solid var(--mix-line);
+}
+
+.mix-param-name {
+    flex: 1;
+    min-width: 0;
+    color: var(--mix-text);
+    white-space: nowrap;
+}
+
+.mix-param-row .mix-stepper {
+    gap: 6px;
+}
+
+.mix-param-row .mix-stepper-input {
+    width: 58px;
+}
+
+.mix-param-row .mix-switch {
+    margin-left: 0;
+}
+
+.mix-param-off {
+    flex: 0 0 auto;
+}
+
+/* 最后一行下面就是卡片边，不用再画线 */
+.mix-param-row:last-child {
+    border-bottom: none;
+}
+
+/* 开关左边的「还原」：和 Float 预设不一样了才出现 */
+.mix-param-reset {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 28px;
+    margin-left: auto;
+    padding: 0 10px;
+    border: 1px solid var(--mix-line);
+    border-radius: 999px;
+    background: none;
+    color: var(--mix-violet);
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.mix-param-reset + .mix-switch {
+    margin-left: 4px;
+}
+
 /* 轮数输入（设置的「回传原文」、修改方案的「回传轮数」）：− 数字框 + 轮，整组靠右 */
 .mix-stepper {
     display: flex;

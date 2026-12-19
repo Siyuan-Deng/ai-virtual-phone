@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Copy, History, ImagePlus, Info, MoreHorizontal, Pencil, Plus, RotateCcw, Send, Square, SquareTerminal, Sun, Trash2, WandSparkles, X, Zap } from "lucide-react";
-import { addMixInstruction, clearMixTurns, continueMix, deleteMixInstruction, resolveMixApiConfig, editMixTurn, generateMixOpening, generateMixReply, isMixGeneratedOpeningOnly, canReplayMixFrom, limitMixTurns, MIX_STORE_SNAPSHOT_TURNS, mixTurnRawText, recordMixPanelStore, refreshMixOpening, regenerateMixTail, rerollMixReply, rerunMixFilters, runMixEditSync, runMixSessionEnd, setMixTurnSummary, stopMixKeepingPartial, truncateMixAfterTurn } from "@/lib/mixology/engine";
+import { addMixInstruction, clearMixTurns, continueMix, deleteMixInstruction, loadMixDefaultApi, resolveMixApiConfig, editMixTurn, generateMixOpening, generateMixReply, isMixGeneratedOpeningOnly, canReplayMixFrom, limitMixTurns, MIX_STORE_SNAPSHOT_TURNS, mixTurnRawText, recordMixPanelStore, refreshMixOpening, regenerateMixTail, rerollMixReply, rerunMixFilters, runMixEditSync, runMixSessionEnd, setMixTurnSummary, stopMixKeepingPartial, truncateMixAfterTurn } from "@/lib/mixology/engine";
 import { loadMixQuickInstructions, MIX_SUMMARY_ROUNDS_MAX, MIX_SUMMARY_ROUNDS_MIN, saveMixQuickInstructions } from "@/lib/mixology/prefs";
 import { extractMixSummary, listMixSummaryRows, stripMixSummary, stripMixSummaryStreaming } from "@/lib/mixology/summary";
 import { findMixConnector, getMixMaterial, getMixSession, isMixBuiltinId, listMixPickables, loadMixSessionBg, MIX_CABINET_UPDATED_EVENT, patchMixSessionMeta, resolveMixRecipeMaterials, saveMixMaterial, saveMixSession, saveMixSessionBg } from "@/lib/mixology/storage";
@@ -21,7 +21,7 @@ import { splitMixThinkStreaming } from "@/lib/mixology/think";
 import { describeMixFailure } from "@/lib/mixology/failure";
 import { MixProseView } from "./prose-view";
 import { MixRichText } from "./rich-text";
-import { KindGlyph, MixConfirm, MixKindAvatar, MixRoundsStepper } from "./mixology-shared";
+import { KindGlyph, MIX_API_SKIN, MixConfirm, MixKindAvatar, MixRoundsStepper } from "./mixology-shared";
 import { MixTicketFrame } from "./ticket-frame";
 import { audioToBlob, MixMechanismInline, MixMechanismPanel, sendMixDialogue } from "./mechanism-panel";
 import { MixTrustedSlot } from "./trusted-slot";
@@ -54,9 +54,6 @@ type TurnFrames = { before: TurnFrame[]; inside: { frame: TurnFrame; next: strin
  * 更早的收起来，顶上一颗「查看更早」按钮按批展开。
  * 每轮 AI 回复的状态栏/小剧场都是带脚本的沙盒 iframe，几十轮全挂着是手机上内存超限闪退的主因。
  */
-/** 选 API 弹窗、左滑打开的编辑页：换成特调这一套暗色（见 mixology.css 的 .mix-float-skin） */
-const MIX_API_SKIN = { className: "mix-float-skin", host: ".mixology-app" };
-
 const MIX_INITIAL_TURNS = 12;
 const MIX_LOAD_MORE_TURNS = 12;
 /** 回溯把轮次砍短后至少还露着几条（不足就把收起数往回让） */
@@ -1571,10 +1568,11 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
         };
     };
 
-    // 这一局的 API：单独选过、而且那条还在 = own；没选或被删了就跟全局默认走
+    // 这一局的 API：单独选过、而且那条还在 = own；没选或被删了就跟独家特调 API 走（没配独家特调 API 就跟全局默认）
     const apiConfigs = loadApiConfigs();
     const ownApi = session.apiConfigId ? apiConfigs.find((c) => c.id === session.apiConfigId) : undefined;
     const globalApi = resolveMixApiConfig(null);
+    const followLabel = loadMixDefaultApi() ? "跟随独家特调" : "跟随全局";
     const apiName = (config: { name?: string; provider?: string } | null | undefined) => config ? config.name || config.provider || "未命名" : "";
 
     const lastTurn = session.turns[session.turns.length - 1];
@@ -2061,7 +2059,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                     skin={MIX_API_SKIN}
                     custom={{
                         selected: ownApi?.id,
-                        inheritLabel: globalApi ? `跟随全局：${apiName(globalApi)}` : "跟随全局",
+                        inheritLabel: globalApi ? `${followLabel}：${apiName(globalApi)}` : followLabel,
                         onPick: (id) => {
                             patchMixSessionMeta(sessionId, { apiConfigId: id });
                             setSession(getMixSession(sessionId));
@@ -2102,7 +2100,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                             <button type="button" className="mix-api-row" onClick={() => setApiPickerOpen(true)}>
                                 <span className="mix-api-row-label">本局 API</span>
                                 <span className="mix-api-row-value" data-own={ownApi ? "true" : undefined}>
-                                    {ownApi ? apiName(ownApi) : globalApi ? `跟随全局 · ${apiName(globalApi)}` : "还没有 API"}
+                                    {ownApi ? apiName(ownApi) : globalApi ? `${followLabel} · ${apiName(globalApi)}` : "还没有 API"}
                                 </span>
                                 <ChevronRight size={15} />
                             </button>
