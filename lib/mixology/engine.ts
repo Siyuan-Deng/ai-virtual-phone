@@ -363,7 +363,12 @@ export async function runMixSessionEnd(sessionId: string): Promise<void> {
 export type MixReplyResult = {
     session: MixSession;
     turn: MixTurn;
+    /** 写到一半超时或断线了、只存下了写出来的那段：这是当时的报错，对局里在这条下面标「没写完」 */
+    cutOff?: string;
 };
+
+/** 独家特调的流式超时：这么久一个字都没来才算超时（还在往外写就一直等） */
+const MIX_STREAM_IDLE_TIMEOUT_MS = 600_000;
 
 /**
  * 跑一轮机括钩子。机括这一格是累加型——条件命中的几件按顺序依次跑，
@@ -607,17 +612,20 @@ async function runMixGeneration(
     // skipTimestampStrip：特调是"所见即模型所写"，不走聊天那套幻觉时间戳剥离——
     // 那个剥离器在流式时会扣住尾部 64 字等括号闭合，机括的末尾标记行会整行压在里面不出来
     const llmOptions = { appId: MIX_PROMPT_APP_ID, appTags: MIX_PROMPT_TAGS, skipOutputRegex: true, skipTimestampStrip: true, signal };
+    const streamOptions = { ...llmOptions, idleTimeoutMs: MIX_STREAM_IDLE_TIMEOUT_MS };
     let raw: string;
     // 思维链：接口单独回传的 reasoning 收在这里，不进正文、不回传给模型，只给对局画折叠条
     let reasoning = "";
     const keepReasoning = (text: string) => { reasoning = text; };
-    // 按了停止输出、已经写出来一些：存下来的就是这半截（下面的 stopError 是那次掐断，什么都没留下时照旧抛它）
-    let stopError: unknown = null;
+    // 按了停止输出、或者写到一半超时 / 断线，已经写出来一些：存下来的就是这半截
+    //（partialError 是那次掐断或报错，什么都没留下时照旧抛它；cutError 只记超时 / 断线，界面要标「没写完」）
+    let partialError: unknown = null;
+    let cutError: unknown = null;
     if (onDelta) {
         let got = false;
         let partial = "";
         try {
-            const streamed = await sendLLMStreamRequest(apiConfig, preset, messages, [], meta, llmOptions, {
+            const streamed = await sendLLMStreamRequest(apiConfig, preset, messages, [], meta, streamOptions, {
                 onDelta: (chunk) => { got = true; partial += chunk; onDelta(chunk); },
                 // 想的过程也算「来过字」：这时候再断就是真出错，别退回一次性请求再扣一遍费
                 onReasoningDelta: (chunk) => { got = true; reasoning += chunk; onDelta(chunk, "think"); },
@@ -627,7 +635,13 @@ async function runMixGeneration(
             if (signal?.aborted && mixKeepPartial.has(signal) && partial.trim()) {
                 // 停止输出：写到哪留到哪，后面剥块、滤网、机括照常走（没写完的状态栏按截断那样兜底）
                 raw = partial.trim();
-                stopError = error;
+                partialError = error;
+            } else if (!signal?.aborted && partial.trim()) {
+                // 写到一半超时或断线：已经写出来的不收回，存成这一轮，界面标「没写完」、可以接着续写。
+                // 退出对局顺手掐断的（signal 已中止）不算，照旧不存
+                raw = partial.trim();
+                partialError = error;
+                cutError = error;
             } else {
                 // 一个字都没来就报错：多半是这条接口不支持 SSE（或者中间有代理把它拆了），
                 // 退回一次性请求重试一遍；已经吐过字再断的话就是真出错了，照常抛出去
@@ -642,7 +656,7 @@ async function runMixGeneration(
     // 模型自己把思维链写在正文最前面（<think>…</think>）：拆出来跟接口回传的并在一起，
     // 后面剥块、滤网、机括、存的原文都不带它
     // 停在 <think> 还没闭合的时候：半截思维链也拆出来，别当正文存
-    const inlineThink = stopError ? splitMixThinkStreaming(raw) : splitMixThink(raw);
+    const inlineThink = partialError ? splitMixThinkStreaming(raw) : splitMixThink(raw);
     raw = inlineThink.text;
     const think = [reasoning.trim(), inlineThink.think].filter(Boolean).join("\n\n");
     // 块对号入座：有契约的小票/尾调才是块的候选归属（纯静态小品不收块）
@@ -664,8 +678,8 @@ async function runMixGeneration(
     const encoreBlocks = stripped.encoreBlocks;
     const text = stripped.text;
     if (!text && !ticketBlocks.length) {
-        // 停的时候还只想了、正文一个字没写：当没生成过，照旧什么都不存
-        if (stopError) throw stopError;
+        // 停的 / 断的时候还只想了、正文一个字没写：当没生成过，照旧什么都不存
+        if (partialError) throw partialError;
         throw new ChatEngineError("模型没有给出内容，请再试一次。");
     }
     ticketBlocks = orderMixBlocks(ticketBlocks, contractTickets);
@@ -715,6 +729,10 @@ async function runMixGeneration(
         mechanismStorePrevTurn: turn.id,
     };
     saveMixSession(updated);
+    if (cutError) {
+        const cutOff = cutError instanceof Error ? cutError.message : String(cutError);
+        return { session: updated, turn, cutOff: cutOff || "生成中断了" };
+    }
     return { session: updated, turn };
 }
 

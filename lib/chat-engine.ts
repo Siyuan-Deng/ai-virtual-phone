@@ -832,6 +832,11 @@ export async function sendLLMStreamRequest(
         /** 替哪个角色生成（宿主知道时填）：插件 hook 据此判断权限，比如日历谁能看 */
         characterId?: string;
         signal?: AbortSignal;
+        /**
+         * 按「多久没动静」算超时（毫秒）：每来一段正文或思维链就重新计时，只要还在往外写就不会断。
+         * 不填照旧是从发出请求起一共 500 秒。
+         */
+        idleTimeoutMs?: number;
     },
     callbacks?: ChatCompletionStreamCallbacks,
 ): Promise<ChatCompletionStreamResult> {
@@ -850,7 +855,14 @@ export async function sendLLMStreamRequest(
     const request = buildProviderRequest(config, effectivePreset, requestMessages, { stream: true });
     publishDebugPromptSnapshot({ request, config, preset: effectivePreset, meta, options, requestKind: "completion" });
     const llmAbort = new AbortController();
-    const llmTimeout = setTimeout(() => llmAbort.abort(), 500_000);
+    const idleMs = options?.idleTimeoutMs && options.idleTimeoutMs > 0 ? options.idleTimeoutMs : 0;
+    const timeoutMs = idleMs || 500_000;
+    let llmTimeout = setTimeout(() => llmAbort.abort(), timeoutMs);
+    // 按没动静算的时候：来一段就重新计时
+    const bumpTimeout = idleMs ? () => {
+        clearTimeout(llmTimeout);
+        llmTimeout = setTimeout(() => llmAbort.abort(), idleMs);
+    } : () => {};
     const detachExternalAbort = attachExternalAbort(llmAbort, options?.signal);
 
     try {
@@ -865,7 +877,12 @@ export async function sendLLMStreamRequest(
         let streamedReasoning = "";
         const streamLogCallbacks: ChatCompletionStreamCallbacks = {
             ...(pluginCallbacks ?? callbacks),
+            onDelta: async (text: string) => {
+                bumpTimeout();
+                await (pluginCallbacks ?? callbacks)?.onDelta?.(text);
+            },
             onReasoningDelta: async (text: string) => {
+                bumpTimeout();
                 streamedReasoning += text;
                 await (pluginCallbacks ?? callbacks)?.onReasoningDelta?.(text);
             },
@@ -908,6 +925,7 @@ export async function sendLLMStreamRequest(
     } catch (error: unknown) {
         if (error instanceof DOMException && (error as DOMException).name === "AbortError") {
             if (options?.signal?.aborted) throw error;
+            if (idleMs) throw new ChatEngineError(`AI 流式回复超时（${Math.round(idleMs / 1000)}秒没有新内容），请重试。`);
             throw new ChatEngineError("AI 流式回复超时（500秒），请重试。");
         }
         if (error instanceof ChatEngineError) throw error;

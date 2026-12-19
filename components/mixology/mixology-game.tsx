@@ -260,7 +260,8 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
      * 那句旁边亮一个红色感叹号、下面一行小字写原因。不落库——退出对局就没了，
      * 再生成一次、或者最后一条换了（删了、编辑了），它也就不显示了。
      */
-    const [failure, setFailure] = useState<{ turnId: string; message: string } | null>(null);
+    /** cut：写到一半超时 / 断线，写出来的那段已经存成这一轮，这行写「没写完」，按钮是续写 */
+    const [failure, setFailure] = useState<{ turnId: string; message: string; cut?: boolean } | null>(null);
     const [failOpen, setFailOpen] = useState(false);
     /**
      * 正在写的那一段。模型每吐一小段就回调一次，一个 token 重渲染一次太浪费，
@@ -997,10 +998,13 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
             // 重说/回溯那几条在第一个 await 之前就落库了，立刻回读让界面先变；
             // 发送那条的落库晚于这一拍（落杯前钩子是异步的），由引擎回调 commit 补上
             commit();
-            await pending;
+            const result = await pending;
             commit();
             // 停止输出、写出来的那半截存下了：也说一声停了
             if (stoppedRef.current) onToast("已停止输出");
+            // 写到一半超时 / 断线：写出来的已经存下了，在这条下面标「没写完」
+            const cut = result && typeof result === "object" && "cutOff" in result ? (result as { cutOff?: string; turn?: { id: string } }) : null;
+            if (cut?.cutOff && cut.turn && !stoppedRef.current) setFailure({ turnId: cut.turn.id, message: cut.cutOff, cut: true });
         } catch (error) {
             commit();
             const message = error instanceof Error ? error.message : "生成失败，请重试。";
@@ -1754,15 +1758,17 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                 {failedTail ? (() => {
                     // 失败那一行：挂在最后一条下面。最后一条是你的发言，感叹号已经画在气泡旁边；
                     // 不是（续写失败之类），感叹号就放在这行开头，整行靠左
-                    const info = describeMixFailure(failedTail.message);
+                    // 写到一半断掉的（cut）：上面那条就是写出来的部分，这行写「没写完」，按钮是续写
+                    const cut = Boolean(failedTail.cut);
+                    const info = describeMixFailure(failedTail.message, cut);
                     const solo = tailTurn?.role !== "user";
                     return (
-                        <div className="mix-fail-note" data-solo={solo ? "true" : undefined}>
+                        <div className="mix-fail-note" data-solo={solo ? "true" : undefined} data-cut={cut ? "true" : undefined}>
                             <div className="mix-fail-line">
                                 {solo ? <span className="mix-fail-mark" aria-hidden="true">!</span> : null}
-                                <span className="mix-fail-title">没调出来</span>
+                                <span className="mix-fail-title">{cut ? "没写完" : "没调出来"}</span>
                                 <span className="mix-fail-reason"> · {info.code ? `${info.code} ` : ""}{info.reason}</span>
-                                <button type="button" className="mix-fail-act" data-act="retry" onClick={retryFailure}>重试</button>
+                                <button type="button" className="mix-fail-act" data-act="retry" onClick={retryFailure}>{cut ? "续写" : "重试"}</button>
                                 <button type="button" className="mix-fail-act" data-act="detail" onClick={() => setFailOpen((open) => !open)}>{failOpen ? "收起" : "看报错"}</button>
                             </div>
                             {failOpen ? (
