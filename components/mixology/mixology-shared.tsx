@@ -411,12 +411,89 @@ export function MaterialDetail({ material }: { material: MixMaterial }) {
     );
 }
 
+/** 借 Float 的弹窗（选 API、左滑打开的编辑页）时套的配色和挂载点 */
+export const MIX_API_SKIN = { className: "mix-float-skin", host: ".mixology-app" };
+
 /**
- * 轮数输入（设置里的「回传原文」、修改方案里的「回传轮数」）：− 和 + 一轮一轮调，
- * 中间的数字点了能直接打。打的字失焦或回车才算数：超出范围拉回范围里，清空或不是数字就退回原来的数。
+ * 数字输入：− 和 + 一格一格调，中间的数字点了能直接打，边打边存（iPhone 上点别的按钮不一定让输入框失焦，
+ * 等失焦才存会丢）。超出范围存的是拉回范围里的数，清空或不是数字先不存；失焦或回车后框里换成存下来的数。
+ * decimals：留几位小数（0 = 只收整数）；unit：数字后面的单位。
  * allowUnlimited：value 可以是 undefined（不限）——框里显示「不限」，+ 不能点，− 从最大值往下数。
  */
-export function MixRoundsStepper({ value, onChange, min, max, label, allowUnlimited }: {
+export function MixNumberStepper({ value, onChange, min, max, step = 1, decimals = 0, label, unit, allowUnlimited }: {
+    value: number | undefined;
+    onChange: (value: number) => void;
+    min: number;
+    max: number;
+    step?: number;
+    decimals?: number;
+    label: string;
+    unit?: string;
+    allowUnlimited?: boolean;
+}) {
+    // 正在打的字，和它对应存下来的数；null = 没在打字，框里跟着 value 走。
+    // 数在别处变了（点了「不限」、还原）对不上，也不再显示打的字
+    const [draft, setDraft] = useState<{ text: string; value: number | undefined } | null>(null);
+    // 0.1 + 0.05 这种尾巴在这里抹掉
+    const tidy = (n: number) => Number(n.toFixed(decimals));
+    const type = (text: string) => {
+        const n = decimals ? Number(text) : Math.floor(Number(text));
+        const valid = text.trim() !== "" && Number.isFinite(n);
+        const next = valid ? tidy(Math.min(max, Math.max(min, n))) : value;
+        setDraft({ text, value: next });
+        if (next === undefined) return;
+        if (next !== value) onChange(next);
+    };
+    const bump = (delta: number) => {
+        setDraft(null);
+        const base = value ?? max + step;
+        const next = tidy(Math.min(max, Math.max(min, base + delta)));
+        if (next !== value) onChange(next);
+    };
+    // 小数键盘有的地区给逗号，中文输入法给句号，都当小数点
+    const clean = (text: string) => decimals
+        ? text.replace(/[,，。]/g, ".").replace(/[^0-9.]/g, "").slice(0, 6)
+        : text.replace(/[^0-9]/g, "").slice(0, String(max).length);
+    return (
+        <div className="mix-stepper">
+            <button
+                type="button"
+                className="mix-stepper-btn"
+                aria-label={`${label}减少`}
+                disabled={value !== undefined && value <= min}
+                onClick={() => bump(-step)}
+            >
+                <Minus size={14} />
+            </button>
+            <input
+                type="text"
+                inputMode={decimals ? "decimal" : "numeric"}
+                pattern={decimals ? undefined : "[0-9]*"}
+                className="mix-stepper-input"
+                aria-label={label}
+                value={draft && draft.value === value ? draft.text : value === undefined ? "" : String(value)}
+                placeholder={allowUnlimited ? "不限" : undefined}
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => type(clean(e.target.value))}
+                onBlur={() => setDraft(null)}
+                onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+            />
+            <button
+                type="button"
+                className="mix-stepper-btn"
+                aria-label={`${label}增加`}
+                disabled={value === undefined || value >= max}
+                onClick={() => bump(step)}
+            >
+                <Plus size={14} />
+            </button>
+            {unit ? <span className="mix-stepper-unit">{unit}</span> : null}
+        </div>
+    );
+}
+
+/** 轮数输入：设置里的「回传原文」、修改方案里的「回传轮数」 */
+export function MixRoundsStepper(props: {
     value: number | undefined;
     onChange: (rounds: number) => void;
     min: number;
@@ -424,55 +501,5 @@ export function MixRoundsStepper({ value, onChange, min, max, label, allowUnlimi
     label: string;
     allowUnlimited?: boolean;
 }) {
-    // null = 没在打字，框里跟着 value 走
-    const [draft, setDraft] = useState<string | null>(null);
-    const commit = () => {
-        if (draft === null) return;
-        setDraft(null);
-        const n = Math.floor(Number(draft));
-        if (!draft.trim() || !Number.isFinite(n)) return;
-        const next = Math.min(max, Math.max(min, n));
-        if (next !== value) onChange(next);
-    };
-    const step = (delta: number) => {
-        const base = value ?? max + 1;
-        const next = Math.min(max, Math.max(min, base + delta));
-        if (next !== value) onChange(next);
-    };
-    return (
-        <div className="mix-stepper">
-            <button
-                type="button"
-                className="mix-stepper-btn"
-                aria-label={`${label}少一轮`}
-                disabled={value !== undefined && value <= min}
-                onClick={() => step(-1)}
-            >
-                <Minus size={14} />
-            </button>
-            <input
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                className="mix-stepper-input"
-                aria-label={label}
-                value={draft ?? (value === undefined ? "" : String(value))}
-                placeholder={allowUnlimited ? "不限" : undefined}
-                onFocus={(e) => e.currentTarget.select()}
-                onChange={(e) => setDraft(e.target.value.replace(/[^0-9]/g, "").slice(0, 3))}
-                onBlur={commit}
-                onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-            />
-            <button
-                type="button"
-                className="mix-stepper-btn"
-                aria-label={`${label}多一轮`}
-                disabled={value === undefined || value >= max}
-                onClick={() => step(1)}
-            >
-                <Plus size={14} />
-            </button>
-            <span className="mix-stepper-unit">轮</span>
-        </div>
-    );
+    return <MixNumberStepper {...props} unit="轮" />;
 }

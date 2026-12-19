@@ -2,11 +2,11 @@
 // 独家特调 · 对局运行时：开局、出杯（生成回复）、重说、继续。
 //
 // 特调不走聊天预设/正则管线——一杯特调自带全部提示词，正文协议由 App 自有解析器处理。
-// API 默认走全局默认接口配置（与角色绑定无关，特调对局是独立世界）；某一局单独选了就用那一局的。
+// API 默认走「独家特调 API」，没配就走全局默认接口（与角色绑定无关，特调对局是独立世界）；某一局单独选了就用那一局的。
 
 import { ChatEngineError, sendLLMRequest, sendLLMStreamRequest } from "../chat-engine";
 import { collectPresetInstructions, type LLMMessage, type PresetInstructionBlocks } from "../llm-prompt-assembler";
-import { loadApiConfigs, loadBindingConfig, loadPresets } from "../settings-storage";
+import { loadApiConfigs, loadBindingConfig, loadPresets, saveBindingConfig } from "../settings-storage";
 import type { ApiConfig, PresetConfig } from "../settings-types";
 import type { MixHookSection } from "./mechanism-protocol";
 import { applyMixMacros, assembleMixPrompt, MIX_DEFAULT_USER_NAME, MIX_ENCORE_CLOSE, MIX_ENCORE_OPEN, MIX_TICKET_CLOSE, MIX_TICKET_OPEN, mixNamedOpen, type MixAssembledPrompt } from "./assembler";
@@ -14,6 +14,7 @@ import { applyMixFilterRules, extractMixBlocks, type MixExtractedBlock } from ".
 import { buildMixRecap, MIX_SUMMARY_RULE, replaceMixSummary } from "./summary";
 import { splitMixThink, splitMixThinkStreaming } from "./think";
 import { loadMixFloatPresetOn, loadMixSummaryDefault, loadMixSummaryRounds } from "./prefs";
+import { applyMixGenParams } from "./gen-params";
 import {
     getMixMaterial,
     getMixSession,
@@ -55,15 +56,27 @@ import { disposeMixTrusted, runMixTrustedHook } from "./trusted-runtime";
 export const MIX_PROMPT_APP_ID = "mixology";
 const MIX_PROMPT_TAGS = ["mixology"];
 
-/** 对局用的 API 配置：这一局单独选的 → 全局默认接口 → 第一条 */
+/** 「独家特调 API」：设置 → 绑定里那一格，独家特调自己的「设置」里改的也是它。没选、或选的被删了就是 null */
+export function loadMixDefaultApi(): ApiConfig | null {
+    const id = loadBindingConfig().mixologyApiConfigId;
+    return id ? loadApiConfigs().find((c) => c.id === id) ?? null : null;
+}
+
+/** 传 undefined 就是不单独配，跟全局默认走 */
+export function saveMixDefaultApi(id: string | undefined): void {
+    saveBindingConfig({ ...loadBindingConfig(), mixologyApiConfigId: id || undefined });
+}
+
+/** 对局用的 API 配置：这一局单独选的 → 独家特调 API → 全局默认接口 → 第一条 */
 export function resolveMixApiConfig(session?: Pick<MixSession, "apiConfigId"> | null): ApiConfig | null {
     const configs = loadApiConfigs();
     if (session?.apiConfigId) {
         const own = configs.find((c) => c.id === session.apiConfigId);
         if (own) return own;
     }
-    const binding = loadBindingConfig();
-    const id = binding.globalDefaults.apiConfigId;
+    const mixDefault = loadMixDefaultApi();
+    if (mixDefault) return mixDefault;
+    const id = loadBindingConfig().globalDefaults.apiConfigId;
     if (id) {
         const found = configs.find((c) => c.id === id);
         if (found) return found;
@@ -72,8 +85,9 @@ export function resolveMixApiConfig(session?: Pick<MixSession, "apiConfigId"> | 
 }
 
 /**
- * 对局用的预设：全局默认预设（和接口一样只认全局默认）。
- * 生成参数（温度、长度这些）一直用它的；它自己写的指令条目只有在独家特调「设置」里打开
+ * 对局用的预设：全局默认预设。
+ * 生成参数（温度、长度这些）默认用它的，独家特调「设置」里打开「独立预设参数」就换成自己那套
+ *（见 applyMixGenParams，只在发请求时套一份副本，不写回预设）；它自己写的指令条目只有在独家特调「设置」里打开
  * 「Float 预设」才带（默认关：方案自带整套提示词，两套叠在一起容易打架）。
  * 人设、世界书、记忆这些标记条目从来不带——特调有自己的角色卡和材料。
  */
@@ -608,6 +622,8 @@ async function runMixGeneration(
             lastCharMessage: [...working.turns].reverse().find((t) => t.role === "assistant")?.text,
         })
         : undefined;
+    // 发请求用的这份：独家特调单独调过参数就套上，外面的预设不动
+    const callPreset = applyMixGenParams(preset);
     const messages = buildMixMessages(working, assembled, combinedNudge, buildFeedResolver(working, tickets, encores), hookLastReply, presetBlocks);
     // skipTimestampStrip：特调是"所见即模型所写"，不走聊天那套幻觉时间戳剥离——
     // 那个剥离器在流式时会扣住尾部 64 字等括号闭合，机括的末尾标记行会整行压在里面不出来
@@ -625,7 +641,7 @@ async function runMixGeneration(
         let got = false;
         let partial = "";
         try {
-            const streamed = await sendLLMStreamRequest(apiConfig, preset, messages, [], meta, streamOptions, {
+            const streamed = await sendLLMStreamRequest(apiConfig, callPreset, messages, [], meta, streamOptions, {
                 onDelta: (chunk) => { got = true; partial += chunk; onDelta(chunk); },
                 // 想的过程也算「来过字」：这时候再断就是真出错，别退回一次性请求再扣一遍费
                 onReasoningDelta: (chunk) => { got = true; reasoning += chunk; onDelta(chunk, "think"); },
@@ -647,11 +663,11 @@ async function runMixGeneration(
                 // 退回一次性请求重试一遍；已经吐过字再断的话就是真出错了，照常抛出去
                 if (got || (error instanceof Error && signal?.aborted)) throw error;
                 reasoning = "";
-                raw = await sendLLMRequest(apiConfig, preset, messages, [], meta, { ...llmOptions, onReasoning: keepReasoning });
+                raw = await sendLLMRequest(apiConfig, callPreset, messages, [], meta, { ...llmOptions, onReasoning: keepReasoning });
             }
         }
     } else {
-        raw = await sendLLMRequest(apiConfig, preset, messages, [], meta, { ...llmOptions, onReasoning: keepReasoning });
+        raw = await sendLLMRequest(apiConfig, callPreset, messages, [], meta, { ...llmOptions, onReasoning: keepReasoning });
     }
     // 模型自己把思维链写在正文最前面（<think>…</think>）：拆出来跟接口回传的并在一起，
     // 后面剥块、滤网、机括、存的原文都不带它

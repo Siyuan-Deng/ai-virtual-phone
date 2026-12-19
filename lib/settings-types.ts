@@ -336,6 +336,8 @@ export type BindingConfig = {
     qaApiConfigId?: string;
     /** Auxiliary API: used to translate reasoning/chain-of-thought text (global, not per-character) */
     reasoningTranslateApiConfigId?: string;
+    /** 独家特调 API：没单独选 API 的对局都用它；不填就跟全局默认（独家特调「设置」里改的也是这一格） */
+    mixologyApiConfigId?: string;
 };
 
 // --- Chat Toolbox ---
