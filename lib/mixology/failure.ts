@@ -9,7 +9,8 @@ export interface MixFailureInfo {
     reason: string;
 }
 
-export function describeMixFailure(raw: string): MixFailureInfo {
+/** cut：写到一半断掉（写出来的已经存下了），连不上就说成「连接断了」 */
+export function describeMixFailure(raw: string, cut = false): MixFailureInfo {
     const text = String(raw ?? "");
     const lower = text.toLowerCase();
     const code = text.match(/\bError (\d{3})\b/)?.[1] ?? "";
@@ -17,7 +18,7 @@ export function describeMixFailure(raw: string): MixFailureInfo {
 
     let reason = "";
     if (text.includes("超时") || has("timeout", "timed out")) reason = "等太久，超时了";
-    else if (has("network error", "failed to fetch", "load failed")) reason = "连不上 API";
+    else if (has("network error", "failed to fetch", "load failed", "network connection was lost")) reason = cut ? "连接断了" : "连不上 API";
     else if (text.includes("还没有配置 API")) reason = "还没选 API";
     else if (has("empty content") || text.includes("没有给出内容") || text.includes("没有解析到")) {
         reason = has("blockreason", "safety", "content_filter") ? "回复被拦下了" : "模型没给内容";
