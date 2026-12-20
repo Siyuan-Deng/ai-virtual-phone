@@ -904,7 +904,8 @@ export type MixSession = {
     historyLimit?: number;
     /**
      * 剧情摘要（这一局自己的记忆）：打开后每轮回复末尾多写一段 <summary>，
-     * 回传窗口（historyLimit）之外的轮只把摘要合成「前情提要」发给模型。见 summary.ts。
+     * 回传窗口（historyLimit）之外的轮只把摘要合成「前情提要」发给模型，再早过了短期记忆的轮连摘要也不发。
+     * 见 summary.ts、memory.ts。
      */
     summaryMemory?: boolean;
     /** 快捷指令常驻在输入栏附近（修改方案里的开关）：默认收着，在修改方案里照样能点 */

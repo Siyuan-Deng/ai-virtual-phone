@@ -11,6 +11,7 @@ import type { ApiConfig, PresetConfig } from "../settings-types";
 import type { MixHookSection } from "./mechanism-protocol";
 import { applyMixMacros, assembleMixPrompt, MIX_DEFAULT_USER_NAME, MIX_ENCORE_CLOSE, MIX_ENCORE_OPEN, MIX_TICKET_CLOSE, MIX_TICKET_OPEN, mixNamedOpen, type MixAssembledPrompt } from "./assembler";
 import { applyMixFilterRules, extractMixBlocks, type MixExtractedBlock } from "./prose";
+import { buildMixLongMemory, maybeSummarizeMixMemory, resolveMixMemoryConfig } from "./memory";
 import { buildMixRecap, MIX_SUMMARY_RULE, replaceMixSummary } from "./summary";
 import { splitMixThink, splitMixThinkStreaming } from "./think";
 import { loadMixFloatPresetOn, loadMixSummaryDefault, loadMixSummaryRounds } from "./prefs";
@@ -201,6 +202,16 @@ export function limitMixTurns(turns: MixTurn[], limit: number | undefined): MixT
     return turns;
 }
 
+/**
+ * 这一局现在发给模型的最近剧情。short = 短期记忆里的那些轮，更早的什么都不发（靠长期记忆）；
+ * raw = 其中发原文的最近几轮（回传原文），short 里剩下的开着剧情摘要就发摘要。
+ */
+export function mixShortTerm(session: MixSession): { short: MixTurn[]; raw: MixTurn[] } {
+    const { shortOn, shortRounds } = resolveMixMemoryConfig(session.id);
+    const short = limitMixTurns(session.turns, shortOn ? shortRounds : undefined);
+    return { short, raw: limitMixTurns(short, session.historyLimit) };
+}
+
 function buildMixMessages(
     session: MixSession,
     assembled: MixAssembledPrompt,
@@ -214,15 +225,16 @@ function buildMixMessages(
         ...(preset?.before ?? []),
         { role: "system", content: assembled.system, _debugMeta: { marker: "mixology_system" } },
     ];
-    const turns = limitMixTurns(session.turns, session.historyLimit);
-    // 剧情摘要：回传窗口之外的轮只发摘要，合成一条前情提要接在系统提示词后面
-    // 摘要可能是手写的，{{char}}/{{user}} 照系统提示词的规矩换成名字
-    const recap = session.summaryMemory ? buildMixRecap(session.turns, turns) : "";
-    if (recap) {
+    const { short, raw: turns } = mixShortTerm(session);
+    // 长期记忆（每几轮总结一条）在前，剧情摘要（回传窗口之外的轮只发摘要，合成一条前情提要）在后，接在系统提示词后面
+    // 两样都可能是手写的，{{char}}/{{user}} 照系统提示词的规矩换成名字
+    const recap = session.summaryMemory ? buildMixRecap(session.turns, turns, short) : "";
+    for (const [marker, content] of [["mixology_long_memory", buildMixLongMemory(session)], ["mixology_recap", recap]] as const) {
+        if (!content) continue;
         messages.push({
             role: "system",
-            content: applyMixMacros(recap, session.charName, session.userName || MIX_DEFAULT_USER_NAME, session.state),
-            _debugMeta: { marker: "mixology_recap" },
+            content: applyMixMacros(content, session.charName, session.userName || MIX_DEFAULT_USER_NAME, session.state),
+            _debugMeta: { marker },
         });
     }
     let lastAssistantIdx = -1;
@@ -306,7 +318,7 @@ export function startMixSession(
         turns: [],
         state: initialMixState(ticketMats),
         // 设置里「自动摘要」：开局就打开剧情摘要，并按设置里选的轮数回传原文（更早的只发摘要）；
-        // 只管开局这一下，之后在修改方案里照常开关、照常调轮数
+        // 只管开局这一下，之后在「本局记忆」里照常开关、照常调轮数
         ...(loadMixSummaryDefault() ? { summaryMemory: true, historyLimit: loadMixSummaryRounds() } : {}),
         createdAt: Date.now(),
         updatedAt: Date.now(),
@@ -745,6 +757,8 @@ async function runMixGeneration(
         mechanismStorePrevTurn: turn.id,
     };
     saveMixSession(updated);
+    // 长期记忆：没总结过的满几轮了就在后台总结一条，不等它
+    void maybeSummarizeMixMemory(updated.id, apiConfig);
     if (cutError) {
         const cutOff = cutError instanceof Error ? cutError.message : String(cutError);
         return { session: updated, turn, cutOff: cutOff || "生成中断了" };

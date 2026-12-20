@@ -418,10 +418,9 @@ export const MIX_API_SKIN = { className: "mix-float-skin", host: ".mixology-app"
  * 数字输入：− 和 + 一格一格调，中间的数字点了能直接打，边打边存（iPhone 上点别的按钮不一定让输入框失焦，
  * 等失焦才存会丢）。超出范围存的是拉回范围里的数，清空或不是数字先不存；失焦或回车后框里换成存下来的数。
  * decimals：留几位小数（0 = 只收整数）；unit：数字后面的单位。
- * allowUnlimited：value 可以是 undefined（不限）——框里显示「不限」，+ 不能点，− 从最大值往下数。
  */
-export function MixNumberStepper({ value, onChange, min, max, step = 1, decimals = 0, label, unit, allowUnlimited }: {
-    value: number | undefined;
+export function MixNumberStepper({ value, onChange, min, max, step = 1, decimals = 0, label, unit }: {
+    value: number;
     onChange: (value: number) => void;
     min: number;
     max: number;
@@ -429,11 +428,10 @@ export function MixNumberStepper({ value, onChange, min, max, step = 1, decimals
     decimals?: number;
     label: string;
     unit?: string;
-    allowUnlimited?: boolean;
 }) {
     // 正在打的字，和它对应存下来的数；null = 没在打字，框里跟着 value 走。
-    // 数在别处变了（点了「不限」、还原）对不上，也不再显示打的字
-    const [draft, setDraft] = useState<{ text: string; value: number | undefined } | null>(null);
+    // 数在别处变了（点了「还原」）对不上，也不再显示打的字
+    const [draft, setDraft] = useState<{ text: string; value: number } | null>(null);
     // 0.1 + 0.05 这种尾巴在这里抹掉
     const tidy = (n: number) => Number(n.toFixed(decimals));
     const type = (text: string) => {
@@ -441,13 +439,11 @@ export function MixNumberStepper({ value, onChange, min, max, step = 1, decimals
         const valid = text.trim() !== "" && Number.isFinite(n);
         const next = valid ? tidy(Math.min(max, Math.max(min, n))) : value;
         setDraft({ text, value: next });
-        if (next === undefined) return;
         if (next !== value) onChange(next);
     };
     const bump = (delta: number) => {
         setDraft(null);
-        const base = value ?? max + step;
-        const next = tidy(Math.min(max, Math.max(min, base + delta)));
+        const next = tidy(Math.min(max, Math.max(min, value + delta)));
         if (next !== value) onChange(next);
     };
     // 小数键盘有的地区给逗号，中文输入法给句号，都当小数点
@@ -460,7 +456,7 @@ export function MixNumberStepper({ value, onChange, min, max, step = 1, decimals
                 type="button"
                 className="mix-stepper-btn"
                 aria-label={`${label}减少`}
-                disabled={value !== undefined && value <= min}
+                disabled={value <= min}
                 onClick={() => bump(-step)}
             >
                 <Minus size={14} />
@@ -471,8 +467,7 @@ export function MixNumberStepper({ value, onChange, min, max, step = 1, decimals
                 pattern={decimals ? undefined : "[0-9]*"}
                 className="mix-stepper-input"
                 aria-label={label}
-                value={draft && draft.value === value ? draft.text : value === undefined ? "" : String(value)}
-                placeholder={allowUnlimited ? "不限" : undefined}
+                value={draft && draft.value === value ? draft.text : String(value)}
                 onFocus={(e) => e.currentTarget.select()}
                 onChange={(e) => type(clean(e.target.value))}
                 onBlur={() => setDraft(null)}
@@ -482,7 +477,7 @@ export function MixNumberStepper({ value, onChange, min, max, step = 1, decimals
                 type="button"
                 className="mix-stepper-btn"
                 aria-label={`${label}增加`}
-                disabled={value === undefined || value >= max}
+                disabled={value >= max}
                 onClick={() => bump(step)}
             >
                 <Plus size={14} />
@@ -492,14 +487,30 @@ export function MixNumberStepper({ value, onChange, min, max, step = 1, decimals
     );
 }
 
-/** 轮数输入：设置里的「回传原文」、修改方案里的「回传轮数」 */
-export function MixRoundsStepper(props: {
-    value: number | undefined;
-    onChange: (rounds: number) => void;
-    min: number;
-    max: number;
-    label: string;
-    allowUnlimited?: boolean;
-}) {
-    return <MixNumberStepper {...props} unit="轮" />;
+export function MixSwitch({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
+    return (
+        <button
+            type="button"
+            role="switch"
+            aria-checked={on}
+            aria-label={label}
+            className="mix-switch"
+            data-on={on ? "true" : undefined}
+            onClick={() => onChange(!on)}
+        >
+            <span />
+        </button>
+    );
+}
+
+/** 设置里的一行：左边名字，右边开关；value 是开关左边的灰字，extra 放开关左边的按钮或数字框 */
+export function MixSwitchRow({ label, value, extra, on, onChange }: { label: string; value?: string; extra?: ReactNode; on: boolean; onChange: (on: boolean) => void }) {
+    return (
+        <div className="mix-api-row mix-app-hall-row">
+            <span className="mix-api-row-label">{label}</span>
+            {value ? <span className="mix-api-row-value mix-settings-value">{value}</span> : null}
+            {extra}
+            <MixSwitch label={label} on={on} onChange={onChange} />
+        </div>
+    );
 }
