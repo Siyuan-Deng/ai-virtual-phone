@@ -367,7 +367,11 @@ export function deleteMixSession(id: string): void {
     const list = readJson<MixSession[]>(SESSIONS_KEY, []);
     writeJson(SESSIONS_KEY, list.filter((s) => s.id !== id));
     kvRemove(MIX_SESSION_BG_PREFIX + id);
+    kvRemove(MIX_SESSION_MEMORY_PREFIX + id);
 }
+
+/** 这一局的长期记忆和单独的记忆设置，见 memory.ts */
+export const MIX_SESSION_MEMORY_PREFIX = "mixology_session_memory_";
 
 /**
  * 这一局自己上传的背景图（dataURL）。单独一个键存、不放进对局列表：

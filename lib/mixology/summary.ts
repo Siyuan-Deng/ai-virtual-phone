@@ -4,7 +4,8 @@
 // 打开后每轮回复末尾多写一段 <summary>（要求照搬剧情模式的总结提示词），
 // 摘要就留在这一轮的正文里——编辑原始输出改了它，这一局的摘要跟着变，
 // 滤网可以把它画进状态栏（车哉煦的 RECAP 页就是这么做的），没人接手时界面画成一个折叠条。
-// 发给模型时：最近 N 轮带原文（回传轮数），更早的每轮只带这段摘要，合成一条「前情提要」。
+// 发给模型时：最近 N 轮带原文（回传原文），更早的每轮只带这段摘要，合成一条「前情提要」；
+// 再早、过了短期记忆（memory.ts）的轮连摘要也不带。
 
 import type { MixTurn } from "./types";
 
@@ -67,14 +68,17 @@ export type MixSummaryRow = {
     summary: string;
     /** 这一轮在回传窗口里（发原文），否则发摘要 */
     inWindow: boolean;
+    /** 还在短期记忆里；过了就连摘要也不发 */
+    inShort: boolean;
 };
 
 /**
  * 这一局每条 AI 回复一行：轮次按玩家发言数算（与对局列表的轮数同一口径），
  * 开场白单列，「继续」接写的那条记成同一轮的续。
  */
-export function listMixSummaryRows(turns: MixTurn[], windowTurns: MixTurn[]): MixSummaryRow[] {
+export function listMixSummaryRows(turns: MixTurn[], windowTurns: MixTurn[], shortTurns: MixTurn[]): MixSummaryRow[] {
     const inWindow = new Set(windowTurns.map((t) => t.id));
+    const inShort = new Set(shortTurns.map((t) => t.id));
     const rows: MixSummaryRow[] = [];
     let round = 0;
     let lastRound = -1;
@@ -86,15 +90,15 @@ export function listMixSummaryRows(turns: MixTurn[], windowTurns: MixTurn[]): Mi
         if (turn.role !== "assistant") continue;
         const label = round === 0 ? "开场白" : `第 ${round} 轮${round === lastRound ? "（续）" : ""}`;
         lastRound = round;
-        rows.push({ turnId: turn.id, label, summary: extractMixSummary(turn.text), inWindow: inWindow.has(turn.id) });
+        rows.push({ turnId: turn.id, label, summary: extractMixSummary(turn.text), inWindow: inWindow.has(turn.id), inShort: inShort.has(turn.id) });
     }
     return rows;
 }
 
-/** 回传窗口之外那些轮的摘要合成一条前情提要；一条摘要都没有就不发 */
-export function buildMixRecap(turns: MixTurn[], windowTurns: MixTurn[]): string {
-    const lines = listMixSummaryRows(turns, windowTurns)
-        .filter((row) => !row.inWindow && row.summary)
+/** 回传窗口之外、还在短期记忆里的那些轮，摘要合成一条前情提要；一条摘要都没有就不发 */
+export function buildMixRecap(turns: MixTurn[], windowTurns: MixTurn[], shortTurns: MixTurn[]): string {
+    const lines = listMixSummaryRows(turns, windowTurns, shortTurns)
+        .filter((row) => !row.inWindow && row.inShort && row.summary)
         .map((row) => `${row.label}：${row.summary.replace(/\s*\n\s*/g, " ")}`);
     if (!lines.length) return "";
     return ["<前情提要>", "更早的剧情只保留了每轮摘要，按时间顺序：", ...lines, "</前情提要>"].join("\n");

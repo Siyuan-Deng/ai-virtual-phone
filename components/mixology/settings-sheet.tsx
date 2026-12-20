@@ -1,11 +1,11 @@
 "use client";
 
 // 独家特调 · 设置（吧台 / 对局页右上角齿轮）：独家特调 API（每局的默认接口）、Float 预设要不要带、
-// 独立预设参数（温度、长度这些，不动外面的预设）、自动摘要（新对局默认开剧情摘要 + 回传几轮原文）、
+// 独立预设参数（温度、长度这些，不动外面的预设）、长期记忆 / 短期记忆、自动摘要（新对局默认开剧情摘要 + 回传几轮原文）、
 // 酒材 / 配方页要不要（自部署用不上那两页，默认关）。
 // 开关点了就存，不用保存键。
 
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { ChevronRight, Info, RotateCcw, X } from "lucide-react";
 import { AppApiPickerDialog } from "@/components/settings/app-api-picker-dialog";
 import { loadApiConfigs, loadBindingConfig } from "@/lib/settings-storage";
@@ -23,34 +23,9 @@ import {
     saveMixSummaryRounds,
 } from "@/lib/mixology/prefs";
 import { loadMixHallEnabled, saveMixHallEnabled } from "@/lib/mixology/app-css";
-import { MIX_API_SKIN, MixNumberStepper, MixRoundsStepper } from "./mixology-shared";
-
-function MixSwitch({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
-    return (
-        <button
-            type="button"
-            role="switch"
-            aria-checked={on}
-            aria-label={label}
-            className="mix-switch"
-            data-on={on ? "true" : undefined}
-            onClick={() => onChange(!on)}
-        >
-            <span />
-        </button>
-    );
-}
-
-function SwitchRow({ label, value, extra, on, onChange }: { label: string; value?: string; extra?: ReactNode; on: boolean; onChange: (on: boolean) => void }) {
-    return (
-        <div className="mix-api-row mix-app-hall-row">
-            <span className="mix-api-row-label">{label}</span>
-            {value ? <span className="mix-api-row-value mix-settings-value">{value}</span> : null}
-            {extra}
-            <MixSwitch label={label} on={on} onChange={onChange} />
-        </div>
-    );
-}
+import { loadMixMemoryConfig, saveMixMemoryConfig } from "@/lib/mixology/memory";
+import { MixMemoryRows } from "./memory-sheet";
+import { MIX_API_SKIN, MixNumberStepper, MixSwitch, MixSwitchRow } from "./mixology-shared";
 
 /** 一行一个参数：最右的开关开着才发送，开关左边是 − 数字 + */
 function GenParamRows({ params, onChange }: { params: MixGenParams; onChange: (next: MixGenParams) => void }) {
@@ -89,6 +64,7 @@ export function MixSettingsSheet({ onClose }: { onClose: () => void }) {
     const [presetOn, setPresetOn] = useState(() => loadMixFloatPresetOn());
     const [summaryOn, setSummaryOn] = useState(() => loadMixSummaryDefault());
     const [summaryRounds, setSummaryRounds] = useState(() => loadMixSummaryRounds());
+    const [memory, setMemory] = useState(() => loadMixMemoryConfig());
     const [hallOn, setHallOn] = useState(() => loadMixHallEnabled());
     const [presetName] = useState(() => resolveMixPreset()?.name?.trim() || "");
     const [genParams, setGenParams] = useState(() => loadMixGenParams());
@@ -137,9 +113,17 @@ export function MixSettingsSheet({ onClose }: { onClose: () => void }) {
                             <br />
                             Float 预设：Float 设置里的全局默认预设。打开后它写的提示词也发给模型，排在方案的提示词前后；关着只用它的温度、长度这些参数。
                             <br />
-                            独立预设参数：打开后独家特调用下面这一套参数，不再跟 Float 预设；外面的预设不会变。第一次打开先照抄 Float 预设现在的数，勾了的才发送。关掉开关就跟回 Float 预设，调过的数还留着；点「还原」是连调过的数一起清掉。
+                            独立预设参数：打开后独家特调用下面这一套参数，不再跟 Float 预设；外面的预设不会变。第一次打开先照抄 Float 预设现在的数，开着的才发送。关掉开关就跟回 Float 预设，调过的数还留着；点「还原」是连调过的数一起清掉。
                             <br />
-                            自动摘要：之后新开的对局一开局就打开剧情摘要，最近这几轮发原文，更早的只发摘要。已有的对局在「修改方案」里各自开关、各自调轮数。
+                            长期记忆：轮数是多少轮总结一次。每满这么多轮，另外请求一次，把它们总结成一条，之后每次都发给模型。用的是那一局的 API；最后一轮可能还会重说，要等下一轮回来才算进去。
+                            <br />
+                            短期记忆：轮数是最多带最近几轮。再早的轮原文和摘要都不发，只靠长期记忆；关着就是不限。要比长期记忆的轮数多，不然中间有几轮会两边都没有。
+                            <br />
+                            长期、短期记忆没单独改过的对局都跟着这里走；某一局想不一样，在「修改方案」里点「本局记忆」。
+                            <br />
+                            自动摘要：之后新开的对局一开局就打开剧情摘要，每轮回复末尾顺手写一段。已有的对局在「本局记忆」里各自开关。
+                            <br />
+                            回传原文：轮数是最近几轮发原文。再早的只发摘要，一直发到短期记忆那么多轮为止。
                             <br />
                             酒材和配方页：联机分享用的两页；关掉后这两页和分享、创作者资料的入口一起收起。
                         </div>
@@ -152,13 +136,13 @@ export function MixSettingsSheet({ onClose }: { onClose: () => void }) {
                             </span>
                             <ChevronRight size={15} />
                         </button>
-                        <SwitchRow
+                        <MixSwitchRow
                             label="Float 预设"
                             value={presetName || "没有默认预设"}
                             on={presetOn}
                             onChange={(on) => { setPresetOn(on); saveMixFloatPresetOn(on); }}
                         />
-                        <SwitchRow
+                        <MixSwitchRow
                             label="独立预设参数"
                             value={genParams.on ? undefined : "跟随 Float 预设"}
                             extra={genParamsChanged ? (
@@ -180,7 +164,8 @@ export function MixSettingsSheet({ onClose }: { onClose: () => void }) {
                                 onChange={(params) => updateGenParams({ on: true, params })}
                             />
                         ) : null}
-                        <SwitchRow
+                        <MixMemoryRows config={memory} onChange={(patch) => { const next = { ...memory, ...patch }; setMemory(next); saveMixMemoryConfig(next); }} />
+                        <MixSwitchRow
                             label="自动摘要"
                             on={summaryOn}
                             onChange={(on) => { setSummaryOn(on); saveMixSummaryDefault(on); }}
@@ -189,8 +174,9 @@ export function MixSettingsSheet({ onClose }: { onClose: () => void }) {
                         {summaryOn ? (
                             <div className="mix-api-row mix-app-hall-row mix-settings-rounds">
                                 <span className="mix-api-row-label">回传原文</span>
-                                <MixRoundsStepper
+                                <MixNumberStepper
                                     label="回传几轮原文"
+                                    unit="轮"
                                     value={summaryRounds}
                                     min={MIX_SUMMARY_ROUNDS_MIN}
                                     max={MIX_SUMMARY_ROUNDS_MAX}
@@ -198,7 +184,7 @@ export function MixSettingsSheet({ onClose }: { onClose: () => void }) {
                                 />
                             </div>
                         ) : null}
-                        <SwitchRow
+                        <MixSwitchRow
                             label="酒材和配方页"
                             on={hallOn}
                             onChange={(on) => { setHallOn(on); saveMixHallEnabled(on); }}
