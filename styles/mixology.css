@@ -4354,6 +4354,95 @@
     margin-left: 0;
 }
 
+/* 一种记忆一个圆角框：开关那行 + 打开后展开的回传原文、提示词，里面的几行不再各自画框，中间细线隔开。
+   选择器写长一点：外观 CSS 套进来前面多一层 .mixology-app，得压过它给每个 .mix-api-row 画的框 */
+.mix-row-group {
+    display: block;
+    padding: 0;
+}
+
+.mixology-app .mix-settings-list .mix-api-row.mix-row-group > :is(.mix-api-row, .mix-prompt-box),
+.mixology-app .mix-settings-list .mix-api-row.mix-row-group > .mix-api-row:active {
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    background: none;
+}
+
+.mixology-app .mix-settings-list .mix-api-row.mix-row-group > :is(.mix-api-row, .mix-prompt-box) + :is(.mix-api-row, .mix-prompt-box) {
+    border-top: 1px solid var(--mix-line);
+}
+
+/* 总结提示词：上面一条「总结提示词 [内置 ▾] 🗑 💾」（存名字时换成输入框 ✓ ✕），下面一个大框 */
+.mix-prompt-box {
+    display: block;
+    padding: 10px 12px 12px 14px;
+}
+
+.mix-prompt-bar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 34px;
+    margin-bottom: 10px;
+}
+
+.mix-prompt-label {
+    flex: 1;
+    min-width: 0;
+}
+
+/* 框里的下拉和大框留一条细边：外观 CSS 常把输入框的边去掉、底色又和卡片一样，就看不出框了 */
+.mixology-app .mix-settings-list .mix-prompt-box :is(.mix-input, .mix-textarea) {
+    border: 1px solid var(--mix-line);
+}
+
+.mix-prompt-select-wrap {
+    position: relative;
+    display: inline-flex;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 55%;
+    margin-right: 2px;
+}
+
+.mix-prompt-select {
+    -webkit-appearance: none;
+    appearance: none;
+    width: auto;
+    max-width: 100%;
+    padding: 6px 30px 6px 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mix-prompt-select-wrap svg {
+    position: absolute;
+    top: 50%;
+    right: 11px;
+    transform: translateY(-50%);
+    color: var(--mix-dim);
+    pointer-events: none;
+}
+
+.mix-prompt-name {
+    flex: 1;
+    min-width: 0;
+    padding: 7px 10px;
+}
+
+.mix-prompt-btn[data-danger="true"] {
+    color: #ff6b6b;
+    background: rgba(255, 107, 107, 0.12);
+}
+
+.mix-prompt-input {
+    display: block;
+    min-height: 200px;
+    font-size: 12.5px;
+}
+
 /* 本局记忆：「还有几轮没总结」+「现在总结」，下面接长期记忆列表（和剧情摘要列表同一个样子） */
 .mix-app-hall-row .mix-memory-view {
     margin-left: auto;

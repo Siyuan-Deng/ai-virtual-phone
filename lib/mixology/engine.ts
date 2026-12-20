@@ -11,8 +11,8 @@ import type { ApiConfig, PresetConfig } from "../settings-types";
 import type { MixHookSection } from "./mechanism-protocol";
 import { applyMixMacros, assembleMixPrompt, MIX_DEFAULT_USER_NAME, MIX_ENCORE_CLOSE, MIX_ENCORE_OPEN, MIX_TICKET_CLOSE, MIX_TICKET_OPEN, mixNamedOpen, type MixAssembledPrompt } from "./assembler";
 import { applyMixFilterRules, extractMixBlocks, type MixExtractedBlock } from "./prose";
-import { buildMixLongMemory, maybeSummarizeMixMemory, resolveMixMemoryConfig } from "./memory";
-import { buildMixRecap, MIX_SUMMARY_RULE, replaceMixSummary } from "./summary";
+import { buildMixLongMemory, maybeSummarizeMixMemory, resolveMixMemoryConfig, resolveMixMemoryPrompt } from "./memory";
+import { buildMixRecap, replaceMixSummary } from "./summary";
 import { splitMixThink, splitMixThinkStreaming } from "./think";
 import { loadMixFloatPresetOn, loadMixSummaryDefault, loadMixSummaryRounds } from "./prefs";
 import { applyMixGenParams } from "./gen-params";
@@ -274,9 +274,13 @@ function buildMixMessages(
             _debugMeta: { marker: "mixology_strength" },
         });
     }
-    // 剧情摘要的书写要求放在苦精后面：紧挨着生成，每轮都不容易漏
+    // 剧情摘要的书写要求放在苦精后面：紧挨着生成，每轮都不容易漏。设置 / 本局记忆里剧情摘要下面那段提示词就是这个
     if (session.summaryMemory) {
-        messages.push({ role: "system", content: MIX_SUMMARY_RULE, _debugMeta: { marker: "mixology_summary_rule" } });
+        messages.push({
+            role: "system",
+            content: applyMixMacros(resolveMixMemoryPrompt("short", session.id), session.charName, session.userName || MIX_DEFAULT_USER_NAME, session.state),
+            _debugMeta: { marker: "mixology_summary_rule" },
+        });
     }
     // 预设里排在聊天记录后面的条目（破限之类）放在苦精之后，和酒馆里破限压在最后一样
     messages.push(...(preset?.after ?? []));

@@ -24,7 +24,8 @@ import {
 } from "@/lib/mixology/prefs";
 import { loadMixHallEnabled, saveMixHallEnabled } from "@/lib/mixology/app-css";
 import { loadMixMemoryConfig, saveMixMemoryConfig } from "@/lib/mixology/memory";
-import { MixMemoryRows } from "./memory-sheet";
+import { loadMixMemoryPrompt, MIX_MEMORY_PROMPT_DEFAULTS, saveMixMemoryPrompt, type MixMemoryPromptKind } from "@/lib/mixology/memory-prompts";
+import { MixMemoryRows, MixPromptCard, MixRowGroup } from "./memory-sheet";
 import { MIX_API_SKIN, MixNumberStepper, MixSwitch, MixSwitchRow } from "./mixology-shared";
 
 /** 一行一个参数：最右的开关开着才发送，开关左边是 − 数字 + */
@@ -69,6 +70,17 @@ export function MixSettingsSheet({ onClose }: { onClose: () => void }) {
     const [presetName] = useState(() => resolveMixPreset()?.name?.trim() || "");
     const [genParams, setGenParams] = useState(() => loadMixGenParams());
     const [apiPickerOpen, setApiPickerOpen] = useState(false);
+    const [prompts, setPrompts] = useState(() => ({ long: loadMixMemoryPrompt("long"), short: loadMixMemoryPrompt("short") }));
+    /** 设置里的提示词卡：所有对局默认用这一份，清空就用内置的 */
+    const promptCard = (kind: MixMemoryPromptKind) => (
+        <MixPromptCard
+            kind={kind}
+            value={prompts[kind]}
+            fallback={MIX_MEMORY_PROMPT_DEFAULTS[kind]}
+            placeholder="清空了就用内置的"
+            onChange={(text) => { setPrompts((prev) => ({ ...prev, [kind]: text })); saveMixMemoryPrompt(kind, text); }}
+        />
+    );
 
     // 每次画都现读：在弹窗里左滑改了名字，关掉弹窗这里就是新名字
     const ownApi = loadMixDefaultApi();
@@ -121,9 +133,13 @@ export function MixSettingsSheet({ onClose }: { onClose: () => void }) {
                             <br />
                             长期、短期记忆没单独改过的对局都跟着这里走；某一局想不一样，在「修改方案」里点「本局记忆」。
                             <br />
-                            自动摘要：之后新开的对局一开局就打开剧情摘要，每轮回复末尾顺手写一段。已有的对局在「本局记忆」里各自开关。
+                            自动摘要：轮数是回传原文几轮。打开后，之后新开的对局一开局就打开剧情摘要（每轮回复末尾顺手写一段），最近这几轮发原文，再早的只发摘要，一直发到短期记忆那么多轮为止。已有的对局在「本局记忆」里各自开关、各自调轮数。
                             <br />
-                            回传原文：轮数是最近几轮发原文。再早的只发摘要，一直发到短期记忆那么多轮为止。
+                            总结提示词：长期记忆、自动摘要打开时，同一个框里各有一段，所有对局默认都用它；某一局想不一样，在「本局记忆」里改。下拉里选「内置」或者存过的一套，💾 存成一套（同名会覆盖），存的几套在这里和每一局都能用；清空就用内置的。
+                            <br />
+                            长期记忆的总结提示词：每满几轮另外请求总结时发的那段。{"{{char}}"} 是角色名，{"{{user}}"} 是你在那一局的名字，{"{{range}}"} 是第几轮到第几轮，{"{{events}}"} 是那几轮的剧情；没写 {"{{events}}"} 的话，剧情接在最后。
+                            <br />
+                            自动摘要的总结提示词：开了剧情摘要的对局每轮都带上这段，让模型在回复末尾写一段摘要。摘要要包在 {"<summary></summary>"} 里，不然认不出来。
                             <br />
                             酒材和配方页：联机分享用的两页；关掉后这两页和分享、创作者资料的入口一起收起。
                         </div>
@@ -164,26 +180,30 @@ export function MixSettingsSheet({ onClose }: { onClose: () => void }) {
                                 onChange={(params) => updateGenParams({ on: true, params })}
                             />
                         ) : null}
-                        <MixMemoryRows config={memory} onChange={(patch) => { const next = { ...memory, ...patch }; setMemory(next); saveMixMemoryConfig(next); }} />
+                        <MixMemoryRows
+                            config={memory}
+                            onChange={(patch) => { const next = { ...memory, ...patch }; setMemory(next); saveMixMemoryConfig(next); }}
+                            longPrompt={promptCard("long")}
+                        />
+                        <MixRowGroup>
+                        {/* 数字是回传原文几轮（新对局默认），和开关同一行；意思写在 ⓘ 里 */}
                         <MixSwitchRow
                             label="自动摘要"
-                            on={summaryOn}
-                            onChange={(on) => { setSummaryOn(on); saveMixSummaryDefault(on); }}
-                        />
-                        {/* 自动摘要开着才有：新对局默认回传几轮原文，改完就存 */}
-                        {summaryOn ? (
-                            <div className="mix-api-row mix-app-hall-row mix-settings-rounds">
-                                <span className="mix-api-row-label">回传原文</span>
+                            extra={summaryOn ? (
                                 <MixNumberStepper
-                                    label="回传几轮原文"
+                                    label="自动摘要回传几轮原文"
                                     unit="轮"
                                     value={summaryRounds}
                                     min={MIX_SUMMARY_ROUNDS_MIN}
                                     max={MIX_SUMMARY_ROUNDS_MAX}
                                     onChange={(n) => { setSummaryRounds(n); saveMixSummaryRounds(n); }}
                                 />
-                            </div>
-                        ) : null}
+                            ) : null}
+                            on={summaryOn}
+                            onChange={(on) => { setSummaryOn(on); saveMixSummaryDefault(on); }}
+                        />
+                        {summaryOn ? promptCard("short") : null}
+                        </MixRowGroup>
                         <MixSwitchRow
                             label="酒材和配方页"
                             on={hallOn}

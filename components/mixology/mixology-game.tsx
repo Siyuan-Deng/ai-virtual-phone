@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Copy, History, ImagePlus, Info, MoreHorizontal, Pencil, Plus, RotateCcw, Send, Square, SquareTerminal, Sun, Trash2, WandSparkles, X, Zap } from "lucide-react";
 import { addMixInstruction, clearMixTurns, continueMix, deleteMixInstruction, loadMixDefaultApi, resolveMixApiConfig, editMixTurn, generateMixOpening, generateMixReply, isMixGeneratedOpeningOnly, canReplayMixFrom, mixShortTerm, MIX_STORE_SNAPSHOT_TURNS, mixTurnRawText, recordMixPanelStore, refreshMixOpening, regenerateMixTail, rerollMixReply, rerunMixFilters, runMixEditSync, runMixSessionEnd, setMixTurnSummary, stopMixKeepingPartial, truncateMixAfterTurn } from "@/lib/mixology/engine";
-import { loadMixSessionMemoryConfig, MIX_MEMORY_EVENT, resolveMixMemoryConfig } from "@/lib/mixology/memory";
+import { MIX_MEMORY_EVENT, mixSessionMemoryOwn, resolveMixMemoryConfig } from "@/lib/mixology/memory";
 import { loadMixQuickInstructions, saveMixQuickInstructions } from "@/lib/mixology/prefs";
 import { extractMixSummary, listMixSummaryRows, stripMixSummary, stripMixSummaryStreaming } from "@/lib/mixology/summary";
 import { findMixConnector, getMixMaterial, getMixSession, isMixBuiltinId, listMixPickables, loadMixSessionBg, MIX_CABINET_UPDATED_EVENT, patchMixSessionMeta, resolveMixRecipeMaterials, saveMixMaterial, saveMixSession, saveMixSessionBg } from "@/lib/mixology/storage";
@@ -2115,7 +2115,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                             </button>
                             <button type="button" className="mix-api-row mix-memory-row" onClick={() => { setRecipeOpen(false); setMemoryOpen(true); }}>
                                 <span className="mix-api-row-label">本局记忆</span>
-                                <span className="mix-api-row-value" data-own={loadMixSessionMemoryConfig(session.id) ? "true" : undefined}>
+                                <span className="mix-api-row-value" data-own={mixSessionMemoryOwn(session.id) ? "true" : undefined}>
                                     {describeMixMemory(session)}
                                 </span>
                                 <ChevronRight size={15} />
