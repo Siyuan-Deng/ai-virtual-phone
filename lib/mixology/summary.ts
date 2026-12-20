@@ -15,7 +15,8 @@ const SUMMARY_BLOCK = /(?<!<details\b[^>]*>\s*)<summary>((?:(?!<\/?summary\b|<de
 /** 流式中途还没写完的那一段：有开标签、一直到末尾都没有闭标签（HTML 注释里提到的不算） */
 const SUMMARY_TAIL = /(?<!<details\b[^>]*>\s*)<summary>(?:(?!<\/?summary\b|<details\b|-->)[\s\S])*$/i;
 
-/** 剧情模式的总结要求，改成特调的说法（不再提 recent_story，换成前情提要） */
+/** 剧情模式的总结要求，改成特调的说法（不再提 recent_story，换成前情提要）。
+ *  这是内置的那段；设置和本局记忆里剧情摘要下面能改（memory-prompts.ts） */
 export const MIX_SUMMARY_RULE = [
     "<summary_format>",
     "- 每轮回复的最末尾（正文和所有状态栏之后）额外输出一个 <summary> 字段",

@@ -11,7 +11,8 @@ import { simpleLLMCall } from "../api-helpers";
 import { kvGet, kvRemove, kvSet, registerKvMigration } from "../kv-db";
 import type { ApiConfig } from "../settings-types";
 import { estimateTokens } from "../token-counter";
-import { MIX_DEFAULT_USER_NAME } from "./assembler";
+import { applyMixMacros, MIX_DEFAULT_USER_NAME } from "./assembler";
+import { fillMixLongMemoryPrompt, loadMixMemoryPrompt, type MixMemoryPromptKind } from "./memory-prompts";
 import { getMixSession, MIX_SESSION_MEMORY_PREFIX } from "./storage";
 import { stripMixSummary } from "./summary";
 import { splitMixThink } from "./think";
@@ -55,6 +56,8 @@ export type MixMemoryEntry = {
 type MixSessionMemory = {
     /** 这一局单独改过的几项；没改过的跟独家特调「设置」走 */
     config?: Partial<MixMemoryConfig>;
+    /** 这一局单独改过的提示词（memory-prompts.ts）；清空了存空串，照样跟设置走 */
+    prompts?: Partial<Record<MixMemoryPromptKind, string>>;
     entries: MixMemoryEntry[];
     /** 总结到哪条消息了。删掉一条记忆不会让那几轮又被总结一遍 */
     throughTurnId?: string;
@@ -109,6 +112,7 @@ function loadSessionMemory(sessionId: string): MixSessionMemory {
     const raw = (readJson(MIX_SESSION_MEMORY_PREFIX + sessionId) ?? {}) as Partial<MixSessionMemory>;
     return {
         ...(raw.config && Object.keys(raw.config).length ? { config: raw.config } : {}),
+        ...(raw.prompts && Object.keys(raw.prompts).length ? { prompts: raw.prompts } : {}),
         entries: Array.isArray(raw.entries) ? raw.entries : [],
         ...(raw.throughTurnId ? { throughTurnId: raw.throughTurnId } : {}),
         ...(raw.error ? { error: raw.error } : {}),
@@ -118,7 +122,7 @@ function loadSessionMemory(sessionId: string): MixSessionMemory {
 function saveSessionMemory(sessionId: string, memory: MixSessionMemory): void {
     // 后台总结回来时这一局可能已经删了，别再写一份没主的
     if (!getMixSession(sessionId)) return;
-    if (!memory.config && !memory.entries.length && !memory.throughTurnId && !memory.error) {
+    if (!memory.config && !memory.prompts && !memory.entries.length && !memory.throughTurnId && !memory.error) {
         kvRemove(MIX_SESSION_MEMORY_PREFIX + sessionId);
         return;
     }
@@ -138,9 +142,35 @@ export function patchMixSessionMemoryConfig(sessionId: string, patch: Partial<Mi
     emitChange(sessionId);
 }
 
-/** 还原成跟独家特调「设置」走 */
+/** 这一局改过的提示词（可能是空串）；没改过是 undefined */
+export const loadMixSessionMemoryPrompt = (sessionId: string, kind: MixMemoryPromptKind): string | undefined =>
+    loadSessionMemory(sessionId).prompts?.[kind];
+
+/** 这一局实际用的提示词：这一局改过的 → 设置里的 → 内置的 */
+export function resolveMixMemoryPrompt(kind: MixMemoryPromptKind, sessionId: string): string {
+    const own = loadMixSessionMemoryPrompt(sessionId, kind);
+    return own?.trim() ? own : loadMixMemoryPrompt(kind);
+}
+
+/** 边打边存；和设置里那份一样就不存，跟设置走 */
+export function saveMixSessionMemoryPrompt(sessionId: string, kind: MixMemoryPromptKind, text: string): void {
+    const { prompts, ...rest } = loadSessionMemory(sessionId);
+    const next = { ...prompts };
+    if (text === loadMixMemoryPrompt(kind)) delete next[kind];
+    else next[kind] = text;
+    saveSessionMemory(sessionId, Object.keys(next).length ? { ...rest, prompts: next } : rest);
+    emitChange(sessionId);
+}
+
+/** 这一局有没有单独改过什么（轮数、开关、提示词） */
+export function mixSessionMemoryOwn(sessionId: string): boolean {
+    const { config, prompts } = loadSessionMemory(sessionId);
+    return Boolean(config) || Boolean(prompts && Object.keys(prompts).length);
+}
+
+/** 还原成跟独家特调「设置」走（提示词一起） */
 export function resetMixSessionMemoryConfig(sessionId: string): void {
-    const { config: _config, ...rest } = loadSessionMemory(sessionId);
+    const { config: _config, prompts: _prompts, ...rest } = loadSessionMemory(sessionId);
     saveSessionMemory(sessionId, rest);
     emitChange(sessionId);
 }
@@ -241,34 +271,10 @@ function takeBatch(rounds: MixRound[], every: number): MixRound[] {
     return batch;
 }
 
-/** 和外面长期记忆的总结提示词一个写法，把聊天、朋友圈那些换成剧情 */
-function summaryPrompt(charName: string, userName: string, label: string, events: string): string {
-    return [
-        "你是一个记忆整理助手。根据以下剧情记录，创建一段简洁的事实性总结。",
-        "",
-        `角色：${charName}`,
-        `用户：${userName}`,
-        `范围：${label}`,
-        "",
-        "剧情记录：",
-        events,
-        "",
-        "要求：",
-        `- 用第三人称描述${charName}和${userName}之间的互动`,
-        "- 保留关键事实：提到的名字、做出的承诺、情感变化、关系里程碑",
-        `- 保留${userName}透露过的具体信息（生日、偏好、习惯）`,
-        "- 保留还没了结的事和约定",
-        "- 只写剧情记录里有的内容",
-        "- 100-200字",
-        "- 不要包含格式标记",
-        "",
-        "总结：",
-    ].join("\n");
-}
-
 async function requestSummary(session: MixSession, batch: MixRound[], apiConfig: ApiConfig): Promise<string> {
     const userName = session.userName || MIX_DEFAULT_USER_NAME;
-    const label = mixMemoryLabel({ fromRound: batch[0].no, toRound: batch[batch.length - 1].no });
+    const fromRound = batch[0].no;
+    const toRound = batch[batch.length - 1].no;
     const events = batch.map((round) => roundText(round, session.charName, userName)).filter(Boolean).join("\n\n");
     if (!events) throw new Error("这几轮没有能总结的内容");
     const controller = new AbortController();
@@ -276,7 +282,22 @@ async function requestSummary(session: MixSession, batch: MixRound[], apiConfig:
     try {
         const result = await simpleLLMCall(
             apiConfig,
-            [{ role: "user", content: summaryPrompt(session.charName, userName, label, events) }],
+            [{
+                role: "user",
+                // 这一局改过的 → 设置里长期记忆下面那段 → 内置的
+                content: fillMixLongMemoryPrompt(
+                    resolveMixMemoryPrompt("long", session.id),
+                    {
+                        char: session.charName,
+                        user: userName,
+                        range: mixMemoryLabel({ fromRound, toRound }),
+                        earliest: `第 ${fromRound} 轮`,
+                        latest: `第 ${toRound} 轮`,
+                        events,
+                    },
+                    (text) => applyMixMacros(text, session.charName, userName, session.state),
+                ),
+            }],
             { temperature: 0.3, signal: controller.signal, label: `独家特调长期记忆·${session.charName}` },
         );
         if (controller.signal.aborted) throw new Error("等太久了，没有回来");
