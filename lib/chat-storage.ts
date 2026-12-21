@@ -158,7 +158,8 @@ export type ChatMessage = {
         | "group_admin_notice"
         | "media_file"
         | `plugin:${string}`; // 聊天插件自定义消息类型（由注册该 kind 的插件渲染气泡）
-    origin?: "chat" | "reading_discuss" | "custom_app" | "custom_app_background";
+    /** screen_chat：屏幕速聊发截屏时那行灰字（lib/reality-bridge/engine） */
+    origin?: "chat" | "reading_discuss" | "custom_app" | "custom_app_background" | "screen_chat";
     mediaUrl?: string;
     mediaData?: {
         amount?: number;          // 红包/转账金额
@@ -366,6 +367,15 @@ export function isSystemInstructionMessage(msg: Pick<ChatMessage, "role" | "medi
     return msg.role === "system" && msg.mediaType === "system_instruction";
 }
 
+/** 屏幕速聊发截屏时那行灰字：存的是人设名字（进提示词用），显示时 {{user}} 那里换成这个聊天的「我的网名」 */
+export function isScreenChatNotice(msg: Pick<ChatMessage, "origin" | "mediaType">): boolean {
+    return msg.origin === "screen_chat" && msg.mediaType === "group_admin_notice";
+}
+
+export function formatScreenChatNotice(userName: string, charName: string): string {
+    return `${userName}通过悬浮球将当前界面发给${charName}`;
+}
+
 export function getChatMessagePreview(msg: ChatMessage): string {
     if (isReadingDiscussMessage(msg)) return "";
 
@@ -387,6 +397,12 @@ export function getChatMessagePreview(msg: ChatMessage): string {
     if (isSystemInstructionMessage(msg)) {
         const content = msg.content.trim();
         return content ? `[系统指令] ${content}` : "[系统指令]";
+    }
+
+    if (isScreenChatNotice(msg)) {
+        const nickname = _sessionsCache.find(s => s.id === msg.sessionId)?.userNickname?.trim();
+        const at = msg.content.indexOf("通过悬浮球");
+        return nickname && at >= 0 ? nickname + msg.content.slice(at) : msg.content;
     }
 
     // Action notifications: show natural language with user name → "你"

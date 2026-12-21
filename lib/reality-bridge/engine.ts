@@ -323,6 +323,7 @@ export async function applyServerBridgeEntry(meta: {
     const screenShare = meta.screenChat === true && meta.chat.role === "user" ? splitScreenChatText(text) : null;
     if (screenShare) {
       // 屏幕速聊发了截屏：前半句换成一行灰色系统提示（跟拍一拍、改日历那种一样），说的话单独一个气泡、排在提示后面。
+      // 存的是人设名字（进提示词）；聊天里显示成「我的网名」（chat-storage formatScreenChatNotice）
       // 说的话那条用原来的 id：这条之前按旧样子导进来过就不再补提示
       const notice = (id: string) => upsertImportedChatMessage({
         id,
@@ -330,6 +331,7 @@ export async function applyServerBridgeEntry(meta: {
         role: "user",
         content: expandBridgeMacros(SCREEN_CHAT_NOTICE, session.contactId),
         mediaType: "group_admin_notice",
+        origin: "screen_chat",
         status: "sent",
         createdAt,
         mediaData,
