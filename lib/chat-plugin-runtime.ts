@@ -14,8 +14,8 @@ import { hydrateChatStorage, loadChatMessages, loadChatSessions, loadChatContact
 import { isMediaStoreRef, loadMediaBlob } from "./media-cache-storage";
 import { loadCharacters } from "./character-storage";
 import { cancelFollowUp, requestBackgroundChatReply } from "./follow-up-service";
-import { isAbsorbedCalendarPlugin } from "./calendar-extras";
-import { loadOwnerCalendarPlans, replaceOwnerCalendarPlans } from "./calendar-storage";
+import { calendarPlansForChar, isAbsorbedCalendarPlugin, keepHiddenCalendarItems } from "./calendar-extras";
+import { loadOwnerCalendarPlans, loadOwnerCalendarPlansRaw, replaceOwnerCalendarPlans } from "./calendar-storage";
 import { loadApiConfigs, loadBindingConfig } from "./settings-storage";
 import { simpleLLMCall } from "./api-helpers";
 import { generateDiaryEntryForCharacter } from "./diary-entry-engine";
@@ -446,8 +446,13 @@ class ChatPluginRuntime {
             },
 
             calendar: {
-                list: (ownerType, ownerId) => loadOwnerCalendarPlans(ownerType, ownerId),
-                replaceOwnerPlans: (ownerType, ownerId, plans) => replaceOwnerCalendarPlans(ownerType, ownerId, plans),
+                // 用户设成「不让 TA 看到」的日程插件读不到；整份写回时补回去，不能当成删掉了
+                list: (ownerType, ownerId) => calendarPlansForChar(loadOwnerCalendarPlans(ownerType, ownerId)),
+                replaceOwnerPlans: (ownerType, ownerId, plans) => replaceOwnerCalendarPlans(
+                    ownerType,
+                    ownerId,
+                    keepHiddenCalendarItems(loadOwnerCalendarPlansRaw(ownerType, ownerId), plans),
+                ),
             },
 
             ui: {

@@ -38,6 +38,7 @@ import {
   replaceCalendarWeekItems,
   upsertCalendarScheduleItem,
 } from "./calendar-storage";
+import { calendarPlansForChar, keepHiddenCalendarItems } from "./calendar-extras";
 import type { CalendarOwnerType, CalendarScheduleItem } from "./calendar-types";
 import { formatIsoDate, getWeekStartIso, normalizeTime } from "./calendar-utils";
 import { simpleLLMCallPreferStream } from "./simple-llm-stream";
@@ -1193,13 +1194,15 @@ export async function cloneCustomAppVoice(app: InstalledCustomApp, record: Recor
 export function readCustomAppCalendar(record: Record<string, unknown>): Record<string, unknown> {
   const { ownerType, ownerId } = resolveCalendarOwner(record);
   const weekStart = normalizeWeekStart(record);
-  const plan = loadCalendarWeekPlan(ownerType, ownerId, weekStart);
+  // 用户设成「不让 TA 看到」的日程不给 App（App 读到的东西可能会发给角色）
+  const loaded = loadCalendarWeekPlan(ownerType, ownerId, weekStart);
+  const plan = loaded ? calendarPlansForChar([loaded])[0] : null;
   return {
     ownerType,
     ownerId,
     weekStart,
     plan,
-    plans: record.includeAll === true ? loadOwnerCalendarPlans(ownerType, ownerId) : undefined,
+    plans: record.includeAll === true ? calendarPlansForChar(loadOwnerCalendarPlans(ownerType, ownerId)) : undefined,
   };
 }
 
@@ -1215,7 +1218,10 @@ export function writeCustomAppCalendar(record: Record<string, unknown>): Record<
   if (operation === "replace") {
     const rawItems = Array.isArray(record.items) ? record.items : [];
     const items = rawItems.map((item, index) => normalizeCalendarItem(asRecord(item), index));
-    return { ok: true, plan: replaceCalendarWeekItems(ownerType, ownerId, weekStart, items as CalendarScheduleItem[]) };
+    // App 读不到「不让 TA 看到」的日程，整周写回时把它们补回去，不能当成删掉了
+    const current = loadCalendarWeekPlan(ownerType, ownerId, weekStart);
+    const [kept] = keepHiddenCalendarItems(current ? [current] : [], [{ ...(current ?? { id: "", ownerType, ownerId, weekStart, updatedAt: "" }), items: items as CalendarScheduleItem[] }]);
+    return { ok: true, plan: replaceCalendarWeekItems(ownerType, ownerId, weekStart, kept.items) };
   }
   const itemRecord = asRecord(record.item);
   const item = normalizeCalendarItem(Object.keys(itemRecord).length > 0 ? itemRecord : record);

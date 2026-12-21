@@ -9,6 +9,8 @@ import type { CalendarColorKey, CalendarScheduleItem, CalendarWeekPlan } from ".
 import { loadOwnerCalendarPlansRaw, replaceOwnerCalendarPlans } from "./calendar-storage";
 import { getWeekStartIso, getWeekdayLabel, pickScheduleColorKey, sanitizeScheduleEmoji } from "./calendar-utils";
 import {
+    charVisibleTodos,
+    isEventHiddenFromChar,
     loadCalendarExtras,
     normalizeCalendarTodos,
     saveCalendarExtras,
@@ -136,7 +138,8 @@ function findEvent(plans: CalendarWeekPlan[], eventId: string): { plan: Calendar
  * 只给 seriesId、不给 date 时只能用在 scope:series（改整个系列），取今天及以后最近的那一次当代表
  */
 function resolveEventRef(eventRef: unknown, args: Args, plans: CalendarWeekPlan[], extras: CalendarExtras): string {
-    const items = plans.flatMap((plan) => plan.items);
+    // 「不让 TA 看到」的日程角色根本没见过，也不让它指到（ID 撞上了也不算）
+    const items = plans.flatMap((plan) => plan.items).filter((item) => !isEventHiddenFromChar(extras, item.id));
     const seriesIds = new Set([
         ...Object.keys(extras.series),
         ...Object.values(extras.eventDetails).map((details) => details.seriesId).filter((id): id is string => Boolean(id)),
@@ -293,6 +296,7 @@ function updateEvent(args: Args): string {
                 todos: normalizeCalendarTodos(details.todos),
             },
             untilDate: patch.untilDate ? requireActionDate(patch.untilDate, "重复结束日期") : "",
+            skipHiddenFromChar: true,
         });
         if (!result.ok) throw new Error(result.error);
         return `修改重复日程“${title}”的全部 ${result.count} 次日程`;
@@ -374,17 +378,18 @@ function resolveTodoOwner(args: Args, plans: CalendarWeekPlan[], extras: Calenda
         return resolveEventRef(args.ownerId, args, plans, extras);
     } catch (error) {
         if (!String(args.todoId ?? "").trim()) throw error;
-        const eventIds = new Set(plans.flatMap((plan) => plan.items).map((item) => item.id));
+        const eventIds = new Set(plans.flatMap((plan) => plan.items).map((item) => item.id).filter((id) => !isEventHiddenFromChar(extras, id)));
         const owners = Object.entries(extras.eventDetails)
             .filter(([eventId]) => eventIds.has(eventId))
-            .filter(([, details]) => resolveCalendarId(args.todoId, normalizeCalendarTodos(details.todos).map((todo) => todo.id)));
+            .filter(([, details]) => resolveCalendarId(args.todoId, charVisibleTodos(normalizeCalendarTodos(details.todos)).map((todo) => todo.id)));
         if (owners.length === 1) return owners[0][0];
         throw error;
     }
 }
 
 function findTodo(todos: CalendarTodo[], todoRef: unknown): CalendarTodo {
-    const todoId = resolveCalendarId(todoRef, todos.map((todo) => todo.id));
+    // 不让 TA 看到的待办不让角色勾、不让它改
+    const todoId = resolveCalendarId(todoRef, charVisibleTodos(todos).map((todo) => todo.id));
     const todo = todoId ? todos.find((item) => item.id === todoId) : undefined;
     if (!todo) throw new Error("找不到目标待办");
     return todo;
@@ -442,7 +447,9 @@ function seriesInstances(ownerId: string): { title: string; ids: string[]; detai
     const extras = loadCalendarExtras();
     const seriesId = extras.eventDetails[ownerId]?.seriesId;
     if (!event || !seriesId) throw new Error("目标日程不属于重复系列，无法修改整个重复日程");
-    const ids = plans.flatMap((plan) => plan.items).map((item) => item.id).filter((id) => extras.eventDetails[id]?.seriesId === seriesId);
+    // 系列里单独设成「不让 TA 看到」的那几次不动
+    const ids = plans.flatMap((plan) => plan.items).map((item) => item.id)
+        .filter((id) => extras.eventDetails[id]?.seriesId === seriesId && !isEventHiddenFromChar(extras, id));
     if (ids.length === 0) throw new Error("没有找到重复日程实例");
     return { title: oneLine(event.item.title, "未命名事项"), ids, details: extras.eventDetails };
 }
@@ -466,7 +473,7 @@ function addTodoToSeries(ownerId: string, text: string, args: Args): string {
 function updateTodoAcrossSeries(ownerId: string, todoRef: unknown, patch: Args): string {
     const { title, ids, details } = seriesInstances(ownerId);
     const sourceTodos = normalizeCalendarTodos(details[ownerId]?.todos);
-    const todoId = resolveCalendarId(todoRef, sourceTodos.map((todo) => todo.id));
+    const todoId = resolveCalendarId(todoRef, charVisibleTodos(sourceTodos).map((todo) => todo.id));
     const sourceIndex = sourceTodos.findIndex((todo) => todo.id === todoId);
     if (sourceIndex < 0) throw new Error("找不到目标待办");
     const nextText = patch.text !== undefined ? oneLine(patch.text, "", 240) : sourceTodos[sourceIndex].text;
@@ -476,7 +483,7 @@ function updateTodoAcrossSeries(ownerId: string, todoRef: unknown, patch: Args):
     let updated = 0;
     for (const id of ids) {
         const todos = normalizeCalendarTodos(eventDetails[id].todos);
-        if (!todos[sourceIndex]) continue;
+        if (!todos[sourceIndex] || todos[sourceIndex].hiddenFromChar === true) continue;
         todos[sourceIndex] = { ...todos[sourceIndex], text: nextText };
         eventDetails[id] = { ...eventDetails[id], todos, updatedAt: now };
         updated += 1;

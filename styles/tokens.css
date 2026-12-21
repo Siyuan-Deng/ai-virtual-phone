@@ -132,6 +132,8 @@
   /* 弱文字（非当月/占位） */
   --c-calendar-today: #FF3B30;
   /* 今天强调色 */
+  --c-calendar-flag: #D13438;
+  /* 标记的红旗 */
   --c-calendar-sel-bg: #1F1E1B;
   /* 选中态色块 */
   --c-calendar-sel-fg: #FFFFFF;
@@ -287,6 +289,7 @@
   --c-calendar-sub: #98958F;
   --c-calendar-faint: #5C5A55;
   --c-calendar-today: #FF5F55;
+  --c-calendar-flag: #F0616D;
   --c-calendar-sel-bg: #E9E7E3;
   --c-calendar-sel-fg: #1A1A1A;
   --c-calendar-scrim: rgba(0, 0, 0, 0.55);

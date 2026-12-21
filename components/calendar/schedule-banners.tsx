@@ -3,6 +3,7 @@
 // 日详情顶部的横幅：全天日程、节假日、日程待办、备忘录里当天截止的待办。
 // 分组、排序、文案逐条照搬「用户日历与备忘录增强」插件的 groupBannerEntries /
 // bannerEntryText；外观沿用原生经期那一行（calendar-cycle-line）的版式。
+// 标记了的日程和待办也进全天那一栏（同色铺底），圆点换成一面红旗。
 
 import { useState, type CSSProperties } from "react";
 import type { CalendarColorKey, CalendarScheduleItem } from "@/lib/calendar-types";
@@ -12,6 +13,7 @@ import { activeCalendarMemos, isCheckableCalendarTodo, normalizeCalendarTodos, t
 import { DEFAULT_CHINA_HOLIDAY_COLOR, DEFAULT_ONTARIO_HOLIDAY_COLOR, holidaysForDate } from "@/lib/calendar-holidays";
 import { pickScheduleColorKey } from "@/lib/calendar-utils";
 import { TodoCountButton, TodoSquare, TodoStepChecks } from "./todo-progress";
+import { CalendarFlagIcon, CalendarHiddenIcon } from "./item-marks";
 
 /** 插件里同色横幅的排列顺序；hex 颜色排在这些之后 */
 const BANNER_COLOR_ORDER: CalendarColorKey[] = ["blue", "green", "amber", "rose", "violet", "teal", "slate", "lilac"];
@@ -23,10 +25,14 @@ type BannerEntry =
         key: string;
         title: string;
         location: string;
+        /** 标记了的、有时间的日程：横幅里带上时段 */
+        time?: string;
         item?: CalendarScheduleItem;
         color: string;
         createdAt: string;
         order: number;
+        flagged?: boolean;
+        hidden?: boolean;
     }
     | {
         kind: "todo";
@@ -45,6 +51,8 @@ type BannerEntry =
         color: string;
         createdAt: string;
         order: number;
+        flagged?: boolean;
+        hidden?: boolean;
     };
 
 type BannerGroup = { kind: "allDay" | "todo"; color: string; entries: BannerEntry[] };
@@ -80,11 +88,16 @@ function compareEntries(a: BannerEntry, b: BannerEntry): number {
     return a.order - b.order;
 }
 
+/**
+ * items 可以是所有日子的日程：当天的照常出；标记了、截止在别的日子的待办也要从这里找。
+ * todayIso：没填截止的备忘录待办标记了，就放在今天，勾掉为止。
+ */
 export function buildBannerGroups(
     date: string,
     items: CalendarScheduleItem[],
     extras: CalendarExtras,
     config: Pick<CalendarConfig, "chinaHolidays" | "ontarioHolidays" | "chinaHolidayColor" | "ontarioHolidayColor">,
+    todayIso?: string,
 ): BannerGroup[] {
     const allDay: BannerEntry[] = [];
     const todos: BannerEntry[] = [];
@@ -92,26 +105,35 @@ export function buildBannerGroups(
 
     const seen = new Set<string>();
     for (const item of items) {
-        if (item.date !== date || seen.has(item.id)) continue;
+        if (seen.has(item.id)) continue;
         seen.add(item.id);
         const details = extras.eventDetails[item.id];
         const color = item.colorKey || pickScheduleColorKey(item.startTime);
         // 要点（•）不出横幅，只有能勾的待办才出
         const itemTodos = normalizeCalendarTodos(details?.todos).filter(isCheckableCalendarTodo);
-        // 全天日程有待办时，待办横幅已经带上了日程信息，不再重复出一条全天横幅
-        if (details?.allDay === true && itemTodos.length === 0) {
+        const onDate = item.date === date;
+        const flagged = details?.flagged === true;
+        const eventHidden = details?.hiddenFromChar === true;
+        // 全天日程有待办时，待办横幅已经带上了日程信息，不再重复出一条全天横幅；
+        // 标记了的照样出一条
+        if (onDate && (flagged || (details?.allDay === true && itemTodos.length === 0))) {
             allDay.push({
                 kind: "allDay", source: "event", key: `event:${item.id}`,
                 title: item.title, location: item.location, item, color,
-                createdAt: item.createdAt || "", order: order++,
+                time: details?.allDay === true ? "" : [item.startTime, item.endTime].filter(Boolean).join("–"),
+                createdAt: item.createdAt || "", order: order++, flagged, hidden: eventHidden,
             });
         }
         for (const todo of itemTodos) {
-            todos.push({
+            // 标记了的待办按截止日期放，没填就跟日程那天；没标记的照旧跟日程那天
+            const todoFlagged = todo.flagged === true;
+            if ((todoFlagged ? todo.dueDate || item.date : item.date) !== date) continue;
+            (todoFlagged ? allDay : todos).push({
                 kind: "todo", source: "event", key: `event:${item.id}:${todo.id}`,
                 todo, item, eventTitle: item.title, eventNote: details?.note, location: item.location,
                 startTime: item.startTime, endTime: item.endTime, allDay: details?.allDay === true,
                 color, createdAt: todo.createdAt || item.createdAt || details?.updatedAt || "", order: order++,
+                flagged: todoFlagged, hidden: eventHidden || todo.hiddenFromChar === true,
             });
         }
     }
@@ -130,13 +152,17 @@ export function buildBannerGroups(
     let memoOrder = 0;
     for (const memo of activeCalendarMemos(extras.memos)) {
         for (const todo of normalizeCalendarTodos(memo.checklist).filter(isCheckableCalendarTodo)) {
-            if (todo.dueDate !== date) continue;
-            todos.push({
+            const todoFlagged = todo.flagged === true;
+            // 标记了又没填截止：放在今天，勾掉为止
+            const shownOn = todo.dueDate || (todoFlagged && !todo.done ? todayIso || "" : "");
+            if (!shownOn || shownOn !== date) continue;
+            (todoFlagged ? allDay : todos).push({
                 kind: "todo", source: "memo", key: `memo:${memo.id}:${todo.id}`,
                 todo, memoId: memo.id, memoTitle: memo.title || "无标题备忘录",
                 color: memoColor(memo.bannerColor, todo),
                 createdAt: todo.createdAt || memo.createdAt || memo.updatedAt || "",
                 order: order + memoOrder++,
+                flagged: todoFlagged, hidden: todo.hiddenFromChar === true,
             });
         }
     }
@@ -161,15 +187,20 @@ export function buildBannerGroups(
     return groups;
 }
 
-/** 横幅上那一句：全天「标题 · 地点」；待办「待办 · 日程 · 时段 · 地点 · 备注」，重复的去掉 */
+/** 横幅上那一句：全天「标题 · 地点」（标记了的带时段）；待办「待办 · 日程 · 时段 · 地点 · 备注」，重复的去掉 */
 export function bannerEntryText(entry: BannerEntry): string {
+    return bannerEntryParts(entry).join(" · ");
+}
+
+function bannerEntryParts(entry: BannerEntry): string[] {
     if (entry.kind === "allDay") {
-        return [oneLine(entry.title) || "未命名事项", oneLine(entry.location)].filter(Boolean).join(" · ");
+        return [oneLine(entry.title) || "未命名事项", oneLine(entry.time), oneLine(entry.location)].filter(Boolean);
     }
     const parts: string[] = [entry.todo.text];
     if (entry.source === "memo") {
         if (entry.memoTitle && entry.memoTitle !== entry.todo.text) parts.push(entry.memoTitle);
-        parts.push(entry.todo.dueTime ? `截止 ${entry.todo.dueTime}` : "今天截止");
+        // 标记了、没填截止、挂在今天的：不说「今天截止」
+        parts.push(entry.todo.dueTime ? `截止 ${entry.todo.dueTime}` : entry.todo.dueDate ? "今天截止" : "");
     } else {
         parts.push(
             entry.eventTitle || "",
@@ -180,8 +211,7 @@ export function bannerEntryText(entry: BannerEntry): string {
     }
     return parts
         .map((part) => oneLine(part))
-        .filter((part, index, all) => part && all.indexOf(part) === index)
-        .join(" · ");
+        .filter((part, index, all) => part && all.indexOf(part) === index);
 }
 
 export function CalendarScheduleBanners({
@@ -223,7 +253,7 @@ export function CalendarScheduleBanners({
                             {group.entries.map((entry) => {
                                 const done = entry.kind === "todo" && entry.todo.done;
                                 const linkedItem = entry.source === "event" ? entry.item : undefined;
-                                const text = bannerEntryText(entry);
+                                const [head = "", ...rest] = bannerEntryParts(entry);
                                 const todo = entry.kind === "todo" ? entry.todo : null;
                                 const stepsOpen = openSteps.has(entry.key);
                                 const changeTodo = (change: CalendarTodoChange) => {
@@ -231,16 +261,24 @@ export function CalendarScheduleBanners({
                                     if (entry.source === "memo" && entry.memoId) onChangeMemoTodo(entry.memoId, todo.id, change);
                                     else if (entry.item) onChangeEventTodo(entry.item.id, todo.id, change);
                                 };
+                                // 不让 TA 看到的：第一段后面一只小闭眼
                                 const body = (
                                     <>
-                                        <i className="calendar-event-dot calendar-banner-dot" aria-hidden="true" />
-                                        <span className="calendar-banner-copy">{text}</span>
+                                        {entry.flagged
+                                            ? <CalendarFlagIcon size={11} className="calendar-banner-flag" />
+                                            : <i className="calendar-event-dot calendar-banner-dot" aria-hidden="true" />}
+                                        <span className="calendar-banner-copy">
+                                            {head}
+                                            {entry.hidden ? <CalendarHiddenIcon size={11} className="calendar-banner-hidden" /> : null}
+                                            {rest.length ? ` · ${rest.join(" · ")}` : ""}
+                                        </span>
                                     </>
                                 );
                                 return (
                                     <div
                                         key={entry.key}
                                         className={`calendar-banner-item${done ? " is-done" : ""}${linkedItem ? " is-event-link" : ""}`}
+                                        data-flagged={entry.flagged ? "true" : undefined}
                                         data-steps={todo?.steps ? "true" : undefined}
                                         role={linkedItem ? "button" : undefined}
                                         tabIndex={linkedItem ? 0 : undefined}

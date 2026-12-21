@@ -1876,6 +1876,161 @@
   height: 20px;
 }
 
+/* ── 标记（红旗）、不让 TA 看到（闭眼） ── */
+.calendar-banner-item[data-flagged="true"] {
+  grid-template-columns: 11px minmax(0, 1fr) 24px;
+  gap: 7px;
+}
+
+.calendar-banner-item[data-flagged="true"][data-steps="true"] {
+  grid-template-columns: 11px minmax(0, 1fr) auto;
+}
+
+.calendar-banner-flag,
+.calendar-item-marks .calendar-flag-icon {
+  flex: none;
+  color: var(--c-calendar-flag);
+}
+
+.calendar-banner-flag {
+  align-self: center;
+}
+
+.calendar-banner-hidden {
+  display: inline-block;
+  margin-left: 3px;
+  vertical-align: -1px;
+  color: var(--c-calendar-sub);
+}
+
+.calendar-item-marks {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 4px;
+  vertical-align: -1px;
+  color: var(--c-calendar-sub);
+}
+
+/* 时间轴事件块：右上角 */
+.calendar-tl-event .calendar-tl-marks {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  gap: 2px;
+  margin: 0;
+  overflow: visible;
+}
+
+.calendar-tl-marks + b {
+  padding-right: 12px;
+}
+
+.calendar-tl-marks:has(> :nth-child(2)) + b {
+  padding-right: 24px;
+}
+
+/* 编辑日程顶栏：两颗图标在保存键左边，标题靠左 */
+.calendar-edit-modal .modal-header[data-marks="true"] {
+  gap: 6px;
+}
+
+.calendar-edit-modal .modal-header[data-marks="true"] .modal-header-title {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+
+.calendar-edit-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.calendar-mark-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--c-calendar-faint);
+  cursor: pointer;
+}
+
+.calendar-mark-toggle:active {
+  opacity: 0.6;
+}
+
+.calendar-mark-toggle[data-kind="flag"][aria-pressed="true"] {
+  color: var(--c-calendar-flag);
+}
+
+.calendar-mark-toggle[data-kind="hidden"][aria-pressed="true"] {
+  color: var(--c-calendar-ink);
+}
+
+/* 待办每一行：开着的标记显示在灰框右端；最右边「⋯」弹出的菜单沿用右下角那个菜单 */
+.calendar-todo-input {
+  position: relative;
+  min-width: 0;
+}
+
+.calendar-todo-input > .ui-input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.calendar-todo-input[data-marks="1"] > input.ui-input {
+  padding-right: 32px;
+}
+
+.calendar-todo-input[data-marks="2"] > input.ui-input {
+  padding-right: 52px;
+}
+
+.calendar-todo-input > .calendar-item-marks {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  margin: 0;
+  gap: 5px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.calendar-todo-more {
+  position: relative;
+  display: flex;
+}
+
+.calendar-todo-more-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.calendar-todo-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+}
+
+.calendar-fab-menu.calendar-todo-menu {
+  top: calc(100% + 6px);
+  bottom: auto;
+  transform-origin: top right;
+}
+
+.calendar-todo-menu .calendar-fab-menu-item.caltool-menu-danger svg {
+  color: currentColor;
+}
+
 /* ── 计次、分步待办 ── */
 
 .calendar-todo-count,
@@ -2007,7 +2162,7 @@
 }
 
 .calendar-todo-fields {
-  grid-column: 2 / 4;
+  grid-column: 2 / -1;
   display: flex;
   flex-wrap: wrap;
   gap: 6px 14px;
@@ -2053,7 +2208,7 @@
 }
 
 .calendar-todo-step-edit {
-  grid-column: 2 / 4;
+  grid-column: 2 / -1;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -2174,7 +2329,7 @@
 }
 
 .calendar-app-shell .caltool-deadline-editor {
-  grid-column: 2/4;
+  grid-column: 2 / -1;
   display: grid;
   grid-template-columns: auto minmax(0,1.25fr) minmax(0,.85fr);
   gap: 6px;
