@@ -16,7 +16,7 @@ import type {
     PromptOrderEntry,
 } from "./settings-types";
 import type { UserIdentity } from "@/components/settings/user-identity";
-import { createBuiltinPreset, BUILTIN_PRESET_VERSION, BUILTIN_PRESET_REACTION_PATCH, CHAT_REACTION_FORMAT_LINES, GROUP_CHAT_REACTION_FORMAT_LINES } from "./builtin-preset";
+import { createBuiltinPreset, BUILTIN_PRESET_VERSION, BUILTIN_PRESET_REACTION_PATCH, CHAT_REACTION_FORMAT_LINES, GROUP_CHAT_REACTION_FORMAT_LINES, BUILTIN_PRESET_AVATAR_PATCH, CHAT_AVATAR_FORMAT_LINES, GROUP_CHAT_AVATAR_FORMAT_LINES } from "./builtin-preset";
 import {
     NOVELAI_DEFAULT_MODEL,
     NOVELAI_DEFAULT_NOISE_SCHEDULE,
@@ -241,21 +241,30 @@ function insertPresetSectionAfter(content: string, anchorHeading: string, sectio
  */
 function applyBuiltinPresetPatches(preset: PresetConfig): boolean {
     const applied = new Set(preset.builtInPatches || []);
-    if (applied.has(BUILTIN_PRESET_REACTION_PATCH)) return false;
-    preset.prompts = (preset.prompts || []).map(prompt => {
-        const content = typeof prompt.content === "string" ? prompt.content : "";
-        if (content.includes("### 回应")) return prompt;
-        if (prompt.identifier === "chat_output_format") {
-            return { ...prompt, content: insertPresetSectionAfter(content, "### 引用", CHAT_REACTION_FORMAT_LINES) };
-        }
-        if (prompt.identifier === "group_chat_format") {
-            return { ...prompt, content: insertPresetSectionAfter(content, "### 引用", GROUP_CHAT_REACTION_FORMAT_LINES) };
-        }
-        return prompt;
-    });
-    applied.add(BUILTIN_PRESET_REACTION_PATCH);
-    preset.builtInPatches = [...applied];
-    return true;
+    // 按顺序打：后面的补丁接在前面那节后面
+    const patches = [
+        { id: BUILTIN_PRESET_REACTION_PATCH, heading: "### 回应", anchor: "### 引用", chat: CHAT_REACTION_FORMAT_LINES, group: GROUP_CHAT_REACTION_FORMAT_LINES },
+        { id: BUILTIN_PRESET_AVATAR_PATCH, heading: "### 换头像", anchor: "### 回应", chat: CHAT_AVATAR_FORMAT_LINES, group: GROUP_CHAT_AVATAR_FORMAT_LINES },
+    ];
+    let changed = false;
+    for (const patch of patches) {
+        if (applied.has(patch.id)) continue;
+        preset.prompts = (preset.prompts || []).map(prompt => {
+            const content = typeof prompt.content === "string" ? prompt.content : "";
+            if (content.includes(patch.heading)) return prompt;
+            if (prompt.identifier === "chat_output_format") {
+                return { ...prompt, content: insertPresetSectionAfter(content, patch.anchor, patch.chat) };
+            }
+            if (prompt.identifier === "group_chat_format") {
+                return { ...prompt, content: insertPresetSectionAfter(content, patch.anchor, patch.group) };
+            }
+            return prompt;
+        });
+        applied.add(patch.id);
+        changed = true;
+    }
+    if (changed) preset.builtInPatches = [...applied];
+    return changed;
 }
 
 /** Reset the built-in preset to factory defaults. */

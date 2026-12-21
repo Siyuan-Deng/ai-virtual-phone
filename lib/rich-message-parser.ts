@@ -197,6 +197,11 @@ const RICH_PATTERNS: {
         }),
     },
     {
+        // [换头像]：把 {{user}} 最近发的照片换成这个聊天里自己的头像（chat-storage 的 applyCharacterAvatarChange）。带了说明也认
+        regex: new RegExp(`\\[换头像(?:${C}[^\\]]*)?\\]`),
+        build: () => ({ content: "", mediaType: "avatar_change" as const }),
+    },
+    {
         regex: /\[([^\]]+)拍了拍([^\]]+)\]/,
         build: (m) => ({
             content: "",

@@ -1,7 +1,7 @@
 "use client";
 
 import { forwardRef, Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChatSession, ChatMessage, CHAT_APP_SETTINGS_UPDATED_EVENT, CHAT_INITIAL_VISIBLE_MESSAGE_COUNT, CHAT_LOAD_MORE_MESSAGE_COUNT, CHAT_REQUEST_REPLY_EVENT, loadChatAppSettings, loadChatMessages, loadChatContacts, loadChatSessions, saveChatSessions, pushChatMessage, updateChatMessage, deleteChatMessage, deleteChatMessagesFrom, deleteChatMessagesByIds, retractChatMessage, editChatMessage, updateMessageMediaData, replaceResponseBatchWithParts, editableRawForResponseBatch, replaceGroupResponseRound, isReadingDiscussMessage, isSystemInstructionMessage, createResponseBatchId, createResponseRoundId, getLatestStateValues, getLatestCharacterStateValues, compareChatMessages, isSessionStreamingEnabled, canCarryFoldedPanel, CALL_SYSTEM_TEXT_RE } from "@/lib/chat-storage";
+import { ChatSession, ChatMessage, CHAT_APP_SETTINGS_UPDATED_EVENT, CHAT_INITIAL_VISIBLE_MESSAGE_COUNT, CHAT_LOAD_MORE_MESSAGE_COUNT, CHAT_REQUEST_REPLY_EVENT, loadChatAppSettings, loadChatMessages, loadChatContacts, loadChatSessions, saveChatSessions, pushChatMessage, updateChatMessage, deleteChatMessage, deleteChatMessagesFrom, deleteChatMessagesByIds, retractChatMessage, editChatMessage, updateMessageMediaData, replaceResponseBatchWithParts, editableRawForResponseBatch, replaceGroupResponseRound, applyCharacterAvatarChange, CHAT_AVATAR_OVERRIDES_CHANGED_EVENT, isReadingDiscussMessage, isSystemInstructionMessage, createResponseBatchId, createResponseRoundId, getLatestStateValues, getLatestCharacterStateValues, compareChatMessages, isSessionStreamingEnabled, canCarryFoldedPanel, CALL_SYSTEM_TEXT_RE } from "@/lib/chat-storage";
 import { cleanStreamText, splitStreamPreviewSegments, stripLiteralTexts, stripXmlTagBlocks } from "@/lib/stream-preview";
 import type { StateValue } from "@/lib/chat-storage";
 import { parseStateValues, mergeStateValues } from "@/lib/state-value-parser";
@@ -114,7 +114,7 @@ function escapeRegExp(value: string): string {
     return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 /** Returns the effective UI role: call messages render as "system" regardless of stored role */
-const ACTION_MEDIA_TYPES = new Set(["poke", "reaction", "accept_red_packet", "decline_red_packet", "accept_transfer", "decline_transfer", "accept_payment_request", "decline_payment_request", "group_admin_notice"]);
+const ACTION_MEDIA_TYPES = new Set(["poke", "reaction", "avatar_change", "accept_red_packet", "decline_red_packet", "accept_transfer", "decline_transfer", "accept_payment_request", "decline_payment_request", "group_admin_notice"]);
 /** 聊天番外里的领取 / 退还：回应的是哪种款项、改成什么状态、灰字提示怎么写（和正篇的提示同一个说法） */
 const FANWAI_MONEY_ACTIONS: Record<string, {
     target: "red_packet" | "transfer" | "payment_request";
@@ -1328,6 +1328,17 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setAvatarEditKey(null);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [session.id]);
+    // 角色自己换头像、删提示换回去、照片裁好存进图片库：存储那边改了这个聊天的头像，这里跟上
+    useEffect(() => {
+        const handler = (event: Event) => {
+            const detail = (event as CustomEvent<{ sessionId?: string; avatarOverrides?: Record<string, string> }>).detail;
+            if (detail?.sessionId !== session.id) return;
+            Object.assign(session, { avatarOverrides: detail.avatarOverrides });
+            setAvatarOverrides(detail.avatarOverrides);
+        };
+        window.addEventListener(CHAT_AVATAR_OVERRIDES_CHANGED_EVENT, handler);
+        return () => window.removeEventListener(CHAT_AVATAR_OVERRIDES_CHANGED_EVENT, handler);
+    }, [session]);
     const charAvatarUrl = (target: Character | null | undefined): string | null => (target ? avatarUrls[target.id] || target.avatar || null : null);
     /** 选了身份的群：每个身份各自的头像（主身份沿用 "self" 那张聊天头像，其余 self:身份id） */
     const personaAvatarUrl = (identity: UserIdentity | null | undefined): string | null => (
@@ -2955,6 +2966,29 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     msgsSetter(prev => [...prev, msg]);
                     continue;
                 }
+                // 换头像：换上 {{user}} 最近发的照片，落成一条系统样式的提示；最近没发照片就丢掉
+                if (part.mediaType === "avatar_change") {
+                    if (!isFirst && !revealOptions?.instantReveal) await abortableDelay(800, guard?.signal);
+                    throwIfGenerationStopped(guard);
+                    const applied = applyCharacterAvatarChange(session.id, r.characterId, r.characterName);
+                    if (!applied) continue;
+                    isFirst = false;
+                    const msg = pushChatMessage({
+                        sessionId: session.id, role: "assistant",
+                        content: applied.content,
+                        mediaType: applied.mediaType,
+                        mediaData: applied.mediaData,
+                        responseBatchId,
+                        rawResponseText: r.responseText,
+                        responseRoundId,
+                        editableResponseText,
+                        senderCharacterId: r.characterId,
+                        senderName: r.characterName,
+                    });
+                    savedAnyPart = true;
+                    msgsSetter(prev => [...prev, msg]);
+                    continue;
+                }
                 // 回应（贴表情）：跟拍一拍一样落成系统样式的提示
                 if (part.mediaType === "reaction") {
                     const reactionPart = buildReactionPart(part, r.characterName);
@@ -3334,6 +3368,12 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             if (p.mediaType === "reaction") {
                 const reactionPart = buildReactionPart(p, charN);
                 if (reactionPart) pushFilteredPart(reactionPart);
+                continue;
+            }
+            // 换头像：换上 {{user}} 最近发的照片，留一条系统样式的提示；最近没发照片就丢掉
+            if (p.mediaType === "avatar_change") {
+                const applied = session.isGroup ? null : applyCharacterAvatarChange(session.id, session.contactId, charN);
+                if (applied) pushFilteredPart(applied);
                 continue;
             }
             // Poke: keep mediaType so UI renders it as a system notice, while preserving response order.
@@ -4118,8 +4158,13 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         const parts = stripInvalidStickerParts(rawParts, senderInfo.characterId);
                         let attachedState = false;
                         let savedAnyPart = false;
-                        for (const part of parts) {
+                        for (const rawPart of parts) {
                             throwIfGenerationStopped(generationGuard);
+                            // 换头像：换上 {{user}} 最近发的照片，换成提示那条；最近没发照片就丢掉
+                            const part = rawPart.mediaType === "avatar_change"
+                                ? applyCharacterAvatarChange(session.id, senderInfo.characterId, senderInfo.characterName)
+                                : rawPart;
+                            if (!part) continue;
                             if (!part.content.trim() && !part.mediaType) continue;
                             const draft = buildAssistantMessageDraft(part, {
                                 sessionId: session.id,
@@ -5271,6 +5316,11 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             if (part.mediaType === "reaction") {
                 const reactionPart = buildReactionPart(part, senderNameOverride || character?.name || "对方");
                 return reactionPart ? [reactionPart] : [];
+            }
+            if (part.mediaType === "avatar_change") {
+                // 换哪张、换没换由存储那边沿用原来那次（原来没有才现换），这里只落提示
+                const who = senderNameOverride || character?.name || "对方";
+                return [{ content: `${who}更换了头像`, mediaType: "avatar_change" as const, mediaData: { avatarBy: who } }];
             }
             if (part.mediaType === "poke") {
                 const sender = (part.mediaData?.pokeSender === "我" ? senderNameOverride : part.mediaData?.pokeSender)
@@ -6970,6 +7020,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                                         const reactedIdentity = reactedMsg ? groupUserIdentities.find(item => item.id === reactedMsg.senderIdentityId) || groupUserIdentities[0] : null;
                                                         return <>{sysNoticeCharName(reactor)}回应了{reactedIdentity ? groupUserDisplayName(reactedIdentity) : "你"}的消息：<EmojiGlyph emoji={msg.mediaData?.reactionEmoji || ""} /></>;
                                                     })()
+                                                    : msg.mediaType === "avatar_change"
+                                                    ? `${sysNoticeCharName(msg.mediaData?.avatarBy || msg.senderName || character?.name || "对方")}更换了头像`
                                                     : msg.mediaType === "poke"
                                                     ? (() => {
                                                         const sender = msg.mediaData?.pokeSender || (msg.role === "user" ? "你" : (character?.name || "对方"));

@@ -24,6 +24,20 @@ export const GROUP_CHAT_REACTION_FORMAT_LINES = [
 ];
 export const BUILTIN_PRESET_REACTION_PATCH = "chat-reaction-v1";
 
+/** 换头像的格式说明，同样由 settings-storage 的一次性补丁插进已有的内置预设（接在「回应」后面） */
+export const CHAT_AVATAR_FORMAT_LINES = [
+    "### 换头像",
+    "【格式】[换头像]",
+    "【说明】把{{user}}最近发给你的那张照片换成你在这个聊天里的头像。",
+    "【规则】{{user}}发了照片想让你当头像、或者你自己喜欢想换的时候再用；{{user}}最近没发过照片就不要用。",
+];
+export const GROUP_CHAT_AVATAR_FORMAT_LINES = [
+    "### 换头像",
+    "【格式】[角色名]: [换头像]",
+    "【说明】把{{user}}最近发在群里的那张照片换成这个角色在群里的头像。只在{{user}}发了照片、这个角色想用它当头像时使用。",
+];
+export const BUILTIN_PRESET_AVATAR_PATCH = "chat-avatar-change-v1";
+
 export function createBuiltinPreset(): PresetConfig {
     const now = Date.now();
     return {
@@ -34,7 +48,7 @@ export function createBuiltinPreset(): PresetConfig {
         updatedAt: now,
         builtIn: true,
         builtInVersion: BUILTIN_PRESET_VERSION,
-        builtInPatches: [BUILTIN_PRESET_REACTION_PATCH],
+        builtInPatches: [BUILTIN_PRESET_REACTION_PATCH, BUILTIN_PRESET_AVATAR_PATCH],
         temperature: 0.8,
         top_p: 1,
         top_k: 0,
@@ -445,6 +459,8 @@ export function createBuiltinPreset(): PresetConfig {
                     "【格式】[引用:原文]回复",
                     "",
                     ...CHAT_REACTION_FORMAT_LINES,
+                    "",
+                    ...CHAT_AVATAR_FORMAT_LINES,
                     "",
                     "### 发表情包",
                     "【格式】[表情包:表情包名]",
@@ -1079,6 +1095,8 @@ export function createBuiltinPreset(): PresetConfig {
                     "【格式】[角色名]: [引用:原文]回复内容",
                     "",
                     ...GROUP_CHAT_REACTION_FORMAT_LINES,
+                    "",
+                    ...GROUP_CHAT_AVATAR_FORMAT_LINES,
                     "",
                     "### 语音条",
                     "【格式】[角色名]: [语音条:语音内容文字]（只写说出口的话，禁止任何形式的动作描写）",

@@ -16,6 +16,7 @@ import {
     updateMessageMediaData,
     createResponseBatchId,
     getLatestCharacterStateValues,
+    applyCharacterAvatarChange,
 } from "./chat-storage";
 import type { ChatMessage, StateValue } from "./chat-storage";
 import { generateChatCompletion, flattenCompletionResult } from "./chat-engine";
@@ -989,6 +990,12 @@ export async function parseAndSaveResponse(
             || p.mediaType === "accept_transfer" || p.mediaType === "decline_transfer"
             || p.mediaType === "accept_payment_request" || p.mediaType === "decline_payment_request") {
             handleFollowUpMediaAction(p.mediaType, sessionId, contextMessages);
+            continue;
+        }
+        // 换头像：不在聊天窗里也照样换（群聊这里分不清是谁发的，丢掉）
+        if (p.mediaType === "avatar_change") {
+            const applied = sess && !sess.isGroup ? applyCharacterAvatarChange(sessionId, sess.contactId, charName) : null;
+            if (applied) filteredParts.push(applied);
             continue;
         }
         if (p.mediaType === "poke") {
