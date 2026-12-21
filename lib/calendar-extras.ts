@@ -6,6 +6,7 @@
 // 数据要原样搬进来，形状对不上就得写转换，转换就有丢字段的风险。
 
 import { kvGet, kvKeysWithPrefix, kvSet, registerKvMigration } from "./kv-db";
+import type { CalendarScheduleItem, CalendarWeekPlan } from "./calendar-types";
 import {
     loadCalendarConfig,
     loadOwnerCalendarPlansRaw,
@@ -40,6 +41,10 @@ export type CalendarTodo = {
     count?: number;
     /** 分步待办的步骤 */
     steps?: CalendarTodoStep[];
+    /** 标记：像全天日程一样放进那天顶部的横幅 */
+    flagged?: boolean;
+    /** 不让 TA 看到：不进任何给角色的提示词、提醒和待办回应，角色也改不到它 */
+    hiddenFromChar?: boolean;
 };
 
 export const CALENDAR_TODO_TARGET_MAX = 99;
@@ -112,7 +117,91 @@ export type CalendarEventDetails = {
     /** 属于哪个重复系列；单次日程为 null */
     seriesId: string | null;
     updatedAt: string;
+    /** 标记：有具体时段的日程也在那天顶部的横幅里出一条 */
+    flagged?: boolean;
+    /** 不让 TA 看到：这条日程连同它的备注、待办，角色那边一概看不到 */
+    hiddenFromChar?: boolean;
 };
+
+/** 标记、不让 TA 看到这两个开关：只有打开时才写进数据 */
+export function calendarItemFlags(source: { flagged?: unknown; hiddenFromChar?: unknown } | null | undefined): { flagged?: true; hiddenFromChar?: true } {
+    return {
+        ...(source?.flagged === true ? { flagged: true as const } : {}),
+        ...(source?.hiddenFromChar === true ? { hiddenFromChar: true as const } : {}),
+    };
+}
+
+// ── 不让 TA 看到 ──
+// 给角色的东西（提示词、临近提醒、待办回应、角色改日历、查手机、插件和自定义 App 读到的日程）
+// 都从这里过一遍。用户自己在日历里照常看得到、勾得到。
+
+export function isEventHiddenFromChar(extras: Pick<CalendarExtras, "eventDetails">, itemId: string): boolean {
+    return extras.eventDetails[itemId]?.hiddenFromChar === true;
+}
+
+/** 角色看得到的那几条待办 */
+export function charVisibleTodos(todos: CalendarTodo[]): CalendarTodo[] {
+    return todos.filter((todo) => todo.hiddenFromChar !== true);
+}
+
+/** 角色那边用的附加信息：不让 TA 看到的待办拿掉。日程本身还留着（带着 hiddenFromChar），
+ *  由调用方按 isEventHiddenFromChar 跳过 */
+export function calendarExtrasForChar(extras: CalendarExtras): CalendarExtras {
+    const eventDetails: Record<string, CalendarEventDetails> = {};
+    for (const [id, details] of Object.entries(extras.eventDetails)) {
+        eventDetails[id] = { ...details, todos: charVisibleTodos(normalizeCalendarTodos(details.todos)) };
+    }
+    return {
+        ...extras,
+        eventDetails,
+        memos: extras.memos.map((memo) => ({ ...memo, checklist: charVisibleTodos(normalizeCalendarTodos(memo.checklist)) })),
+    };
+}
+
+/** 待办回应队列里那件事（event:日程id:待办id / memo:备忘录id:待办id）现在还看不看得到 */
+export function isCalendarTaskHiddenFromChar(extras: CalendarExtras, taskKey: string): boolean {
+    const [source, ownerId, todoId] = String(taskKey || "").split(":");
+    if (source === "event") {
+        const details = extras.eventDetails[ownerId];
+        if (details?.hiddenFromChar === true) return true;
+        return normalizeCalendarTodos(details?.todos).some((todo) => todo.id === todoId && todo.hiddenFromChar === true);
+    }
+    if (source === "memo") {
+        const memo = extras.memos.find((item) => item.id === ownerId);
+        return normalizeCalendarTodos(memo?.checklist).some((todo) => todo.id === todoId && todo.hiddenFromChar === true);
+    }
+    return false;
+}
+
+/** 插件、自定义 App 读到的日程：不让 TA 看到的拿掉（它们读到的东西可能会被发给模型） */
+export function calendarPlansForChar(plans: CalendarWeekPlan[]): CalendarWeekPlan[] {
+    const extras = loadCalendarExtras();
+    return plans.map((plan) => ({ ...plan, items: plan.items.filter((item) => !isEventHiddenFromChar(extras, item.id)) }));
+}
+
+/** 插件、自定义 App 整份写回日程时，它们没读到的那些（不让 TA 看到的）原样补回去，不然就被当成删掉了。
+ *  current：写之前存着的那几周；incoming：它们要写进去的 */
+export function keepHiddenCalendarItems(current: CalendarWeekPlan[], incoming: CalendarWeekPlan[]): CalendarWeekPlan[] {
+    const extras = loadCalendarExtras();
+    const hiddenByWeek = new Map<string, CalendarScheduleItem[]>();
+    for (const plan of current) {
+        const hidden = plan.items.filter((item) => isEventHiddenFromChar(extras, item.id));
+        if (hidden.length) hiddenByWeek.set(plan.weekStart, hidden);
+    }
+    if (hiddenByWeek.size === 0) return incoming;
+    const incomingIds = new Set(incoming.flatMap((plan) => (plan.items || []).map((item) => item.id)));
+    const result = incoming.map((plan) => {
+        const hidden = (hiddenByWeek.get(plan.weekStart) ?? []).filter((item) => !incomingIds.has(item.id));
+        hiddenByWeek.delete(plan.weekStart);
+        return hidden.length ? { ...plan, items: [...(plan.items || []), ...hidden] } : plan;
+    });
+    // 它们没提到的那几周：只剩不让 TA 看到的日程，也得留着
+    for (const plan of current) {
+        const hidden = (hiddenByWeek.get(plan.weekStart) ?? []).filter((item) => !incomingIds.has(item.id));
+        if (hidden.length) result.push({ ...plan, items: hidden });
+    }
+    return result;
+}
 
 export type CalendarRecurrenceFrequency = "daily" | "weekly" | "monthly" | "yearly";
 
@@ -242,6 +331,7 @@ export function normalizeCalendarTodos(value: unknown): CalendarTodo[] {
                 ...(bullet ? { bullet: true } : {}),
                 ...(counted ? { target, count } : {}),
                 ...(steps.length ? { steps } : {}),
+                ...calendarItemFlags(todo),
             };
         })
         .filter((todo) => todo.text);
@@ -256,6 +346,7 @@ function normalizeDetails(value: unknown): CalendarEventDetails | null {
         todos: normalizeCalendarTodos(raw.todos),
         seriesId: typeof raw.seriesId === "string" && raw.seriesId ? raw.seriesId : null,
         updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : "",
+        ...calendarItemFlags(raw),
     };
 }
 

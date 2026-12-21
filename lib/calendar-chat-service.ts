@@ -32,7 +32,10 @@ import { holidaysForDate } from "./calendar-holidays";
 import {
     loadCalendarExtras,
     activeCalendarMemos,
+    calendarExtrasForChar,
     calendarTodoProgress,
+    isCalendarTaskHiddenFromChar,
+    isEventHiddenFromChar,
     isCheckableCalendarTodo,
     normalizeCalendarTodos,
     saveCalendarExtras,
@@ -154,8 +157,11 @@ function canPayloadReadCalendar(payload: LlmRequestPayload, extras: CalendarExtr
 
 type VisibleEntry = { item: CalendarScheduleItem; start: Date; end: Date };
 
-function userItems(): CalendarScheduleItem[] {
-    return loadOwnerCalendarPlans("user", "self").flatMap((plan) => plan.items);
+/** 角色看得到的用户日程：「不让 TA 看到」的不算 */
+function userItems(extras: CalendarExtras): CalendarScheduleItem[] {
+    return loadOwnerCalendarPlans("user", "self")
+        .flatMap((plan) => plan.items)
+        .filter((item) => !isEventHiddenFromChar(extras, item.id));
 }
 
 /** 读取范围（今天起 futureDays 天）里的日程，按开始时间排；includePastToday 关掉时今天已经结束的不要 */
@@ -336,10 +342,11 @@ function formatRoutineLines(
 
 export function buildUserCalendarContext(now = new Date(), options: { includeWriteIds?: boolean; userName?: string } = {}): string {
     const config = loadCalendarConfig();
-    const extras = loadCalendarExtras();
+    // 不让 TA 看到的日程、待办从这里起就不存在：短 ID 也只在看得到的里面算
+    const extras = calendarExtrasForChar(loadCalendarExtras());
     const today = formatIsoDate(now);
     const lastDate = addDaysIso(today, config.futureDays);
-    const allItems = userItems();
+    const allItems = userItems(extras);
     const labels = options.includeWriteIds === true ? buildCalendarIdLabels(allItems, extras) : null;
     const inWindow = entriesInWindow(allItems, today, lastDate);
     const routines = buildCalendarRoutines(inWindow, extras, today, lastDate);
@@ -639,7 +646,7 @@ function memoTodoDescriptor(memo: CalendarMemoPage, todo: CalendarTodo, advance:
 }
 
 function eventTodoDescriptor(eventId: string, todo: CalendarTodo, extras: CalendarExtras, advance: Extract<TodoAdvance, { undone: false }>): TodoDescriptor {
-    const item = userItems().find((entry) => entry.id === eventId);
+    const item = userItems(extras).find((entry) => entry.id === eventId);
     const details = extras.eventDetails[eventId];
     const parts = [
         advance.lead,
@@ -657,6 +664,11 @@ export function notifyEventTodosChanged(eventId: string, before: CalendarTodo[] 
     const previous = new Map(normalizeCalendarTodos(before).map((todo) => [todo.id, todo]));
     const extras = loadCalendarExtras();
     for (const todo of normalizeCalendarTodos(after)) {
+        // 不让 TA 看到的日程、待办：勾了也不告诉角色（之前排着的也撤掉）
+        if (isEventHiddenFromChar(extras, eventId) || todo.hiddenFromChar === true) {
+            dropQueuedTask(`event:${eventId}:${todo.id}`);
+            continue;
+        }
         const old = previous.get(todo.id);
         const advance = old ? describeTodoAdvance(old, todo) : null;
         if (!advance) continue;
@@ -670,6 +682,10 @@ export function notifyMemoTodosChanged(memo: CalendarMemoPage, before: CalendarT
     if (typeof window === "undefined") return;
     const previous = new Map(normalizeCalendarTodos(before).map((todo) => [todo.id, todo]));
     for (const todo of normalizeCalendarTodos(memo.checklist)) {
+        if (todo.hiddenFromChar === true) {
+            dropQueuedTask(`memo:${memo.id}:${todo.id}`);
+            continue;
+        }
         const old = previous.get(todo.id);
         const advance = old ? describeTodoAdvance(old, todo) : null;
         if (!advance) continue;
@@ -704,6 +720,8 @@ function prepareCompletionMerge(payload: LlmRequestPayload, messages: Message[],
     const kept: CompletionRecord[] = [];
     const injected: CompletionRecord[] = [];
     for (const record of queue) {
+        // 排队之后才改成「不让 TA 看到」的：不再提，也不留着
+        if (isCalendarTaskHiddenFromChar(extras, record.taskKey)) continue;
         if (!characterIds.includes(record.characterId)) {
             kept.push(record);
             continue;
@@ -813,9 +831,10 @@ async function requestDirectedReply(sessionId: string, directive: string): Promi
 
 type DueItem = { key: string; kind: string; at: string; title: string; location: string; note: string };
 
+/** extras 要是 calendarExtrasForChar 过的：不让 TA 看到的待办不提醒 */
 function collectDueReminderItems(now: Date, nearMinutes: number, extras: CalendarExtras): DueItem[] {
     const items: DueItem[] = [];
-    for (const item of userItems()) {
+    for (const item of userItems(extras)) {
         const details = extras.eventDetails[item.id];
         const todos = normalizeCalendarTodos(details?.todos).filter(isCheckableCalendarTodo);
         if (details?.allDay === true && todos.length > 0) {
@@ -905,7 +924,7 @@ export async function runCalendarReminderCheck(): Promise<void> {
         const nearMinutes = clampInt(config.nearMinutes, 180, 0, 1440);
         if (nearMinutes <= 0) return;
         const extras = loadCalendarExtras();
-        const dueItems = collectDueReminderItems(new Date(), nearMinutes, extras);
+        const dueItems = collectDueReminderItems(new Date(), nearMinutes, calendarExtrasForChar(extras));
         if (dueItems.length === 0) return;
 
         const allowed = allowedCharacterIds(extras);

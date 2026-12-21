@@ -6,6 +6,7 @@ import type { CalendarScheduleItem } from "@/lib/calendar-types";
 import type { MenstrualDayState } from "@/lib/menstrual-storage";
 import { formatIsoDate, parseIsoDate, timeToMinutes } from "@/lib/calendar-utils";
 import { getLunarInfoByIso } from "@/lib/lunar";
+import { CalendarItemMarks } from "./item-marks";
 
 const WEEKDAY_CN = ["日", "一", "二", "三", "四", "五", "六"];
 const WEEK_LABEL = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
@@ -88,6 +89,7 @@ export function CalendarDetailPage({
   initialDate,
   todayIso,
   itemsByDate,
+  itemMarks,
   cycleMap,
   cyclePanel,
   daysPerPage,
@@ -102,6 +104,8 @@ export function CalendarDetailPage({
   initialDate: string;
   todayIso: string;
   itemsByDate: Map<string, CalendarScheduleItem[]>;
+  /** 事件块右上角的小标记（标记 / 不让 TA 看到），按日程 id */
+  itemMarks?: ReadonlyMap<string, { flagged: boolean; hidden: boolean }>;
   cycleMap: Map<string, MenstrualDayState> | null;
   /** 经期打卡行（仅用户视图传入），渲染在周条下方 */
   cyclePanel: ReactNode;
@@ -456,6 +460,11 @@ export function CalendarDetailPage({
                         onClick={() => onEditItem(pos.item)}
                         aria-label={`${pos.item.startTime} ${pos.item.title}`}
                       >
+                        <CalendarItemMarks
+                          className="calendar-tl-marks"
+                          flagged={itemMarks?.get(pos.item.id)?.flagged}
+                          hidden={itemMarks?.get(pos.item.id)?.hidden}
+                        />
                         <b>{pos.item.emoji ? `${pos.item.emoji} ` : ""}{pos.item.title}</b>
                         <span>
                           {pos.item.startTime}–{pos.item.endTime}

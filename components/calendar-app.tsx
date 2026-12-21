@@ -59,6 +59,7 @@ import {
   setEventTodoDone,
   setMemoTodoDone,
   updateCalendarExtras,
+  calendarItemFlags,
   type CalendarEventDetails,
 } from "@/lib/calendar-extras";
 import { CalendarScheduleBanners, buildBannerGroups, memoColor } from "./calendar/schedule-banners";
@@ -239,13 +240,27 @@ export function PhoneCalendarApp({
   const bannerGroups = useMemo(
     () => buildBannerGroups(
       selectedDate,
-      // 日程和备忘录横幅只在自己的日历上出；看角色日历时只剩节假日
-      selectedOwner?.ownerType === "user" ? (itemsByDate.get(selectedDate) ?? []) : [],
+      // 日程和备忘录横幅只在自己的日历上出；看角色日历时只剩节假日。
+      // 给全部日程：标记了的待办截止在别的日子，要从别的日程里找
+      selectedOwner?.ownerType === "user" ? [...itemsByDate.values()].flat() : [],
       selectedOwner?.ownerType === "user" ? extras : { ...extras, memos: [], eventDetails: {} },
       config,
+      todayIso,
     ),
-    [config, extras, itemsByDate, selectedDate, selectedOwner],
+    [config, extras, itemsByDate, selectedDate, selectedOwner, todayIso],
   );
+
+  /** 时间轴事件块右上角的小标记：标记了一面红旗、不让 TA 看到一只闭眼（只有自己的日历有） */
+  const timelineMarks = useMemo(() => {
+    const map = new Map<string, { flagged: boolean; hidden: boolean }>();
+    if (selectedOwner?.ownerType !== "user") return map;
+    for (const [id, details] of Object.entries(extras.eventDetails)) {
+      if (details.flagged === true || details.hiddenFromChar === true) {
+        map.set(id, { flagged: details.flagged === true, hidden: details.hiddenFromChar === true });
+      }
+    }
+    return map;
+  }, [extras, selectedOwner]);
 
   /** 月历格子底下的备忘录截止小圆点：日期 → 每个待办一个颜色 */
   const memoDotsByDate = useMemo(() => {
@@ -375,6 +390,8 @@ export function PhoneCalendarApp({
       emoji: item.emoji || "",
       colorKey: item.colorKey,
       allDay: details?.allDay === true,
+      flagged: details?.flagged === true,
+      hiddenFromChar: details?.hiddenFromChar === true,
       note: details?.note || "",
       todos: details?.todos ? details.todos.map((todo) => ({ ...todo })) : [],
       ...(series ? {
@@ -403,8 +420,8 @@ export function PhoneCalendarApp({
     const todosBefore = draft.id ? extras.eventDetails[draft.id]?.todos : undefined;
     itemIds.forEach((id, index) => {
       const itemTodos = options.todosOnFirstOnly && index > 0 ? [] : todos;
-      if (!note && !allDay && itemTodos.length === 0 && !eventDetails[id]?.seriesId) {
-        // 三样都空就不留记录，免得附加信息表里堆满空壳；
+      if (!note && !allDay && itemTodos.length === 0 && !draft.flagged && !draft.hiddenFromChar && !eventDetails[id]?.seriesId) {
+        // 全都空着就不留记录，免得附加信息表里堆满空壳；
         // 重复系列里的条目例外，记录里的 seriesId 是它和系列的唯一联系
         delete eventDetails[id];
         return;
@@ -412,6 +429,7 @@ export function PhoneCalendarApp({
       const details: CalendarEventDetails = {
         note,
         allDay,
+        ...calendarItemFlags(draft),
         // 每天各自一份：勾完第一天的待办不该把第二天的也勾上。
         // 已经带着本条前缀的不再加，不然每编辑一次 id 就变一次，提醒去重全乱
         todos: itemTodos.map((todo) => ({ ...todo, id: todo.id.startsWith(`${id}_`) ? todo.id : `${id}_${todo.id}` })),
@@ -473,6 +491,8 @@ export function PhoneCalendarApp({
     note: draft.note || "",
     allDay: draft.allDay === true,
     todos: normalizeCalendarTodos(draft.todos),
+    flagged: draft.flagged === true,
+    hiddenFromChar: draft.hiddenFromChar === true,
   });
 
   const saveAsSeries = (draft: CalendarEventDraft) => {
@@ -768,6 +788,7 @@ export function PhoneCalendarApp({
             initialDate={selectedDate}
             todayIso={todayIso}
             itemsByDate={timelineItemsByDate}
+            itemMarks={timelineMarks}
             cycleMap={cycleMap}
             cyclePanel={cyclePanel}
             bannerPanel={(

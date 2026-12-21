@@ -7,6 +7,7 @@ import type { CalendarRecurrenceFrequency, CalendarTodo } from "@/lib/calendar-e
 import { CALENDAR_COLOR_KEYS, pickScheduleColorKey } from "@/lib/calendar-utils";
 import { addDaysIso } from "@/lib/calendar-recurrence";
 import { TodoAddButtons, TodoLead, TodoProgressFields, isProgressTodo } from "./todo-progress";
+import { CalendarMarkToggle, TodoInputShell, TodoMoreMenu } from "./item-marks";
 
 export type CalendarRepeatFrequency = "none" | CalendarRecurrenceFrequency;
 
@@ -24,6 +25,10 @@ export type CalendarEventDraft = {
   colorKey?: CalendarColorKey;
   /** 全天：不占具体时段。起止时间仍然保留着（排序、提醒都要用），只是不展示 */
   allDay?: boolean;
+  /** 标记：有具体时段的日程也在那天顶部的横幅里出一条 */
+  flagged?: boolean;
+  /** 不让 TA 看到：角色那边完全看不到这条日程 */
+  hiddenFromChar?: boolean;
   note?: string;
   todos?: CalendarTodo[];
   frequency?: CalendarRepeatFrequency;
@@ -45,6 +50,28 @@ export type CalendarEventDraft = {
 function weekdayOf(iso: string): number {
   const date = new Date(`${iso}T00:00:00`);
   return Number.isNaN(date.getTime()) ? new Date().getDay() : date.getDay();
+}
+
+/** "HH:MM" → 当天第几分钟；不是合法时间返回 null */
+function minutesOf(time: string): number | null {
+  const match = /^(\d{1,2}):(\d{2})/.exec(time || "");
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  return hours < 24 && minutes < 60 ? hours * 60 + minutes : null;
+}
+
+function timeOf(minutes: number): string {
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+}
+
+/** 两个日期差几天（b - a） */
+function daysBetween(a: string, b: string): number | null {
+  const start = new Date(`${a}T00:00:00`);
+  const end = new Date(`${b}T00:00:00`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
+  // 夏令时那天不是整 24 小时，四舍五入成整天
+  return Math.round((end.getTime() - start.getTime()) / 86400000);
 }
 
 function dayOfMonth(iso: string): string {
@@ -128,11 +155,48 @@ export function CalendarEventEditModal({
     if (repeating) {
       if (nextEnd < nextDate) nextEnd = addDaysIso(nextDate, 30);
     } else {
-      // 结束日期跟随开始日期，除非用户已把结束日期改到更晚
-      nextEnd = endDate > nextDate ? endDate : nextDate;
+      // 结束日期跟着挪同样的天数，跨几天还是跨几天
+      const shift = nextDate ? daysBetween(draft.date, nextDate) : null;
+      const span = daysBetween(draft.date, endDate);
+      nextEnd = shift !== null && span !== null && span >= 0 ? addDaysIso(endDate, shift) : nextDate;
     }
     const nextWeekdays = frequency === "weekly" && weekdays.length === 0 ? [weekdayOf(nextDate)] : weekdays;
     onChange({ ...draft, date: nextDate, endDate: nextEnd, weekdays: nextWeekdays });
+  };
+
+  /** 改开始时间：结束时间按原来的时长一起挪（9:00–10:00 把开始改成 10:00，结束就是 11:00） */
+  const changeStartTime = (nextTime: string) => {
+    const prevStart = minutesOf(draft.startTime);
+    const prevEnd = minutesOf(draft.endTime);
+    const nextStart = minutesOf(nextTime);
+    if (prevStart === null || prevEnd === null || nextStart === null) {
+      onChange({ ...draft, startTime: nextTime });
+      return;
+    }
+    const dayGap = daysBetween(draft.date, endDate) ?? 0;
+    // 一整段（当天，或者跨夜到后面某天）：结束跟着整体挪，挪过零点就到第二天
+    const oneSpan = !repeating && (dayGap === 0 || (dayGap > 0 && prevEnd <= prevStart));
+    if (oneSpan) {
+      const length = dayGap * 1440 + prevEnd - prevStart;
+      if (length <= 0) {
+        onChange({ ...draft, startTime: nextTime });
+        return;
+      }
+      const endAt = nextStart + length;
+      onChange({
+        ...draft,
+        startTime: nextTime,
+        endTime: timeOf(endAt % 1440),
+        endDate: addDaysIso(draft.date, Math.floor(endAt / 1440)),
+      });
+      return;
+    }
+    // 每天同一段时间（多天、重复）：结束时间跟着挪，不过零点
+    if (prevEnd <= prevStart) {
+      onChange({ ...draft, startTime: nextTime });
+      return;
+    }
+    onChange({ ...draft, startTime: nextTime, endTime: timeOf(Math.min(prevEnd + nextStart - prevStart, 23 * 60 + 59)) });
   };
 
   const toggleWeekday = (day: number) => {
@@ -154,14 +218,34 @@ export function CalendarEventEditModal({
   return (
     <div className="modal-overlay calendar-edit-modal-overlay" onClick={onClose}>
       <div className="calendar-edit-modal" data-ui="calendar-edit-modal" onClick={e => e.stopPropagation()}>
-        <div className="modal-header" data-ui="modal-header">
+        <div className="modal-header" data-ui="modal-header" data-marks={withUserExtras ? "true" : undefined}>
           <button onClick={onClose} className="modal-header-btn modal-header-btn-muted" aria-label="返回">
             <ChevronLeft size={18} />
           </button>
           <span className="modal-header-title">{draft.id ? "编辑日程" : "新增日程"}</span>
-          <button onClick={onSave} className="modal-header-btn modal-header-btn-action" aria-label="保存">
-            <Check size={18} />
-          </button>
+          {withUserExtras ? (
+            <div className="calendar-edit-header-actions">
+              <CalendarMarkToggle
+                kind="flag"
+                on={draft.flagged === true}
+                size={17}
+                onToggle={() => onChange({ ...draft, flagged: !draft.flagged })}
+              />
+              <CalendarMarkToggle
+                kind="hidden"
+                on={draft.hiddenFromChar === true}
+                size={17}
+                onToggle={() => onChange({ ...draft, hiddenFromChar: !draft.hiddenFromChar })}
+              />
+              <button onClick={onSave} className="modal-header-btn modal-header-btn-action" aria-label="保存">
+                <Check size={18} />
+              </button>
+            </div>
+          ) : (
+            <button onClick={onSave} className="modal-header-btn modal-header-btn-action" aria-label="保存">
+              <Check size={18} />
+            </button>
+          )}
         </div>
 
         <div className="modal-body hide-scrollbar flex flex-col gap-3 pb-10" data-ui="modal-body">
@@ -182,7 +266,7 @@ export function CalendarEventEditModal({
                     type="time"
                     value={draft.startTime}
                     disabled={draft.allDay === true}
-                    onChange={e => onChange({ ...draft, startTime: e.target.value })}
+                    onChange={e => changeStartTime(e.target.value)}
                   />
                 </div>
                 <button
@@ -258,7 +342,7 @@ export function CalendarEventEditModal({
                   <Input
                     type="time"
                     value={draft.startTime}
-                    onChange={e => onChange({ ...draft, startTime: e.target.value })}
+                    onChange={e => changeStartTime(e.target.value)}
                   />
                 </div>
                 <div className="flex flex-col gap-1">
@@ -386,23 +470,27 @@ export function CalendarEventEditModal({
                             }}
                           />
                         )}
-                        <Input
-                          value={todo.text}
-                          placeholder={todo.bullet ? "要点" : "待办事项"}
-                          onChange={e => {
+                        <TodoInputShell todo={todo}>
+                          <Input
+                            value={todo.text}
+                            placeholder={todo.bullet ? "要点" : "待办事项"}
+                            onChange={e => {
+                              const todos = [...(draft.todos || [])];
+                              todos[index] = { ...todo, text: e.target.value };
+                              onChange({ ...draft, todos });
+                            }}
+                          />
+                        </TodoInputShell>
+                        <TodoMoreMenu
+                          todo={todo}
+                          buttonClassName="calendar-icon-button"
+                          onChange={(next) => {
                             const todos = [...(draft.todos || [])];
-                            todos[index] = { ...todo, text: e.target.value };
+                            todos[index] = next;
                             onChange({ ...draft, todos });
                           }}
+                          onDelete={() => onChange({ ...draft, todos: (draft.todos || []).filter((_, i) => i !== index) })}
                         />
-                        <button
-                          type="button"
-                          className="calendar-icon-button"
-                          aria-label={todo.bullet ? "删除要点" : "删除待办"}
-                          onClick={() => onChange({ ...draft, todos: (draft.todos || []).filter((_, i) => i !== index) })}
-                        >
-                          ×
-                        </button>
                         {isProgressTodo(todo) ? (
                           <TodoProgressFields
                             todo={todo}

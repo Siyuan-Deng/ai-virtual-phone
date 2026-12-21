@@ -28,6 +28,7 @@ import {
     type CalendarRecurrenceSeries,
     type CalendarTodo,
     withoutReminderTraces,
+    calendarItemFlags,
     keepCalendarTodoProgress,
     resetCalendarTodo,
 } from "./calendar-extras";
@@ -178,7 +179,8 @@ type ItemFields = {
     colorKey?: CalendarColorKey;
 };
 
-type DetailsDraft = { note: string; allDay: boolean; todos: CalendarTodo[] };
+/** flagged / hiddenFromChar 没给（undefined）时每一次各留各的，给了就按给的来 */
+type DetailsDraft = { note: string; allDay: boolean; todos: CalendarTodo[]; flagged?: boolean; hiddenFromChar?: boolean };
 
 function buildItem(id: string, date: string, fields: ItemFields, now: string): CalendarScheduleItem {
     return {
@@ -197,14 +199,19 @@ function buildItem(id: string, date: string, fields: ItemFields, now: string): C
     };
 }
 
-/** 附加信息拷一份挂到某一次上。resetTodos：新铺出来的每一次，待办重新编号、都是没勾的 */
-function cloneDetails(details: DetailsDraft, seriesId: string, resetTodos: boolean, now: string): CalendarEventDetails {
+/** 附加信息拷一份挂到某一次上。resetTodos：新铺出来的每一次，待办重新编号、都是没勾的。
+ *  previous：这一次原来的附加信息（标记、不让 TA 看到没给时沿用它的） */
+function cloneDetails(details: DetailsDraft, seriesId: string, resetTodos: boolean, now: string, previous?: CalendarEventDetails): CalendarEventDetails {
     return {
         note: String(details.note || "").replace(/\r/g, "").trim().slice(0, 5000),
         allDay: details.allDay === true,
         todos: normalizeCalendarTodos(details.todos).map((todo) => (resetTodos ? { ...resetCalendarTodo(todo), id: makeId("todo") } : todo)),
         seriesId,
         updatedAt: now,
+        ...calendarItemFlags({
+            flagged: details.flagged ?? previous?.flagged,
+            hiddenFromChar: details.hiddenFromChar ?? previous?.hiddenFromChar,
+        }),
     };
 }
 
@@ -297,6 +304,8 @@ export function updateEntireSeries(input: {
     details: DetailsDraft;
     /** 编辑框里的「重复结束日期」 */
     untilDate: string;
+    /** 角色改整个系列时：单独设成「不让 TA 看到」的那几次原样不动（不改、也不因为缩短而删） */
+    skipHiddenFromChar?: boolean;
 }): SeriesResult {
     const extras = loadCalendarExtras();
     const series = extras.series[input.seriesId];
@@ -335,6 +344,10 @@ export function updateEntireSeries(input: {
         plan.items = plan.items.flatMap((item) => {
             const previous = extras.eventDetails[item.id];
             if (previous?.seriesId !== input.seriesId) return [item];
+            if (input.skipHiddenFromChar && previous.hiddenFromChar === true) {
+                existingDates.add(item.date);
+                return [item];
+            }
             plan.updatedAt = now;
             if (!allowedDates.has(item.date)) {
                 delete eventDetails[item.id];
@@ -345,7 +358,7 @@ export function updateEntireSeries(input: {
             const edited = normalizeCalendarTodos(input.details.todos);
             const before = normalizeCalendarTodos(previous.todos);
             eventDetails[item.id] = {
-                ...cloneDetails(input.details, input.seriesId, false, now),
+                ...cloneDetails(input.details, input.seriesId, false, now, previous),
                 // 按位置对上原来那一次的待办：保留它自己的 id 和勾选状态；
                 // 只有正在编辑的这一次用编辑框里的勾选状态
                 todos: edited.map((todo, index) => ({
@@ -372,7 +385,7 @@ export function updateEntireSeries(input: {
         .sort();
     placeItems(plans, extensionDates.map((date) => {
         const id = makeId("calendar_item");
-        eventDetails[id] = cloneDetails(input.details, input.seriesId, true, now);
+        eventDetails[id] = cloneDetails(input.details, input.seriesId, true, now, extras.eventDetails[input.currentItemId]);
         return buildItem(id, date, fields, now);
     }), now);
 
@@ -465,9 +478,12 @@ export function ensureForeverSeries(): boolean {
         const dates = recurrenceDates(series.startDate || template.date, through, series.frequency, ruleOf(series))
             .filter((date) => date > lastDate && !existing.has(date));
         const templateDetails = eventDetails[template.id] ?? { note: "", allDay: false, todos: [] };
+        // 标记、不让 TA 看到跟最近那一次走：第一次单独改过的话不该带到以后每一次上
+        const latestDetails = eventDetails[related[related.length - 1].id];
+        const templateDraft = { ...templateDetails, flagged: latestDetails?.flagged === true, hiddenFromChar: latestDetails?.hiddenFromChar === true };
         for (const date of dates) {
             const id = makeId("calendar_item");
-            eventDetails[id] = cloneDetails(templateDetails, series.id, true, now);
+            eventDetails[id] = cloneDetails(templateDraft, series.id, true, now);
             added.push(buildItem(id, date, { ...template, emoji: template.emoji ?? "" }, now));
         }
         seriesStore[series.id] = { ...series, materializedUntil: through };

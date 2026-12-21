@@ -601,7 +601,13 @@ var plans = Array.isArray(store.plans) ? store.plans : [];
 var plan = plans.find(function (item) {
     return item && item.ownerType === "user" && item.ownerId === "self" && item.weekStart === weekStart;
 }) || null;
-var items = Array.isArray(plan && plan.items) ? plan.items.slice() : [];
+// 用户设成「不让 TA 看到」的日程不给看（记在日历附加信息里）
+var extras = parseJsonText(await readPhoneKv("ai_phone_calendar_extras_v1"), {});
+var eventDetails = extras && typeof extras.eventDetails === "object" && extras.eventDetails ? extras.eventDetails : {};
+var items = (Array.isArray(plan && plan.items) ? plan.items : []).filter(function (item) {
+    var details = item && eventDetails[item.id];
+    return !(details && details.hiddenFromChar === true);
+});
 
 items.sort(function (a, b) {
     if (String(a.date || "") !== String(b.date || "")) return String(a.date || "").localeCompare(String(b.date || ""));

@@ -21,6 +21,7 @@ import {
 import { formatIsoDate } from "@/lib/calendar-utils";
 import { memoColor } from "./schedule-banners";
 import { TodoAddButtons, TodoCountButton, TodoLead, TodoProgressFields, TodoSquare, TodoStepChecks, isProgressTodo } from "./todo-progress";
+import { CalendarItemMarks, TodoInputShell, TodoMoreMenu } from "./item-marks";
 
 /** 备忘录待办横幅颜色：插件里的 MEMO_BANNER_COLORS，顺序和文字都一样 */
 export const MEMO_BANNER_COLORS: Array<{ key: string; label: string }> = [
@@ -191,21 +192,21 @@ export function TodoListEditor({
                                 onChange={(event) => patch(index, { done: event.target.checked })}
                             />
                         )}
-                        <input
-                            type="text"
-                            className="ui-input"
-                            value={todo.text}
-                            placeholder={todo.bullet ? "要点" : "待办事项"}
-                            onChange={(event) => patch(index, { text: event.target.value })}
+                        <TodoInputShell todo={todo}>
+                            <input
+                                type="text"
+                                className="ui-input"
+                                value={todo.text}
+                                placeholder={todo.bullet ? "要点" : "待办事项"}
+                                onChange={(event) => patch(index, { text: event.target.value })}
+                            />
+                        </TodoInputShell>
+                        <TodoMoreMenu
+                            todo={todo}
+                            buttonClassName="caltool-icon-button"
+                            onChange={(next) => onChange(todos.map((item, i) => (i === index ? next : item)))}
+                            onDelete={() => onChange(todos.filter((_, i) => i !== index))}
                         />
-                        <button
-                            type="button"
-                            className="caltool-icon-button"
-                            aria-label={todo.bullet ? "删除要点" : "删除待办"}
-                            onClick={() => onChange(todos.filter((_, i) => i !== index))}
-                        >
-                            ×
-                        </button>
                         {isProgressTodo(todo) ? (
                             <TodoProgressFields todo={todo} onChange={(next) => onChange(todos.map((item, i) => (i === index ? next : item)))} />
                         ) : null}
@@ -359,7 +360,7 @@ function MemoViewer({ memoId, nav, close }: { memoId: string; nav: CalendarToolN
                             return (
                                 <div key={todo.id} className="caltool-view-todo is-bullet">
                                     <span className="caltool-bullet-mark" aria-hidden="true">•</span>
-                                    <span className="caltool-view-todo-content"><b>{todo.text}</b></span>
+                                    <span className="caltool-view-todo-content"><b>{todo.text}<CalendarItemMarks hidden={todo.hiddenFromChar} /></b></span>
                                 </div>
                             );
                         }
@@ -371,7 +372,7 @@ function MemoViewer({ memoId, nav, close }: { memoId: string; nav: CalendarToolN
                                         ? <TodoCountButton todo={todo} onChange={(change) => changeMemoTodo(memo.id, todo.id, change)} />
                                         : <TodoSquare todo={todo} />}
                                     <span className="caltool-view-todo-content">
-                                        <b>{todo.text}</b>
+                                        <b>{todo.text}<CalendarItemMarks flagged={todo.flagged} hidden={todo.hiddenFromChar} /></b>
                                         {deadline ? <small>截止：{deadline}</small> : null}
                                         {todo.steps ? <TodoStepChecks todo={todo} onChange={(change) => changeMemoTodo(memo.id, todo.id, change)} /> : null}
                                     </span>
@@ -386,7 +387,7 @@ function MemoViewer({ memoId, nav, close }: { memoId: string; nav: CalendarToolN
                                     onChange={(event) => setMemoTodoDone(memo.id, todo.id, event.target.checked)}
                                 />
                                 <span className="caltool-view-todo-content">
-                                    <b>{todo.text}</b>
+                                    <b>{todo.text}<CalendarItemMarks flagged={todo.flagged} hidden={todo.hiddenFromChar} /></b>
                                     {deadline ? <small>截止：{deadline}</small> : null}
                                 </span>
                             </label>
