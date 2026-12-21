@@ -12,6 +12,8 @@ export const DESKTOP_FOLDERS_STORAGE_KEY = "ai_phone_desktop_folders_v1";
 export const DESKTOP_HIDDEN_ICONS_STORAGE_KEY = "ai_phone_desktop_hidden_icons_v1";
 /** 设置永远留在桌面上，不然移除后连「恢复默认」都点不到 */
 export const UNREMOVABLE_DESKTOP_ICON_IDS: ReadonlySet<string> = new Set(["settings"]);
+/** 编辑态里单独打开液态玻璃的东西：`icon:<图标 id>`（文件夹也算图标）、`widget:<组件 id>`、`dock` */
+export const DESKTOP_LIQUID_GLASS_STORAGE_KEY = "ai_phone_desktop_liquid_glass_v1";
 
 /** Max icons the dock can hold. Dragging a page icon in is rejected once full. */
 export const DOCK_MAX = 4;
@@ -21,6 +23,7 @@ registerKvMigration(ICON_LAYOUT_STORAGE_KEY_V1);
 registerKvMigration(DOCK_LAYOUT_STORAGE_KEY);
 registerKvMigration(DESKTOP_FOLDERS_STORAGE_KEY);
 registerKvMigration(DESKTOP_HIDDEN_ICONS_STORAGE_KEY);
+registerKvMigration(DESKTOP_LIQUID_GLASS_STORAGE_KEY);
 
 /**
  * 从桌面移除的图标。桌面的兜底（默认图标哪儿都不在就补回页面）和导入主题包时补自定义 app 图标
@@ -39,6 +42,20 @@ export function loadHiddenDesktopIcons(): Set<DesktopIconId> {
 export function writeHiddenDesktopIcons(ids: Iterable<DesktopIconId>): void {
   const list = Array.from(new Set(ids)).filter(id => !UNREMOVABLE_DESKTOP_ICON_IDS.has(id));
   kvSet(DESKTOP_HIDDEN_ICONS_STORAGE_KEY, JSON.stringify(list));
+}
+
+export function loadDesktopLiquidGlass(): Set<string> {
+  try {
+    const parsed = JSON.parse(kvGet(DESKTOP_LIQUID_GLASS_STORAGE_KEY) || "[]") as unknown;
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((key): key is string => typeof key === "string" && key.length > 0));
+  } catch {
+    return new Set();
+  }
+}
+
+export function writeDesktopLiquidGlass(keys: Iterable<string>): void {
+  kvSet(DESKTOP_LIQUID_GLASS_STORAGE_KEY, JSON.stringify(Array.from(new Set(keys))));
 }
 
 export type DesktopPageKey = `page${number}`;

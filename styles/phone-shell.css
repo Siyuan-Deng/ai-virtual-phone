@@ -1524,3 +1524,117 @@
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
+
+/* ── 液态玻璃（编辑态里每个图标 / Dock / 组件单独开）──
+   lib/desktop-liquid-glass.ts 在形状元素里垫一块画布，真的画出来以后才加 data-lg-on；
+   画不了（没有 WebGL、壁纸读不到）时这些规则都不生效，保持原来的样子。
+   可调：--desktop-lg-refract 弯曲强度（默认 1，0 = 不弯）。 */
+.desktop-lg-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: none;
+  pointer-events: none;
+  z-index: -1;
+  border-radius: inherit;
+}
+[data-lg-on] > .desktop-lg-canvas {
+  display: block;
+}
+:where(.phone-shell [data-lg-on]) {
+  position: relative;
+}
+.phone-shell [data-lg-on] {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  isolation: isolate;
+  box-shadow: 0 6px 18px rgb(0 0 0 / calc(0.16 * var(--desktop-shadow-strength, 0))) !important;
+}
+.phone-shell [data-lg-on]::before,
+.phone-shell [data-lg-on]::after {
+  content: none !important;
+}
+.phone-shell [data-lg-on="text"] {
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+  text-shadow: none !important;
+  box-shadow: none !important;
+}
+.phone-shell [data-lg-on="text"] > .desktop-lg-canvas {
+  inset: auto;
+  border-radius: 0;
+}
+
+/* 编辑态里点一下图标 / 组件 / Dock 空白处弹出的小菜单（贴着它，箭头指过去） */
+.edit-mode .icon-item[data-menu-open],
+.dock.edit-mode .dock-item[data-menu-open],
+.edit-mode .widget-drag-wrap[data-menu-open] .widget-glass {
+  animation: none;
+}
+.desktop-glass-menu-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 498;
+}
+.desktop-glass-menu {
+  position: absolute;
+  z-index: 499;
+  width: 212px;
+  padding: 4px 0;
+  transform: translateY(-100%);
+  transform-origin: var(--arrow-x) 100%;
+  border-radius: 14px;
+  background: var(--c-panel, #ffffff);
+  color: var(--c-text-title, #1c1c1e);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22), 0 1px 3px rgba(0, 0, 0, 0.08);
+  animation: desktop-glass-menu-in 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+.desktop-glass-menu.below {
+  transform: none;
+  transform-origin: var(--arrow-x) 0;
+}
+.desktop-glass-menu::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--arrow-x) - 7px);
+  bottom: -6px;
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  background: inherit;
+  transform: rotate(45deg);
+}
+.desktop-glass-menu.below::after {
+  bottom: auto;
+  top: -6px;
+}
+.desktop-glass-menu-title {
+  padding: 8px 14px 6px;
+  font-size: calc(12px*var(--app-text-scale,1));
+  color: var(--c-text, #8e8e93);
+  border-bottom: 0.5px solid color-mix(in srgb, var(--c-text-title, #1c1c1e) 12%, transparent);
+}
+.desktop-glass-menu-row {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  font-size: calc(15px*var(--app-text-scale,1));
+}
+.desktop-glass-menu-note {
+  padding: 0 14px 8px;
+  font-size: calc(12px*var(--app-text-scale,1));
+  color: var(--c-text, #8e8e93);
+}
+@keyframes desktop-glass-menu-in {
+  from { opacity: 0; scale: 0.92; }
+  to { opacity: 1; scale: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .desktop-glass-menu { animation: none; }
+}
