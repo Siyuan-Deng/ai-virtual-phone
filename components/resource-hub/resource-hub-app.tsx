@@ -57,12 +57,16 @@ import { displayOrderPrompts } from "@/lib/preset-entry-import";
 import type { Prompt, PresetConfig } from "@/lib/settings-types";
 // 标题栏图标用 lucide 矢量图：⚙/⟳ 这些字符在 iOS 上会被当彩色 emoji 画、
 // 或者字形本身偏小，各设备长相不一；矢量图标则处处一致且小尺寸清晰。
-import { RotateCw, Settings, X } from "lucide-react";
+import { Palette, RotateCw, Settings, X } from "lucide-react";
 import { deleteShareEntry } from "@/lib/resource-hub-review";
 import { MediaPreviewOverlay } from "@/components/chat/media-preview-overlay";
 import { fetchFlowerCounts, hasSentFlowerToday, sendFlower, type FlowerCounts } from "@/lib/resource-hub-flowers";
 import { STICKER_NAMES, StickerPixelIcon } from "@/components/resource-hub/pixel-stickers";
 import { RICH_COLORS, RichText } from "@/components/resource-hub/rich-text";
+import { ResourceHubCssEditor } from "@/components/resource-hub/hub-css-editor";
+import { SessionCustomCSS } from "@/components/ui/session-custom-css";
+import { nightSlotKeys } from "@/lib/night-mode";
+import { loadResourceHubCss } from "@/lib/resource-hub-css";
 import { RichEditor, type RichEditorHandle } from "@/components/resource-hub/rich-editor";
 import { PixelHourglass } from "@/components/pixel-hourglass";
 
@@ -196,6 +200,14 @@ export function ResourceHubApp({ onClose, onNotice }: { onClose: () => void; onN
     const [pickCharacterFor, setPickCharacterFor] = useState<string | null>(null);
     const [showSourceEditor, setShowSourceEditor] = useState(false);
     const [sourceDraft, setSourceDraft] = useState<ResourceHubSource>(source);
+    // 集市自己的 CSS（日间那份；别的搭配那份由 SessionCustomCSS 按 nightKey 换）
+    const [showCssEditor, setShowCssEditor] = useState(false);
+    const [hubCss, setHubCss] = useState(loadResourceHubCss);
+    useEffect(() => {
+        let cancelled = false;
+        void hydrateKvDb().then(() => { if (!cancelled) setHubCss(loadResourceHubCss()); });
+        return () => { cancelled = true; };
+    }, []);
     // 上传（分类下拉：CUSTOM_FOLDER 表示自定义新分类，配合手动输入框）
     const CUSTOM_FOLDER = "__custom__";
     const [showUpload, setShowUpload] = useState(false);
@@ -772,6 +784,7 @@ export function ResourceHubApp({ onClose, onNotice }: { onClose: () => void; onN
                     <span className="rh-titlebar-icon">🗂️</span>
                     <span className="rh-titlebar-text"><RichText text={title} mode="sticker" /> - 资源集市</span>
                     <span className="rh-titlebar-controls">
+                        <button className="rh-tb-btn" aria-label="集市样式" onClick={() => setShowCssEditor(true)}><Palette size={15} strokeWidth={2.25} /></button>
                         <button className="rh-tb-btn" aria-label="资源仓库设置" onClick={() => { setSourceDraft(source); setShowSourceEditor(true); }}><Settings size={15} strokeWidth={2.25} /></button>
                         <button className="rh-tb-btn" aria-label="刷新" disabled={loadState === "loading"} onClick={() => reload(source, { purge: true })}>
                             {loadState === "loading" ? <PixelHourglass size={13} /> : <RotateCw size={15} strokeWidth={2.25} />}
@@ -1778,6 +1791,8 @@ export function ResourceHubApp({ onClose, onNotice }: { onClose: () => void; onN
                 </div>
             )}
 
+            {showCssEditor && <ResourceHubCssEditor onClose={() => setShowCssEditor(false)} onSave={setHubCss} />}
+
             {/* 非阻塞小提示（送花等轻量反馈） */}
             {toast && <div className="rh-toast">{toast}</div>}
 
@@ -2583,7 +2598,54 @@ export function ResourceHubApp({ onClose, onNotice }: { onClose: () => void; onN
                 .rh-file-picker { cursor: pointer; }
                 .rh-file-picker .rh-btn { display: block; text-align: center; }
                 textarea.rh-input { resize: vertical; font-family: inherit; }
+                /* 集市样式（CSS）弹窗 */
+                .rh-css-editor { width: min(360px, 96%); max-height: 86%; }
+                .rh-css-editor .rh-dialog-body { align-items: stretch; }
+                .rh-css-input {
+                    height: 240px;
+                    font-size: calc(12px * var(--app-text-scale, 1));
+                    line-height: 1.55;
+                    white-space: pre-wrap;
+                    word-break: break-all;
+                }
+                /* 要压过上面的 textarea.rh-input */
+                textarea.rh-css-input { resize: none; font-family: "SF Mono", Menlo, Monaco, monospace; }
+                .rh-css-tools { display: flex; align-items: center; gap: 6px; }
+                .rh-css-clear { margin-left: auto; }
+                .rh-css-editor .night-side { margin: 0; }
+                .rh-css-editor .night-side-tabs { padding: 0; gap: 4px; border-radius: 0; background: transparent; }
+                .rh-css-editor .night-side-tabs > button:not(.night-side-menu-scrim) {
+                    border: 2px solid;
+                    border-color: #ffffff #404040 #404040 #ffffff;
+                    border-radius: 0;
+                    background: #c0c0c0;
+                    color: #000;
+                    opacity: 1;
+                    padding: 4px 0;
+                    box-shadow: none;
+                    font-weight: 400;
+                }
+                .rh-css-editor .night-side-tabs > button[data-on="true"] {
+                    border-color: #404040 #ffffff #ffffff #404040;
+                    background: #dcdcdc;
+                    color: #000;
+                    font-weight: 700;
+                }
+                .rh-css-editor .night-side-menu {
+                    border-radius: 0;
+                    background: #c0c0c0;
+                    color: #000;
+                    border: 2px solid;
+                    border-color: #ffffff #404040 #404040 #ffffff;
+                    box-shadow: 1px 1px 0 #000;
+                }
+                .rh-css-editor .night-side-tabs .night-side-menu button + button { border-top: 0; }
+                .rh-css-editor .night-side-tabs .night-side-menu button:active { background: #000080; color: #fff; }
+                .rh-css-editor .night-side-hint { opacity: 1; color: #404040; font-size: calc(11px * var(--app-text-scale, 1)); }
+                .rh-css-editor .night-side-copy { color: #000080; }
             `}</style>
+            {/* 用户给集市写的 CSS：放在自带样式后面，同等写法时用户的赢 */}
+            <SessionCustomCSS css={hubCss} scope=".rh-root" nightKey={nightSlotKeys.resourceHub} />
         </div>
     );
 }

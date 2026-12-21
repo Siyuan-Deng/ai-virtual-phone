@@ -18,6 +18,7 @@ import { getStatusRegionConfig, STATUS_REGION_SCHEME_TARGET } from "@/lib/chat-s
 import { loadMascotSettings } from "@/lib/mascot-settings";
 import { loadReadingCustomCss } from "@/lib/reading-custom-css";
 import { loadMixAppCss, MIX_APP_CSS_SCHEME_TARGET } from "@/lib/mixology/app-css";
+import { loadResourceHubCss, RESOURCE_HUB_CSS_SCHEME_TARGET } from "@/lib/resource-hub-css";
 import { readThemeProfile } from "@/lib/theme-storage";
 import { CALENDAR_THEMES } from "@/lib/calendar-storage";
 import { kvGet } from "@/lib/kv-db";
@@ -119,6 +120,7 @@ function buildAppSections(): SlotSection[] {
         { key: nightSlotKeys.reading, label: "阅读 CSS", kind: "css", schemeTarget: "reading", dayValue: () => loadReadingCustomCss() },
         { key: nightSlotKeys.mixology, label: "独家特调 CSS", kind: "css", schemeTarget: MIX_APP_CSS_SCHEME_TARGET, dayValue: () => loadMixAppCss() },
         { key: nightSlotKeys.mascot, label: "小卷聊天 CSS", kind: "css", schemeTarget: "chat_session", dayValue: () => loadMascotSettings().chatCustomCSS || "" },
+        { key: nightSlotKeys.resourceHub, label: "资源集市 CSS", kind: "css", schemeTarget: RESOURCE_HUB_CSS_SCHEME_TARGET, dayValue: () => loadResourceHubCss() },
     ];
     // 装了插件才列：开关在扩展插件页切到这套改，这里只看、清掉
     if (loadChatPlugins().length > 0) {
