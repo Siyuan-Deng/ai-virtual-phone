@@ -513,6 +513,8 @@ export const nightSlotKeys = {
     /** 独家特调整个 App 的界面 CSS（lib/mixology/app-css） */
     mixology: "mixology.css",
     mascot: "mascot.css",
+    /** 资源集市整个 App 的 CSS（components/resource-hub/hub-css-editor） */
+    resourceHub: "resourceHub.css",
     /** 聊天插件开关：这套单独开 / 关过的插件，JSON { 插件 id: 开不开 }，没写的跟随日间（lib/chat-plugin-storage） */
     chatPlugins: "chat.plugins",
     chatSession: (sessionId: string) => `chatSession.css:${sessionId}`,
