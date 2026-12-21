@@ -1365,6 +1365,8 @@ export function formatRichMediaForHistory(msg: ChatMessage, userName: string, ch
             return `[表情包:${d?.label ?? "表情"}]`;
         case "quote":
             return `[引用:${d?.quotePreview ?? ""}]${msg.content}`;
+        case "avatar_change":
+            return "[换头像]";
         case "reaction":
             // {{user}} 自己贴表情的灰字不进上下文（被贴的那条后面已经写了）
             if (msg.role === "user") return "";

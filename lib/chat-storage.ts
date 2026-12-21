@@ -140,6 +140,7 @@ export type ChatMessage = {
         | "red_packet" | "transfer" | "location"
         | "poke" | "sticker" | "quote" | "dice"
         | "reaction" // 角色给 {{user}} 某条消息贴的表情（显示成灰色系统提示）
+        | "avatar_change" // 角色在回复里写 [换头像]，把 {{user}} 最近发的照片换成这个聊天里 TA 的头像（灰色系统提示）
         | "voice_call" | "video_call"
         | "accept_red_packet" | "decline_red_packet" | "accept_transfer" | "decline_transfer"
         | "payment_request" | "accept_payment_request" | "decline_payment_request"
@@ -175,6 +176,11 @@ export type ChatMessage = {
         reactionPreview?: string; // 回应：模型写的原文片段（用来找是哪条）
         reactionTargetId?: string;// 回应：被回应的消息 ID（落库时算好；没有就按原文找）
         reactionBy?: string;      // 回应：谁贴的（显示名）
+        avatarBy?: string;        // 换头像：谁换的（显示名）
+        avatarKey?: string;       // 换头像：换的是 avatarOverrides 里哪个 key（角色 id）
+        avatarRef?: string;       // 换头像：换上的那张（chatmsg:照片消息id，裁好存进图片库后换成图片库 id）
+        avatarPrevRef?: string;   // 换头像：换之前这个聊天里 TA 的头像（没有 = 用档案头像）；删掉这条提示时换回去
+        avatarSourceId?: string;  // 换头像：用的是哪条 {{user}} 发的照片
         contactCardName?: string; // 名片被推荐人名字（渲染时按推荐人同世界实时解析，未建档也可成卡）
         senderName?: string;      // 转账发起人显示名（群聊）
         recipientId?: string;     // 转账收款人角色 ID
@@ -414,6 +420,13 @@ export function getChatMessagePreview(msg: ChatMessage): string {
     const callCancel = msg.content?.match(/\[我取消了((?:群?(?:语音|视频))通话)\]/);
     if (callCancel) return `你取消了${callCancel[1]}`;
 
+    if (msg.mediaType === "avatar_change") {
+        const sess = _sessionsCache.find(s => s.id === msg.sessionId);
+        const who = msg.mediaData?.avatarBy || msg.senderName || (!sess?.isGroup
+            ? loadCharacters().find(c => c.id === sess?.contactId)?.name
+            : undefined) || "对方";
+        return `${who}更换了头像`;
+    }
     if (msg.mediaType === "reaction" && msg.mediaData?.reactionEmoji) {
         if (isUserReactionNotice(msg)) return `你回应了${msg.mediaData.recipientName || "对方"}的消息：${msg.mediaData.reactionEmoji}`;
         const sess = _sessionsCache.find(s => s.id === msg.sessionId);
@@ -1263,6 +1276,7 @@ export function pushChatMessage(msg: Omit<ChatMessage, "id" | "createdAt" | "sta
         status: msg.status || "sent"
     };
     stampGroupUserIdentity(newMsg);
+    newMsg = withMaterializedAvatarRefs(newMsg);
 
     // 聊天插件织入点：消息落库前同步改写（全部消息路径都会经过这里）
     const pluginResult = runChatPluginTransformSync("message.beforePersist", { message: newMsg });
@@ -1359,6 +1373,7 @@ function messageToEditableRawPart(message: ChatMessage): string {
         const target = message.mediaData?.pokeTarget?.trim();
         if (sender && target) return `[${sender}拍了拍${target}]`;
     }
+    if (message.mediaType === "avatar_change") return "[换头像]";
     if (message.mediaType === "reaction") {
         const emoji = message.mediaData?.reactionEmoji?.trim();
         return emoji ? `[回应:${emoji}:${message.mediaData?.reactionPreview?.trim() || ""}]` : "";
@@ -1409,7 +1424,7 @@ export function editableRawForResponseBatch(sessionId: string, responseBatchId: 
         && message.role === "assistant"
     );
     const missingMedia = batch.some(message => {
-        if (!message.mediaType || message.mediaType === "image" || message.mediaType === "poke" || message.mediaType === "reaction") return false;
+        if (!message.mediaType || message.mediaType === "image" || message.mediaType === "poke" || message.mediaType === "reaction" || message.mediaType === "avatar_change") return false;
         // 日历通知本来就不在 AI 原文里，不算「丢了」
         if (isCalendarChangeNotice(message)) return false;
         if (message.mediaType === "tool_notice" || message.mediaType === "tool_result" || message.mediaType === "tool_call") return false;
@@ -1423,7 +1438,7 @@ export function editableRawForResponseBatch(sessionId: string, responseBatchId: 
 }
 
 function normalizeParsedRawPartForCompare(part: ReturnType<typeof parseAIResponse>["parts"][number]): string {
-    if (part.mediaType === "reaction") return "";
+    if (part.mediaType === "reaction" || part.mediaType === "avatar_change") return "";
     if (part.mediaType === "poke") {
         const sender = part.mediaData?.pokeSender?.trim();
         const target = part.mediaData?.pokeTarget?.trim();
@@ -1442,6 +1457,7 @@ function rawTextStillContainsDeletedPart(rawText: string, deleted: ChatMessage):
         return parseAIResponse(rawText, []).parts.some(part => {
             if (deleted.mediaType === "poke" && part.mediaType === "poke") return true;
             if (deleted.mediaType === "reaction" && part.mediaType === "reaction") return true;
+            if (deleted.mediaType === "avatar_change" && part.mediaType === "avatar_change") return true;
             const normalized = normalizeParsedRawPartForCompare(part);
             if (!normalized) return false;
             return normalized === deletedText
@@ -1549,7 +1565,7 @@ export const CALL_SYSTEM_TEXT_RE = /\[我(?:向.+)?(?:发起了|挂断了|拒绝
 /** 拍一拍/群管理通知/通话留痕渲染成灰色系统小字，没有 💭 面板入口——
  *  状态栏/内心独白/状态值挂上去会被显示层吞掉，挂载时必须跳过它们 */
 export function canCarryFoldedPanel(part: { content?: string; mediaType?: ChatMessage["mediaType"] }): boolean {
-    if (part.mediaType === "poke" || part.mediaType === "group_admin_notice" || part.mediaType === "reaction") return false;
+    if (part.mediaType === "poke" || part.mediaType === "group_admin_notice" || part.mediaType === "reaction" || part.mediaType === "avatar_change") return false;
     return !CALL_SYSTEM_TEXT_RE.test(part.content || "");
 }
 
@@ -1637,6 +1653,173 @@ function dropUserReactionsOfDeletedNotices(deletedMessages: readonly ChatMessage
     if (changed.length > 0) dbPutMessages(changed);
 }
 
+// ── 角色自己换头像 ──
+// 角色在回复里写 [换头像]：把 {{user}} 最近发的那张照片记成这个聊天里 TA 的头像（和点头像换的是同一处 avatarOverrides）。
+// 先记成「chatmsg:照片消息id」，聊天窗显示时裁成方形存进图片库，再换成图片库 id（见 use-chat-avatar-overrides）。
+// 那条灰字提示记着换之前是哪张：删掉提示（包括重说这一轮）时，头像还是这张就换回去。
+
+export const CHAT_AVATAR_OVERRIDES_CHANGED_EVENT = "chat-avatar-overrides-changed";
+export const CHAT_MESSAGE_AVATAR_PREFIX = "chatmsg:";
+/** 往回找 {{user}} 发的照片最多看这么多条，太久以前的不算 */
+const AVATAR_PHOTO_LOOKBACK = 40;
+/** 「chatmsg:照片id」→ 裁好存进图片库的 id。单聊的提示要等前面的气泡一条条显示完才落库，
+ *  常常比照片裁好还晚：落库时按这张表换掉，删提示时才对得上现在的头像 */
+const materializedAvatarRefs = new Map<string, string>();
+
+function withMaterializedAvatarRefs(message: ChatMessage): ChatMessage {
+    if (message.mediaType !== "avatar_change" || !message.mediaData) return message;
+    const ref = materializedAvatarRefs.get(message.mediaData.avatarRef || "");
+    const prev = materializedAvatarRefs.get(message.mediaData.avatarPrevRef || "");
+    if (!ref && !prev) return message;
+    return {
+        ...message,
+        mediaData: { ...message.mediaData, ...(ref ? { avatarRef: ref } : {}), ...(prev ? { avatarPrevRef: prev } : {}) },
+    };
+}
+
+export function findChatMessageById(messageId: string): ChatMessage | undefined {
+    return _messagesCache.find(message => message.id === messageId);
+}
+
+function findLatestUserPhoto(sessionId: string, before?: ChatMessage): ChatMessage | null {
+    // 编辑回复时这一批已经先从缓存里拿掉了，所以按先后比，不按下标找
+    const list = before
+        ? getSortedSessionMessages(sessionId).filter(message => compareChatMessages(message, before) < 0)
+        : getSortedSessionMessages(sessionId);
+    for (let i = list.length - 1, seen = 0; i >= 0 && seen < AVATAR_PHOTO_LOOKBACK; i--, seen++) {
+        const message = list[i];
+        if (message.role === "user" && message.mediaType === "image" && message.mediaUrl && !message.isRetracted) return message;
+    }
+    return null;
+}
+
+function setSessionAvatarOverride(sessionId: string, key: string, ref: string | undefined): void {
+    const sessions = loadChatSessions();
+    const index = sessions.findIndex(item => item.id === sessionId);
+    if (index === -1) return;
+    const next = { ...(sessions[index].avatarOverrides || {}) };
+    if (ref) next[key] = ref;
+    else delete next[key];
+    const avatarOverrides = Object.keys(next).length > 0 ? next : undefined;
+    sessions[index] = { ...sessions[index], avatarOverrides };
+    saveChatSessions(sessions);
+    if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent(CHAT_AVATAR_OVERRIDES_CHANGED_EVENT, { detail: { sessionId, avatarOverrides } }));
+    }
+}
+
+/** 角色写了 [换头像]：换上 {{user}} 最近发的照片，返回那条灰字提示；最近没发过照片就什么都不做、返回 null。
+ *  before：只找这条消息之前的照片（编辑回复时用这一批的第一条） */
+export function applyCharacterAvatarChange(
+    sessionId: string,
+    characterId: string,
+    actorName: string,
+    options?: { before?: ChatMessage },
+): { content: string; mediaType: "avatar_change"; mediaData: NonNullable<ChatMessage["mediaData"]> } | null {
+    if (!sessionId || !characterId) return null;
+    const photo = findLatestUserPhoto(sessionId, options?.before);
+    if (!photo) return null;
+    const session = loadChatSessions().find(item => item.id === sessionId);
+    if (!session) return null;
+    const prev = session.avatarOverrides?.[characterId];
+    // 这张照片这次打开 app 里已经裁好存过：直接用存好的那张，提示和头像记的才一致
+    const photoRef = `${CHAT_MESSAGE_AVATAR_PREFIX}${photo.id}`;
+    const ref = materializedAvatarRefs.get(photoRef) || photoRef;
+    if (prev !== ref) setSessionAvatarOverride(sessionId, characterId, ref);
+    const name = actorName || "对方";
+    return {
+        content: `${name}更换了头像`,
+        mediaType: "avatar_change",
+        mediaData: {
+            avatarBy: name,
+            avatarKey: characterId,
+            avatarRef: ref,
+            ...(prev ? { avatarPrevRef: prev } : {}),
+            avatarSourceId: photo.id,
+        },
+    };
+}
+
+/** 换头像的提示被删了：从新到旧，头像还是那次换上的就换回之前那张（之后又手动换过的不动） */
+function revertAvatarChangeNotices(deletedMessages: readonly ChatMessage[]): void {
+    const notices = deletedMessages
+        .filter(message => message.mediaType === "avatar_change" && message.mediaData?.avatarRef && message.mediaData?.avatarKey)
+        .sort(compareChatMessages)
+        .reverse();
+    for (const raw of notices) {
+        const notice = withMaterializedAvatarRefs(raw);
+        const key = notice.mediaData!.avatarKey!;
+        const current = loadChatSessions().find(item => item.id === notice.sessionId)?.avatarOverrides?.[key];
+        if (current !== notice.mediaData!.avatarRef) continue;
+        setSessionAvatarOverride(notice.sessionId, key, notice.mediaData!.avatarPrevRef);
+    }
+}
+
+/** 编辑回复重建时：新内容里还有 [换头像] 就沿用原来那次（不重新挑照片），原来没有的现换；原来有、编辑后没了的换回去 */
+function carryAvatarChangeNotices<T extends { mediaType?: ChatMessage["mediaType"]; mediaData?: ChatMessage["mediaData"]; senderCharacterId?: string }>(
+    sessionId: string,
+    oldMessages: readonly ChatMessage[],
+    parts: readonly T[],
+    defaultKey: string | undefined,
+    before: ChatMessage,
+): T[] {
+    const old = oldMessages.filter(message => message.mediaType === "avatar_change" && message.mediaData?.avatarRef).map(withMaterializedAvatarRefs);
+    const used = new Set<string>();
+    const next = parts.map(part => {
+        if (part.mediaType !== "avatar_change") return part;
+        const key = part.senderCharacterId || defaultKey;
+        const match = old.find(message => !used.has(message.id) && (!key || message.mediaData?.avatarKey === key));
+        if (match) {
+            used.add(match.id);
+            return { ...part, mediaData: { ...match.mediaData, ...part.mediaData, avatarRef: match.mediaData?.avatarRef, avatarPrevRef: match.mediaData?.avatarPrevRef, avatarKey: match.mediaData?.avatarKey, avatarSourceId: match.mediaData?.avatarSourceId } };
+        }
+        if (!key) return part;
+        const applied = applyCharacterAvatarChange(sessionId, key, part.mediaData?.avatarBy || "", { before });
+        return applied ? { ...part, mediaData: { ...part.mediaData, ...applied.mediaData } } : part;
+    });
+    revertAvatarChangeNotices(old.filter(message => !used.has(message.id)));
+    return next;
+}
+
+/** 照片裁好存进图片库以后：会话里的头像、灰字提示里记的「chatmsg:…」都换成图片库 id（照片消息删了头像也还在） */
+export function replaceAvatarOverrideRef(oldRef: string, newRef: string): void {
+    if (!oldRef || !newRef || oldRef === newRef) return;
+    materializedAvatarRefs.set(oldRef, newRef);
+    const sessions = loadChatSessions();
+    const changedSessions: ChatSession[] = [];
+    const nextSessions = sessions.map(session => {
+        const overrides = session.avatarOverrides;
+        if (!overrides || !Object.values(overrides).includes(oldRef)) return session;
+        const avatarOverrides = Object.fromEntries(Object.entries(overrides).map(([key, ref]) => [key, ref === oldRef ? newRef : ref]));
+        const next = { ...session, avatarOverrides };
+        changedSessions.push(next);
+        return next;
+    });
+    if (changedSessions.length > 0) saveChatSessions(nextSessions);
+    const changedMessages: ChatMessage[] = [];
+    _messagesCache = _messagesCache.map(message => {
+        if (message.mediaType !== "avatar_change" || !message.mediaData) return message;
+        const { avatarRef, avatarPrevRef } = message.mediaData;
+        if (avatarRef !== oldRef && avatarPrevRef !== oldRef) return message;
+        const next = {
+            ...message,
+            mediaData: {
+                ...message.mediaData,
+                ...(avatarRef === oldRef ? { avatarRef: newRef } : {}),
+                ...(avatarPrevRef === oldRef ? { avatarPrevRef: newRef } : {}),
+            },
+        };
+        changedMessages.push(next);
+        return next;
+    });
+    if (changedMessages.length > 0) dbPutMessages(changedMessages);
+    if (typeof window !== "undefined") {
+        for (const session of changedSessions) {
+            window.dispatchEvent(new CustomEvent(CHAT_AVATAR_OVERRIDES_CHANGED_EVENT, { detail: { sessionId: session.id, avatarOverrides: session.avatarOverrides } }));
+        }
+    }
+}
+
 export function deleteChatMessage(messageId: string) {
     const targetMsg = _messagesCache.find(m => m.id === messageId);
     if (!targetMsg) return;
@@ -1648,6 +1831,7 @@ export function deleteChatMessage(messageId: string) {
     carryFoldedPanelToRemainingBatch(deletedMessages);
     syncDeletedResponseBatchMetadata(deletedMessages);
     dropUserReactionsOfDeletedNotices(deletedMessages);
+    revertAvatarChangeNotices(deletedMessages);
     dbDeleteMessagesByIds([...deletedIds]);
 
     // Recalculate the last message for the session to update the preview
@@ -1685,6 +1869,7 @@ export function deleteChatMessagesFrom(messageId: string) {
     _messagesCache = _messagesCache.filter(m => !deletedIdSet.has(m.id));
     syncDeletedResponseBatchMetadata(deletedMessages);
     dropUserReactionsOfDeletedNotices(deletedMessages);
+    revertAvatarChangeNotices(deletedMessages);
     dbDeleteMessagesByIds(deletedIds);
 
     const lastMsg = getLastVisibleSessionMessage(sessionId);
@@ -1721,6 +1906,7 @@ export function deleteChatMessagesByIds(sessionId: string, messageIds: string[])
     carryFoldedPanelToRemainingBatch(deletedMessages);
     syncDeletedResponseBatchMetadata(deletedMessages);
     dropUserReactionsOfDeletedNotices(deletedMessages);
+    revertAvatarChangeNotices(deletedMessages);
     dbDeleteMessagesByIds(deletedIds);
     reindexSessionMessageOrders(sessionId);
 
@@ -2266,8 +2452,15 @@ export function replaceResponseBatchWithParts(
     _messagesCache = _messagesCache.filter(m => !batchIds.has(m.id));
     dbDeleteMessagesByIds(deletedIds);
 
+    const carriedParts = carryAvatarChangeNotices(
+        sessionId,
+        batchMessages,
+        parts,
+        firstMessage.senderCharacterId || loadChatSessions().find(item => item.id === sessionId)?.contactId,
+        firstMessage,
+    );
     const baseTime = new Date(firstMessage.createdAt).getTime();
-    const visibleMessages: ChatMessage[] = parts.map((part, index) => ({
+    const visibleMessages: ChatMessage[] = carriedParts.map((part, index) => ({
         id: createMessageId(),
         sessionId,
         role: firstMessage.role,
@@ -2401,8 +2594,9 @@ export function replaceGroupResponseRound(
     _messagesCache = _messagesCache.filter(m => !deletedIds.includes(m.id));
     dbDeleteMessagesByIds(deletedIds);
 
+    const carriedMessages = carryAvatarChangeNotices(sessionId, roundMessages, messages, undefined, firstMessage);
     const baseTime = new Date(firstMessage.createdAt).getTime();
-    const newMessages: ChatMessage[] = messages.map((msg, index) => ({
+    const newMessages: ChatMessage[] = carriedMessages.map((msg, index) => ({
         id: createMessageId(),
         sessionId,
         role: firstMessage.role,
