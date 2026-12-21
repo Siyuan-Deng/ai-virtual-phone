@@ -135,11 +135,15 @@ import {
   UNREMOVABLE_DESKTOP_ICON_IDS,
   loadHiddenDesktopIcons,
   writeHiddenDesktopIcons,
+  loadDesktopLiquidGlass,
+  writeDesktopLiquidGlass,
   type DesktopFolderMap,
   type DesktopIconLayout,
   type DesktopPageKey,
 } from "@/lib/desktop-layout-storage";
 import { WidgetRenderer } from "@/components/widgets/widget-renderer";
+import { Toggle } from "@/components/ui/form";
+import { installDesktopGlass } from "@/lib/desktop-liquid-glass";
 import type { DIYWidgetTemplate } from "@/lib/widget-types";
 import { DebugPromptPanel } from "@/components/debug-prompt-panel";
 import { QuickActionFloat } from "@/components/quick-action-float";
@@ -1094,6 +1098,11 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   const [mergeTargetId, setMergeTargetId] = useState<string | null>(null);
   const [desktopReady, setDesktopReady] = useState(false);
   const [glassPaintPass, setGlassPaintPass] = useState(0);
+  // 液态玻璃单独打开的：icon:<id> / widget:<id> / dock
+  const [liquidGlass, setLiquidGlass] = useState<Set<string>>(() => new Set());
+  // 编辑态里点一下图标 / 组件 / Dock 弹出的小菜单（贴着它，left/top 是 .phone-shell 里的坐标）
+  const [glassMenu, setGlassMenu] = useState<{ key: string; label: string; left: number; top: number; arrowX: number; below: boolean } | null>(null);
+  const [glassUnavailable, setGlassUnavailable] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [activeApp, setActiveApp] = useState<DesktopIconId | null>(null);
   const [customApps, setCustomApps] = useState<InstalledCustomApp[]>([]);
@@ -1432,6 +1441,10 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     mergeTargetPage: DesktopPageKey | null;
   } | null>(null);
   const editTapRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  // 编辑态里按下图标/组件的那根手指：松开时没拖起来就算「点一下」（长按进编辑态那一下不算）
+  const itemTapRef = useRef<number | null>(null);
+  // 编辑态里按在 Dock 空白处
+  const dockTapRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   // Refs to latest state for use in stable callbacks
   const currentPageIndexRef = useRef(currentPageIndex);
   currentPageIndexRef.current = currentPageIndex;
@@ -1573,6 +1586,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
       setSavedTheme(stored);
       setDraftTheme(stored);
       setCustomApps(loadInstalledCustomApps());
+      setLiquidGlass(loadDesktopLiquidGlass());
 
       // Reload widgets + layout after hydration
       const hydratedWidgets = loadWidgets();
@@ -2290,6 +2304,18 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     };
   }, [desktopReady, iconEffect, widgetEffect, wallpaperDataUrl, dockSkinUrl]);
 
+  // 液态玻璃：有任何一个打开了才装（WebGL 画布全桌面共用一块）
+  const hasLiquidGlass = liquidGlass.size > 0;
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!hasLiquidGlass || !shell) return;
+    const glass = installDesktopGlass(shell, { onStatus: ok => setGlassUnavailable(!ok) });
+    return () => {
+      glass.destroy();
+      setGlassUnavailable(false);
+    };
+  }, [hasLiquidGlass]);
+
 
 
   // Enforce layout rules when icon layout changes (keeps old bad data from breaking grid).
@@ -2478,6 +2504,44 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   };
 
   /** 编辑态图标右上角的 ×（设置没有）。放在按钮里但不触发拖拽 */
+  /** 编辑态小菜单：贴着 anchor 弹出，上面放得下（避开顶上的「添加/装扮/完成」）就放上面 */
+  function openGlassMenu(key: string, label: string, anchor: HTMLElement, pointX?: number) {
+    const shell = shellRef.current;
+    if (!shell) return;
+    const sr = shell.getBoundingClientRect();
+    const k = sr.width / (shell.offsetWidth || sr.width) || 1;
+    const r = anchor.getBoundingClientRect();
+    const menuW = 212;
+    const cx = ((pointX ?? r.left + r.width / 2) - sr.left) / k;
+    const top = (r.top - sr.top) / k;
+    const bottom = (r.bottom - sr.top) / k;
+    const left = Math.max(12, Math.min(shell.clientWidth - 12 - menuW, cx - menuW / 2));
+    const below = top < 200;
+    setGlassMenu({ key, label, left, top: below ? bottom + 10 : top - 10, arrowX: Math.max(18, Math.min(menuW - 18, cx - left)), below });
+  }
+
+  function openGlassMenuForItem(itemType: "icon" | "widget", itemId: string, element: HTMLElement) {
+    if (itemType === "widget") {
+      const widget = widgetsRef.current.find(w => w.id === itemId);
+      const label = widget
+        ? WIDGET_CATALOG.find(entry => entry.type === widget.type)?.name || loadDIYTemplates().find(t => t.id === widget.type)?.name || "组件"
+        : "组件";
+      openGlassMenu(`widget:${itemId}`, label, element);
+      return;
+    }
+    const folder = foldersRef.current[itemId];
+    const label = folder ? folder.name : getDesktopIconMeta(itemId as DesktopIconId)?.label ?? "";
+    openGlassMenu(`icon:${itemId}`, label, element.querySelector<HTMLElement>(".icon-glyph-box") ?? element);
+  }
+
+  function setLiquidGlassFor(key: string, on: boolean) {
+    const next = new Set(liquidGlass);
+    if (on) next.add(key);
+    else next.delete(key);
+    setLiquidGlass(next);
+    writeDesktopLiquidGlass(next);
+  }
+
   const renderRemoveIconButton = (iconId: DesktopIconId, label: string) => {
     if (UNREMOVABLE_DESKTOP_ICON_IDS.has(iconId)) return null;
     return (
@@ -2910,6 +2974,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
 
   function exitEditMode() {
     setEditMode(false);
+    setGlassMenu(null);
     setShowDesktopCustomizer(false);
     setShowWidgetPicker(false);
     setShowWidgetPicker(false);
@@ -3737,6 +3802,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
       // Start drag immediately in edit mode
       e.stopPropagation();
       e.preventDefault();
+      itemTapRef.current = e.pointerId;
       startDragPending(e.pointerId, e.clientX, e.clientY, itemType, itemId, page, el);
       return;
     }
@@ -4159,10 +4225,27 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
     // Pointer is up → never keep the transition suppressed, whatever branch we take.
     swipeLayerRef.current?.classList.remove("phone-swipe-dragging");
 
+    // ── 编辑态：点 Dock 空白处 → Dock 的小菜单 ──
+    const dockTap = dockTapRef.current;
+    if (dockTap && dockTap.pointerId === e.pointerId) {
+      dockTapRef.current = null;
+      const dockEl = dockElRef.current;
+      if (e.type === "pointerup" && dockEl && Math.hypot(e.clientX - dockTap.x, e.clientY - dockTap.y) < 10) {
+        openGlassMenu("dock", "Dock", dockEl, e.clientX);
+        return;
+      }
+    }
+
     // ── Edit mode drag end ──
     const drag = editDragRef.current;
     if (drag && drag.pointerId === e.pointerId) {
+      // 编辑态里点一下（没拖起来）：在它旁边弹出小菜单
+      const tapped = itemTapRef.current === e.pointerId && e.type === "pointerup" && drag.pending && !drag.active
+        ? { itemType: drag.itemType, itemId: drag.itemId, element: drag.element }
+        : null;
+      itemTapRef.current = null;
       commitDrop();
+      if (tapped) openGlassMenuForItem(tapped.itemType, tapped.itemId, tapped.element);
       return;
     }
 
@@ -4870,9 +4953,16 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                                 <div
                                   key={widget.id}
                                   className={wDragging ? "widget-drag-wrap dragging" : "widget-drag-wrap"}
+                                  data-menu-open={editMode && glassMenu?.key === `widget:${widget.id}` ? "" : undefined}
                                   onPointerDownCapture={(e) => handleItemPointerDown(e, "widget", widget.id, pageKey)}
+                                  // 编辑态里点组件是弹小菜单，不触发组件自己的点击（换照片、改文字之类）
+                                  onClickCapture={editMode ? (e) => {
+                                    if ((e.target as Element).closest(".widget-delete-btn")) return;
+                                    e.stopPropagation();
+                                    e.preventDefault();
+                                  } : undefined}
                                 >
-                                  <WidgetRenderer widget={widget} onConfigChange={handleWidgetConfigChange} />
+                                  <WidgetRenderer widget={widget} onConfigChange={handleWidgetConfigChange} liquidGlass={liquidGlass.has(`widget:${widget.id}`)} />
                                   {editMode && !wDragging && (
                                     <button
                                       type="button"
@@ -4943,10 +5033,11 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                                     data-flip-id={`icon:${iconId}`}
                                     className={itemClass}
                                     style={{ gridRow: pos.row, gridColumn: pos.col }}
+                                    data-menu-open={editMode && glassMenu?.key === `icon:${iconId}` ? "" : undefined}
                                     onClick={() => { if (!editMode) { setFolderPageIndex(0); setOpenFolderId(iconId); } }}
                                     onPointerDown={(e) => handleItemPointerDown(e, "icon", iconId, pageKey)}
                                   >
-                                    <span className="icon-glyph-box folder-glyph-box" aria-hidden>
+                                    <span className="icon-glyph-box folder-glyph-box" data-lg={liquidGlass.has(`icon:${iconId}`) ? "" : undefined} aria-hidden>
                                       <span className="folder-mini-grid">
                                         {folder.icons.slice(0, 4).map(memberId => renderFolderMini(memberId))}
                                       </span>
@@ -4978,12 +5069,14 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                                   data-flip-id={`icon:${iconId}`}
                                   className={itemClass}
                                   style={{ gridRow: pos.row, gridColumn: pos.col }}
+                                  data-menu-open={editMode && glassMenu?.key === `icon:${iconId}` ? "" : undefined}
                                   onClick={() => { if (!editMode) openApp(iconId); }}
                                   onPointerDown={(e) => handleItemPointerDown(e, "icon", iconId, pageKey)}
                                 >
                                   <span
                                     className={hasImageIcon ? "icon-glyph-box icon-glyph-box-skin" : "icon-glyph-box"}
                                     style={hasImageIcon ? undefined : { "--icon-tone": icon.tone } as React.CSSProperties}
+                                    data-lg={liquidGlass.has(`icon:${iconId}`) ? "" : undefined}
                                     aria-hidden
                                   >
                                     {iconImageUrl ? (
@@ -5091,7 +5184,12 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                   ref={dockElRef}
                   className={editMode ? "dock edit-mode" : "dock"}
                   {...(dockSkinUrl ? { "data-skinned": "" } : {})}
+                  data-lg={liquidGlass.has("dock") ? "" : undefined}
                   style={{ "--dock-count": Math.max(1, dock.length) } as CSSProperties}
+                  onPointerDown={(e) => {
+                    if (!editMode || (e.target as Element).closest(".dock-item")) return;
+                    dockTapRef.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
+                  }}
                   onPointerMove={handleSwipeMove}
                   onPointerUp={handleSwipeEnd}
                   onPointerCancel={handleSwipeEnd}
@@ -5118,6 +5216,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                         type="button"
                         data-flip-id={`icon:${iconId}`}
                         className={isDragging ? "dock-item dragging" : "dock-item"}
+                        data-menu-open={editMode && glassMenu?.key === `icon:${iconId}` ? "" : undefined}
                         onClick={() => { if (!editMode) openApp(iconId); }}
                         onPointerDown={(e) => handleItemPointerDown(e, "icon", iconId, DOCK_PAGE_KEY)}
                       >
@@ -5128,6 +5227,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                               : "icon-glyph-box dock-glyph-box"
                           }
                           style={hasImageIcon ? undefined : { "--icon-tone": icon.tone } as React.CSSProperties}
+                          data-lg={liquidGlass.has(`icon:${iconId}`) ? "" : undefined}
                           aria-hidden
                         >
                           {iconImageUrl ? (
@@ -5156,6 +5256,35 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                     );
                   })}
                 </footer>
+              ) : null}
+              {editMode && glassMenu && !activeApp ? (
+                <>
+                  {/* 点菜单外面只收起菜单，不退出编辑态、不点到别的 */}
+                  <div
+                    className="desktop-glass-menu-backdrop"
+                    onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); setGlassMenu(null); }}
+                  />
+                  <div
+                    className={glassMenu.below ? "desktop-glass-menu below" : "desktop-glass-menu"}
+                    role="dialog"
+                    aria-label={glassMenu.label || "设置"}
+                    style={{ left: glassMenu.left, top: glassMenu.top, "--arrow-x": `${glassMenu.arrowX}px` } as CSSProperties}
+                    onPointerDown={(e) => e.stopPropagation()}
+                  >
+                    {glassMenu.label ? <div className="desktop-glass-menu-title">{glassMenu.label}</div> : null}
+                    <div className="desktop-glass-menu-row">
+                      <span>液态玻璃</span>
+                      <Toggle
+                        checked={liquidGlass.has(glassMenu.key)}
+                        onChange={on => setLiquidGlassFor(glassMenu.key, on)}
+                        ariaLabel="液态玻璃"
+                      />
+                    </div>
+                    {glassUnavailable && liquidGlass.has(glassMenu.key) ? (
+                      <div className="desktop-glass-menu-note">壁纸读不到，暂时画不出玻璃</div>
+                    ) : null}
+                  </div>
+                </>
               ) : null}
               <DebugPromptPanel />
               <QuickActionFloat />

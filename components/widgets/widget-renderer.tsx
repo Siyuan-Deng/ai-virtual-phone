@@ -20,9 +20,11 @@ type WidgetRendererProps = {
   /** If true, renders a compact version for the manager preview */
   preview?: boolean;
   onConfigChange?: (widgetId: string, config: Record<string, unknown>) => void;
+  /** 桌面编辑态里单独打开的液态玻璃（lib/desktop-liquid-glass.ts 按 data-lg 找） */
+  liquidGlass?: boolean;
 };
 
-export function WidgetRenderer({ widget, preview, onConfigChange }: WidgetRendererProps) {
+export function WidgetRenderer({ widget, preview, onConfigChange, liquidGlass }: WidgetRendererProps) {
   const [rows, cols] = WIDGET_SIZE_CELLS[widget.size];
   const sizeClass = `widget-${widget.size}`;
   const isKawaii = ["kawaiiCat", "kawaiiBubble", "kawaiiWeather", "kawaiiDate", "kawaiiBattery", "kawaiiMusicIcon"].includes(widget.type);
@@ -49,6 +51,7 @@ export function WidgetRenderer({ widget, preview, onConfigChange }: WidgetRender
       <div
         className={`widget-glass ${sizeClass}${preview ? " widget-preview-mode" : ""}${isKawaii ? " widget-kawaii" : ""}${isFullBleed ? " widget-full-bleed" : ""}${isFreestyle ? " widget-freestyle" : ""}`}
         data-widget-type={widget.type}
+        data-lg={liquidGlass && !preview ? "" : undefined}
       >
         <WidgetContent
           widget={widget}
@@ -1267,7 +1270,8 @@ function LargeTimeWidget() {
       <div className="wg-lt-date">
         {month}月{day}日 {weekday}
       </div>
-      <div className="wg-lt-time">
+      {/* 开了液态玻璃时，数字本身做成玻璃 */}
+      <div className="wg-lt-time" data-lg-shape="text">
         {h}:{m}
       </div>
     </div>
@@ -2039,7 +2043,7 @@ function MoodPillWidget({ config, widgetId, onConfigChange, preview }: any) {
   return (
     <>
       <div className="wg-mood-pill">
-        <div className="wg-mood-bubble" onClick={handlePillClick}>
+        <div className="wg-mood-bubble" data-lg-shape="box" onClick={handlePillClick}>
           <span>{text}</span>
         </div>
       </div>
