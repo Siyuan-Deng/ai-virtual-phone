@@ -1,7 +1,7 @@
 "use client";
 
 import { Component, useState, useEffect, useCallback, type CSSProperties, type ReactNode } from "react";
-import { Trash2, Zap, Clock, Users, Archive, AlertCircle, Search, Brain, FileText, MoreHorizontal, Plus, Edit3, X, Check, ChevronRight, Filter, SlidersHorizontal, type LucideIcon } from "lucide-react";
+import { Trash2, Zap, Clock, Users, Archive, AlertCircle, Search, Brain, FileText, MoreHorizontal, Plus, Edit3, X, Check, ChevronRight, Filter, SlidersHorizontal, ArrowUpDown, type LucideIcon } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/modal";
 import { MemoryTimeline } from "./memory-timeline";
 import { Toggle } from "@/components/ui/form";
@@ -33,6 +33,7 @@ import { runCoreMemoryPipeline } from "@/lib/core-memory-builder";
 import { resolveAuxiliaryApiConfig, resolveUserIdentity } from "@/lib/settings-storage";
 import { generateEmbedding, resolveEmbeddingModel } from "@/lib/memory-embedding";
 import { BINDING_ACCENTS } from "@/lib/ui-accent-colors";
+import { kvGet, kvSet } from "@/lib/kv-db";
 
 type MemoryView = "list" | "detail" | "settings";
 type MemoryTab = "short" | "shared" | "core" | "long";
@@ -59,6 +60,28 @@ class MemoryDetailBoundary extends Component<{ children?: ReactNode }, { failed:
         }
         return this.props.children;
     }
+}
+
+/** 长期 / 核心记忆的排序：最早在前是原来的样子；选了哪个记下来，两页共用一个 */
+type MemorySortMode = "oldest" | "newest" | "updated";
+const MEMORY_SORT_KEY = "memory-bank-sort-v1";
+const MEMORY_SORT_OPTIONS: Array<{ value: MemorySortMode; label: string }> = [
+    { value: "oldest", label: "最早在前" },
+    { value: "newest", label: "最新在前" },
+    { value: "updated", label: "最近修改在前" },
+];
+
+function loadMemorySortMode(): MemorySortMode {
+    if (typeof window === "undefined") return "oldest";
+    const saved = kvGet(MEMORY_SORT_KEY);
+    return saved === "newest" || saved === "updated" ? saved : "oldest";
+}
+
+function sortMemoryEntries(entries: MemoryEntry[], mode: MemorySortMode): MemoryEntry[] {
+    const sorted = [...entries];
+    if (mode === "oldest") return sorted.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    if (mode === "newest") return sorted.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return sorted.sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt));
 }
 
 type SummarizeRange = "auto" | "all" | number;
@@ -335,6 +358,8 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
     const [confirmClearAll, setConfirmClearAll] = useState(false);
     const [pickedCharId, setPickedCharId] = useState<string | null>(null);
     const [entryMenuId, setEntryMenuId] = useState<string | null>(null);
+    const [sortMode, setSortMode] = useState<MemorySortMode>(loadMemorySortMode);
+    const [sortMenuOpen, setSortMenuOpen] = useState(false);
     const [memoryEditor, setMemoryEditor] = useState<MemoryEditorState | null>(null);
     const [savingMemory, setSavingMemory] = useState(false);
     const [summarizeRangeOpen, setSummarizeRangeOpen] = useState(false);
@@ -736,7 +761,47 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                             <Trash2 size={15} strokeWidth={1.8} />
                             <span>清除{label}</span>
                         </button>
+                        {/* 排序：只放图标，点开小菜单。也带上 mem-entry-add-btn，美化给工具条按钮写的样式
+                            （比如把它们变成文字链接）直接套到这颗上；原生下由 mem-entry-sort-btn 改回白底圆钮 */}
+                        <div className="mem-entry-menu-wrap mem-sort-wrap">
+                            <button
+                                className="mem-entry-add-btn mem-entry-sort-btn"
+                                aria-label={`排序：${MEMORY_SORT_OPTIONS.find(option => option.value === sortMode)?.label}`}
+                                aria-haspopup="menu"
+                                aria-expanded={sortMenuOpen}
+                                onClick={() => setSortMenuOpen(open => !open)}
+                            >
+                                <ArrowUpDown size={16} strokeWidth={1.8} />
+                            </button>
+                            {sortMenuOpen && (
+                                <div className="mem-sort-menu" role="menu">
+                                    {MEMORY_SORT_OPTIONS.map(option => (
+                                        <button
+                                            key={option.value}
+                                            type="button"
+                                            role="menuitemradio"
+                                            aria-checked={option.value === sortMode}
+                                            onClick={() => {
+                                                setSortMode(option.value);
+                                                kvSet(MEMORY_SORT_KEY, option.value);
+                                                setSortMenuOpen(false);
+                                            }}
+                                        >
+                                            <span className="mem-sort-check">{option.value === sortMode ? <Check size={13} strokeWidth={2.2} /> : null}</span>
+                                            <span>{option.label}</span>
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
                     </div>
+                )}
+                {sortMenuOpen && (
+                    <button
+                        className="mem-entry-menu-backdrop"
+                        aria-label="收起排序"
+                        onClick={() => setSortMenuOpen(false)}
+                    />
                 )}
                 {entryMenuId && (
                     <button
@@ -754,7 +819,7 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                         </button>
                     </div>
                 ) : (
-                    entries.map(entry => (
+                    sortMemoryEntries(entries, sortMode).map(entry => (
                         <div
                             key={entry.id}
                             className={`g-card memory-report-card${entryMenuId === entry.id ? " is-menu-open" : ""}`}
@@ -874,6 +939,7 @@ export function MemoryBankPage({ view, selectedCharId, onSelectChar, onNotice }:
                             onClick={() => {
                                 setActiveTab(tab.key);
                                 setEntryMenuId(null);
+                                setSortMenuOpen(false);
                             }}
                         >
                             <tab.icon size={18} />

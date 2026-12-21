@@ -5326,6 +5326,64 @@
   color: #fff;
 }
 
+/* 排序：只有图标的白底圆钮（同时带着 mem-entry-add-btn，这里把黑底改回白底） */
+.mem-entry-sort-btn {
+  width: 40px;
+  padding: 0;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  background: #fff;
+  color: var(--c-text-title);
+}
+
+.mem-sort-wrap {
+  flex-shrink: 0;
+}
+
+/* 排序小菜单：颜色跟记忆卡片一样（卡片色叠在页面底色上，免得半透明透字），不要阴影 */
+.mem-sort-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 90;
+  min-width: 132px;
+  padding: 5px;
+  border-radius: 14px;
+  border: 1px solid var(--c-card-border);
+  background: linear-gradient(var(--c-card), var(--c-card)), var(--c-page-body-bg);
+  color: var(--c-text-title);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mem-sort-menu button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border-radius: 10px;
+  padding: 8px 10px 8px 6px;
+  font-size: calc(12.5px*var(--app-text-scale,1));
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.mem-sort-menu button:active {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.mem-sort-check {
+  width: 14px;
+  display: inline-flex;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 .mem-entry-add-btn:active,
 .mem-entry-clear-btn:active,
 .mem-empty-add-btn:active {
