@@ -158,6 +158,8 @@ export function MixSettingsSheet({ onClose }: { onClose: () => void }) {
                             on={presetOn}
                             onChange={(on) => { setPresetOn(on); saveMixFloatPresetOn(on); }}
                         />
+                        {/* 独立预设参数和打开后的参数在同一个框里 */}
+                        <MixRowGroup>
                         <MixSwitchRow
                             label="独立预设参数"
                             value={genParams.on ? undefined : "跟随 Float 预设"}
@@ -180,6 +182,7 @@ export function MixSettingsSheet({ onClose }: { onClose: () => void }) {
                                 onChange={(params) => updateGenParams({ on: true, params })}
                             />
                         ) : null}
+                        </MixRowGroup>
                         <MixMemoryRows
                             config={memory}
                             onChange={(patch) => { const next = { ...memory, ...patch }; setMemory(next); saveMixMemoryConfig(next); }}

@@ -4271,6 +4271,13 @@
     margin-left: 4px;
 }
 
+/* 带开关的那一行，打开后多出 − 数字 + 或「还原」也不长高：它们比开关高一点，
+   上下各收进去一点，行高只看开关，开和关一样高（外观 CSS 把它们改大一点也够用） */
+.mix-api-row:has(> .mix-switch) > :is(.mix-stepper, .mix-param-reset) {
+    margin-top: -6px;
+    margin-bottom: -6px;
+}
+
 /* 数字输入（长期 / 短期记忆、回传原文、独立预设参数）：− 数字框 + 单位，整组靠右 */
 .mix-stepper {
     display: flex;
