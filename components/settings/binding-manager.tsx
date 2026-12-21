@@ -62,6 +62,7 @@ import {
 import { hydrateKvDb } from "@/lib/kv-db";
 import { loadWorldBookFolders, loadWorldBookRootOrder, type WorldBookFolder } from "@/lib/worldbook-folders";
 import { loadApiConfigFolders, loadApiConfigRootOrder, type ApiConfigFolder } from "@/lib/api-config-folders";
+import { loadUserIdentityFolders, type UserIdentityFolder } from "@/lib/user-identity-folders";
 import { BindingSheetFolderOptions } from "./folder-picker-options";
 import type { UserIdentity } from "@/components/settings/user-identity";
 import { userIdentityLabelParts } from "@/lib/user-identity-label";
@@ -120,6 +121,7 @@ export function BindingManager() {
     const [worldBooks, setWorldBooks] = useState<WorldBookConfig[]>([]);
     const [worldBookFolders, setWorldBookFolders] = useState<WorldBookFolder[]>([]);
     const [apiConfigFolders, setApiConfigFolders] = useState<ApiConfigFolder[]>([]);
+    const [identityFolders, setIdentityFolders] = useState<UserIdentityFolder[]>([]);
     // 选 API / 世界书时点进了哪个文件夹（null = 最外层）
     const [pickerFolderId, setPickerFolderId] = useState<string | null>(null);
     const [regexes, setRegexes] = useState<RegexConfig[]>([]);
@@ -144,6 +146,7 @@ export function BindingManager() {
         setWorldBookFolders(loadWorldBookFolders());
         setRegexes(loadRegexes());
         setIdentities(loadUserIdentities());
+        setIdentityFolders(loadUserIdentityFolders());
     };
 
     useEffect(() => {
@@ -718,6 +721,19 @@ export function BindingManager() {
                 rootOrder: loadApiConfigRootOrder(),
             };
         }
+        // 用户身份：有身份进了文件夹才分层（和设置页一样文件夹在前），不然照旧平铺、备注用浅灰色
+        if (field === "userIdentityId") {
+            const known = new Set(identityFolders.map(folder => folder.id));
+            if (!identities.some(i => i.folderId && known.has(i.folderId))) return null;
+            return {
+                items: identities.map(i => {
+                    const { name, hint } = userIdentityLabelParts(i, identities);
+                    return { id: i.id, name: hint ? `${name}（${hint}）` : name, folderId: i.folderId };
+                }),
+                folders: identityFolders,
+                rootOrder: [],
+            };
+        }
         return null;
     };
     const renderFolderPickerOptions = (
@@ -941,10 +957,12 @@ export function BindingManager() {
                         <div className="binding-sheet-list">
                             {folderPickerSource(field) ? renderFolderPickerOptions(
                                 field,
-                                id => (isMulti ? selectedIds.includes(id) : selectedValue === id),
+                                id => (isMulti ? selectedIds.includes(id) : isIdentityMulti ? identityIds.includes(id) : selectedValue === id),
                                 id => {
                                     if (isMulti) {
                                         toggleMulti(id);
+                                    } else if (isIdentityMulti) {
+                                        toggleIdentity(id);
                                     } else {
                                         handleUpdate(field, id);
                                         setActiveSlotSheetField(null);
@@ -954,10 +972,10 @@ export function BindingManager() {
                                     <button
                                         type="button"
                                         className="binding-sheet-option"
-                                        data-selected={isMulti ? selectedIds.length === 0 : !selectedValue}
+                                        data-selected={isMulti ? selectedIds.length === 0 : isIdentityMulti ? identityIds.length === 0 : !selectedValue}
                                         onClick={clearSelection}
                                     >
-                                        <span className="binding-sheet-check">{(isMulti ? selectedIds.length === 0 : !selectedValue) && <Check size={15} />}</span>
+                                        <span className="binding-sheet-check">{(isMulti ? selectedIds.length === 0 : isIdentityMulti ? identityIds.length === 0 : !selectedValue) && <Check size={15} />}</span>
                                         <span className="binding-sheet-option-text">{emptyLabel}</span>
                                     </button>
                                 ),
@@ -1144,10 +1162,10 @@ export function BindingManager() {
                         <div className="flex flex-col gap-3">
                             {renderAuxSelect("memorySummaryApiConfigId", "记忆总结 API")}
                             {renderAuxSelect("embeddingApiConfigId", "向量召回 API")}
+                            {renderAuxSelect("mixologyApiConfigId", "独家特调 API")}
                             {renderAuxSelect("mascotApiConfigId", "小卷助手 API")}
                             {renderAuxSelect("qaApiConfigId", "工坊 API")}
                             {renderAuxSelect("reasoningTranslateApiConfigId", "思维链翻译 API")}
-                            {renderAuxSelect("mixologyApiConfigId", "独家特调 API")}
                         </div>
                     </section>
                 </>

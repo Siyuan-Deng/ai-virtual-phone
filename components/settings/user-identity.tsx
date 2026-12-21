@@ -1,11 +1,13 @@
 "use client";
 
 import { useState, useEffect, useCallback, useContext } from "react";
-import { Plus, User, Trash2, FileEdit, AlertCircle, Camera, Link, X, Check } from "lucide-react";
+import { Plus, User, Trash2, FileEdit, AlertCircle, Camera, Link, X, Check, Copy, Folder, FolderPlus, FolderInput, Pencil, ChevronRight, Pin } from "lucide-react";
 import { SettingsContext } from "../phone-settings-app";
 import { loadUserIdentities, saveUserIdentities } from "@/lib/settings-storage";
+import { buildPinnedEntries, buildRootEntries, groupItemsByFolder } from "@/lib/item-folders";
+import { createUserIdentityFolder, loadUserIdentityFolders, saveUserIdentityFolders, type UserIdentityFolder } from "@/lib/user-identity-folders";
 import { Input } from "@/components/ui/form";
-import { ConfirmDialog } from "@/components/ui/modal";
+import { BottomSheet, ConfirmDialog, ContentDialog } from "@/components/ui/modal";
 import { AvatarCropDialog } from "@/components/chat/avatar-crop-dialog";
 
 export type UserIdentity = {
@@ -19,7 +21,22 @@ export type UserIdentity = {
     customSettings: string;
     /** 备注：只在选人设的地方帮你分清同名的面具，不发给模型 */
     note?: string;
+    /** 在哪个文件夹里（设置页分组用，lib/user-identity-folders） */
+    folderId?: string;
 };
+
+/** 复制一份放在原来那份后面（同一个文件夹）：内容全照抄，id 是新的，所以不带角色绑定 */
+export function makeUserIdentityCopy(identities: UserIdentity[], identity: UserIdentity): { next: UserIdentity[]; copy: UserIdentity } {
+    const copy: UserIdentity = {
+        ...identity,
+        id: `identity-${Date.now()}`,
+        name: `${identity.name || "未命名身份"} 副本`,
+    };
+    const index = identities.findIndex(i => i.id === identity.id);
+    const next = [...identities];
+    next.splice(index < 0 ? next.length : index + 1, 0, copy);
+    return { next, copy };
+}
 
 const DEFAULT_IDENTITIES: UserIdentity[] = [
     {
@@ -52,8 +69,15 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 }
 
 export function UserIdentitySettings() {
-    const { setSubpageRightAction } = useContext(SettingsContext);
+    const { setSubpageRightAction, setSubpageTitle, setOverrideBack } = useContext(SettingsContext);
     const [identities, setIdentitiesRaw] = useState<UserIdentity[]>([]);
+    // 文件夹（和 API 配置一样）：currentFolderId 是正在看的文件夹，null = 最外层
+    const [folders, setFolders] = useState<UserIdentityFolder[]>([]);
+    const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
+    const [folderNameDialog, setFolderNameDialog] = useState<{ mode: "create" } | { mode: "rename"; id: string } | null>(null);
+    const [folderNameDraft, setFolderNameDraft] = useState("");
+    const [confirmDeleteFolderId, setConfirmDeleteFolderId] = useState<string | null>(null);
+    const [moveSelection, setMoveSelection] = useState<Set<string> | null>(null);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [isNewIdentity, setIsNewIdentity] = useState(false);
     const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -68,6 +92,7 @@ export function UserIdentitySettings() {
             setIdentitiesRaw(DEFAULT_IDENTITIES);
             saveUserIdentities(DEFAULT_IDENTITIES);
         }
+        setFolders(loadUserIdentityFolders());
     }, []);
 
     const setIdentities = useCallback((next: UserIdentity[]) => {
@@ -84,15 +109,55 @@ export function UserIdentitySettings() {
             age: "",
             occupation: "",
             customSettings: "",
+            // 在文件夹里新建就直接放进这个文件夹
+            ...(currentFolderId ? { folderId: currentFolderId } : {}),
         };
         const next = [newIdentity, ...identities];
         setIdentities(next);
         setIsNewIdentity(true);
         setEditingId(newIdentity.id);
-    }, [identities, setIdentities]);
+    }, [identities, setIdentities, currentFolderId]);
+
+    const persistFolders = useCallback((next: UserIdentityFolder[]) => {
+        setFolders(next);
+        saveUserIdentityFolders(next);
+    }, []);
+
+    const currentFolder = currentFolderId ? folders.find(f => f.id === currentFolderId) ?? null : null;
+
+    // 进了文件夹：标题栏显示文件夹名，返回先回到最外层
+    useEffect(() => {
+        if (currentFolder) {
+            setOverrideBack(() => () => setCurrentFolderId(null));
+            setSubpageTitle(currentFolder.name);
+        } else {
+            setOverrideBack(null);
+            setSubpageTitle(null);
+        }
+    }, [currentFolder, setOverrideBack, setSubpageTitle]);
+
+    // 离开这页时把标题和返回还回去
+    useEffect(() => () => {
+        setOverrideBack(null);
+        setSubpageTitle(null);
+    }, [setOverrideBack, setSubpageTitle]);
 
     useEffect(() => {
+        // 「新建文件夹」和 API 页一样只放图标；文件夹只有一层，在文件夹里面不显示。
+        // 两个按钮都直接放在标题栏右边那格里（不再包一层），美化按「新增身份」认这一页的写法不受影响
         setSubpageRightAction("identity",
+            <>
+            {currentFolderId ? null : (
+                <button
+                    type="button"
+                    onClick={() => openFolderNameDialog({ mode: "create" })}
+                    aria-label="新建文件夹"
+                    title="新建文件夹"
+                    className="mr-2 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-black/10 bg-white text-gray-800 transition-all hover:bg-gray-50 active:scale-95 focus:outline-none"
+                >
+                    <FolderPlus size={16} strokeWidth={1.8} />
+                </button>
+            )}
             <button
                 onClick={addIdentity}
                 className="inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-[20px] bg-black px-4 text-xs font-bold text-white shadow-sm transition-all hover:bg-gray-800 hover:shadow-md active:scale-95 focus:outline-none"
@@ -100,9 +165,11 @@ export function UserIdentitySettings() {
                 <Plus size={15} strokeWidth={1.8} />
                 <span>新增身份</span>
             </button>
+            </>
         );
         return () => setSubpageRightAction("identity", null);
-    }, [addIdentity, setSubpageRightAction]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [addIdentity, setSubpageRightAction, currentFolderId, folders]);
 
     const updateIdentity = (id: string, updates: Partial<UserIdentity>) => {
         setIdentities(identities.map(i => i.id === id ? { ...i, ...updates } : i));
@@ -117,13 +184,232 @@ export function UserIdentitySettings() {
         }
     };
 
+    /** 复制一份放在原来那份后面，打开副本（方便改名） */
+    const duplicateIdentity = (identity: UserIdentity) => {
+        const { next, copy } = makeUserIdentityCopy(identities, identity);
+        setIdentities(next);
+        // 从新建的编辑页里复制：副本不算「新建」，点 × 不会把它删掉
+        setIsNewIdentity(false);
+        setEditingId(copy.id);
+    };
+
+    // --- 文件夹 ---
+    function openFolderNameDialog(dialog: { mode: "create" } | { mode: "rename"; id: string }) {
+        setFolderNameDraft(dialog.mode === "rename" ? folders.find(f => f.id === dialog.id)?.name ?? "" : "");
+        setFolderNameDialog(dialog);
+    }
+
+    const submitFolderName = () => {
+        const dialog = folderNameDialog;
+        if (!dialog) return;
+        setFolderNameDialog(null);
+        if (dialog.mode === "create") {
+            const folder = createUserIdentityFolder(folderNameDraft);
+            persistFolders([folder, ...folders]);
+            setCurrentFolderId(folder.id);
+            return;
+        }
+        const name = folderNameDraft.trim().slice(0, 40);
+        if (!name) return;
+        persistFolders(folders.map(f => f.id === dialog.id ? { ...f, name } : f));
+    };
+
+    const toggleFolderPinned = (folderId: string) => {
+        persistFolders(folders.map(f => f.id === folderId ? { ...f, pinned: f.pinned ? undefined : true } : f));
+    };
+
+    const removeFolder = (folderId: string) => {
+        persistFolders(folders.filter(f => f.id !== folderId));
+        // 里面的身份回到未分类，不跟着删
+        if (identities.some(i => i.folderId === folderId)) {
+            setIdentities(identities.map(i => i.folderId === folderId ? { ...i, folderId: undefined } : i));
+        }
+        if (currentFolderId === folderId) setCurrentFolderId(null);
+    };
+
+    const moveIdentitiesToFolder = (identityIds: Set<string>, folderId: string) => {
+        if (identityIds.size === 0) return;
+        setIdentities(identities.map(i => identityIds.has(i.id) ? { ...i, folderId } : i));
+    };
+
+    const renderIdentityCard = (identity: UserIdentity) => (
+        <div
+            key={identity.id}
+            className="ui-config-card min-w-0 cursor-pointer overflow-hidden"
+            style={{ aspectRatio: "3 / 2", padding: "12px", justifyContent: "space-between" }}
+            role="button"
+            tabIndex={0}
+            aria-label={`编辑 ${identity.name || "身份"}`}
+            onClick={() => setEditingId(identity.id)}
+            onKeyDown={(event) => {
+                if (event.target !== event.currentTarget) return;
+                if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    setEditingId(identity.id);
+                }
+            }}
+        >
+            <div className="min-w-0 flex flex-col gap-1">
+                <span className="truncate text-[calc(14.4px*var(--app-text-scale,1))] font-bold leading-tight text-[var(--c-text-title)]">{identity.name || "未命名身份"}</span>
+                {/* 第二行：职业（备注）。备注和职业一样大、一样的颜色；两段都能各自省略，备注不会被长简介挤没 */}
+                {(() => {
+                    const base = identity.occupation || identity.bio || identity.gender || "";
+                    const note = identity.note?.trim();
+                    if (!base && !note) return <span className="menu-desc truncate">未填写身份信息</span>;
+                    return (
+                        <span className="menu-desc flex min-w-0">
+                            {base ? <span className="truncate" style={{ flex: "0 1 auto" }}>{base}</span> : null}
+                            {note ? <span className="truncate" style={{ flex: "0 1 auto" }}>{base ? `（${note}）` : note}</span> : null}
+                        </span>
+                    );
+                })()}
+            </div>
+            <div className="flex items-end justify-between gap-2">
+                {identity.avatarUrl ? (
+                    <img src={identity.avatarUrl} alt={identity.name} className="h-9 w-9 rounded-full object-cover shrink-0" />
+                ) : (
+                    <div className="h-9 w-9 rounded-full bg-[var(--c-page-body-bg)] text-[var(--c-icon)] grid place-items-center shrink-0">
+                        <User size={18} />
+                    </div>
+                )}
+
+                <div className="flex gap-2 shrink-0 items-center">
+                    <button
+                        type="button"
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            setEditingId(identity.id);
+                        }}
+                        className="ui-link-btn"
+                    >
+                        <FileEdit size={18} />
+                    </button>
+                    <button
+                        type="button"
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            setConfirmDeleteId(identity.id);
+                        }}
+                        className="ui-link-btn"
+                        data-variant="danger"
+                    >
+                        <Trash2 size={18} />
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+
+    const grouped = groupItemsByFolder(identities, folders);
+    // 没有拖动排序：最外层是置顶的文件夹，再其余文件夹，再没进文件夹的身份（照原来的顺序）
+    const pinnedEntries = buildPinnedEntries(identities, folders, []);
+    const rootEntries = buildRootEntries(identities, folders, []);
+
+    // 文件夹卡也带 overflow-hidden：美化按身份卡（.ui-config-card.overflow-hidden）认这一页
+    const renderFolderCard = (folder: UserIdentityFolder) => {
+        const inside = grouped.inFolder(folder.id);
+        return (
+            <div
+                key={folder.id}
+                className="ui-config-card min-w-0 cursor-pointer overflow-hidden"
+                style={{ aspectRatio: "3 / 2", padding: "12px", justifyContent: "space-between" }}
+                role="button"
+                tabIndex={0}
+                aria-label={`打开文件夹 ${folder.name}`}
+                onClick={() => setCurrentFolderId(folder.id)}
+                onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return;
+                    if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        setCurrentFolderId(folder.id);
+                    }
+                }}
+            >
+                <div className="min-w-0 flex flex-col gap-1.5">
+                    <div className="min-w-0 flex items-center gap-[6px]">
+                        <Folder size={16} className="shrink-0" />
+                        <span className="truncate text-[calc(14.4px*var(--app-text-scale,1))] font-bold leading-tight text-[var(--c-text-title)]">{folder.name}</span>
+                        {folder.pinned ? <Pin size={13} className="ml-auto shrink-0 opacity-45" aria-label="已置顶" /> : null}
+                    </div>
+                    <span className="menu-desc truncate">
+                        {inside.length > 0 ? inside.map(i => i.name || "未命名身份").join("、") : "空文件夹"}
+                    </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                    <span className="menu-desc ts-12">身份 {inside.length}</span>
+                    <ChevronRight size={16} className="opacity-40" />
+                </div>
+            </div>
+        );
+    };
+
     return (
         <div className="flex flex-col gap-6">
+            {currentFolder ? (
+                <>
+                    {/* 文件夹名已经在顶上标题栏里了；最前面的图钉是置顶这个文件夹，变黑就是已置顶（和 API 页一样） */}
+                    <div className="flex justify-center gap-2 max-[420px]:gap-1.5">
+                        <button
+                            type="button"
+                            onClick={() => toggleFolderPinned(currentFolder.id)}
+                            aria-label={currentFolder.pinned ? "取消置顶文件夹" : "置顶文件夹"}
+                            aria-pressed={currentFolder.pinned === true}
+                            title={currentFolder.pinned ? "取消置顶" : "置顶"}
+                            className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-black/10 transition-all active:scale-95 ${currentFolder.pinned ? "bg-black text-white hover:bg-gray-800" : "bg-white text-gray-800 hover:bg-gray-50"}`}
+                        >
+                            <Pin size={15} strokeWidth={1.8} />
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setMoveSelection(new Set())}
+                            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[20px] bg-black whitespace-nowrap px-4 text-xs max-[420px]:px-3 font-bold text-white transition-all hover:bg-gray-800 active:scale-95"
+                        >
+                            <FolderInput size={15} strokeWidth={1.8} />
+                            <span>移入身份</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => openFolderNameDialog({ mode: "rename", id: currentFolder.id })}
+                            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[20px] border border-black/10 bg-white whitespace-nowrap px-4 text-xs max-[420px]:px-3 font-bold text-gray-800 transition-all hover:bg-gray-50 active:scale-95"
+                        >
+                            <Pencil size={15} strokeWidth={1.8} />
+                            <span>重命名</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setConfirmDeleteFolderId(currentFolder.id)}
+                            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[20px] border border-black/10 bg-white whitespace-nowrap px-4 text-xs max-[420px]:px-3 font-bold text-[var(--c-danger)] transition-all hover:bg-gray-50 active:scale-95"
+                        >
+                            <Trash2 size={15} strokeWidth={1.8} />
+                            <span>删除文件夹</span>
+                        </button>
+                    </div>
+                    {(() => {
+                        const inside = grouped.inFolder(currentFolder.id);
+                        return inside.length === 0 ? (
+                            <div className="ui-empty mt-2">
+                                <div className="ui-icon-circle">
+                                    <Folder size={24} />
+                                </div>
+                                <span className="menu-label font-semibold">文件夹是空的</span>
+                                <span className="menu-desc text-center max-w-[240px] !mt-0">
+                                    点「移入身份」把已有的身份放进来，或者在这里直接新建。
+                                </span>
+                            </div>
+                        ) : (
+                            <div className="grid grid-cols-2 gap-3">
+                                {inside.map(renderIdentityCard)}
+                            </div>
+                        );
+                    })()}
+                </>
+            ) : (
+                <>
             <div className="flex items-center">
                 <h2 className="m-0 mx-2 ts-28 font-bold italic leading-none text-black">User Identity</h2>
             </div>
 
-            {identities.length === 0 ? (
+            {identities.length === 0 && folders.length === 0 ? (
                 <div className="ui-empty">
                     <div className="ui-icon-circle">
                         <User size={24} />
@@ -138,74 +424,12 @@ export function UserIdentitySettings() {
                 </div>
             ) : (
                 <div className="grid grid-cols-2 gap-3">
-                    {identities.map(identity => (
-                        <div
-                            key={identity.id}
-                            className="ui-config-card min-w-0 cursor-pointer overflow-hidden"
-                            style={{ aspectRatio: "3 / 2", padding: "12px", justifyContent: "space-between" }}
-                            role="button"
-                            tabIndex={0}
-                            aria-label={`编辑 ${identity.name || "身份"}`}
-                            onClick={() => setEditingId(identity.id)}
-                            onKeyDown={(event) => {
-                                if (event.target !== event.currentTarget) return;
-                                if (event.key === "Enter" || event.key === " ") {
-                                    event.preventDefault();
-                                    setEditingId(identity.id);
-                                }
-                            }}
-                        >
-                            <div className="min-w-0 flex flex-col gap-1">
-                                <span className="truncate text-[calc(14.4px*var(--app-text-scale,1))] font-bold leading-tight text-[var(--c-text-title)]">{identity.name || "未命名身份"}</span>
-                                {/* 第二行：职业（备注）。备注和职业一样大、一样的颜色；两段都能各自省略，备注不会被长简介挤没 */}
-                                {(() => {
-                                    const base = identity.occupation || identity.bio || identity.gender || "";
-                                    const note = identity.note?.trim();
-                                    if (!base && !note) return <span className="menu-desc truncate">未填写身份信息</span>;
-                                    return (
-                                        <span className="menu-desc flex min-w-0">
-                                            {base ? <span className="truncate" style={{ flex: "0 1 auto" }}>{base}</span> : null}
-                                            {note ? <span className="truncate" style={{ flex: "0 1 auto" }}>{base ? `（${note}）` : note}</span> : null}
-                                        </span>
-                                    );
-                                })()}
-                            </div>
-                            <div className="flex items-end justify-between gap-2">
-                                {identity.avatarUrl ? (
-                                    <img src={identity.avatarUrl} alt={identity.name} className="h-9 w-9 rounded-full object-cover shrink-0" />
-                                ) : (
-                                    <div className="h-9 w-9 rounded-full bg-[var(--c-page-body-bg)] text-[var(--c-icon)] grid place-items-center shrink-0">
-                                        <User size={18} />
-                                    </div>
-                                )}
-
-                                <div className="flex gap-2 shrink-0 items-center">
-                                    <button
-                                        type="button"
-                                        onClick={(event) => {
-                                            event.stopPropagation();
-                                            setEditingId(identity.id);
-                                        }}
-                                        className="ui-link-btn"
-                                    >
-                                        <FileEdit size={18} />
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={(event) => {
-                                            event.stopPropagation();
-                                            setConfirmDeleteId(identity.id);
-                                        }}
-                                        className="ui-link-btn"
-                                        data-variant="danger"
-                                    >
-                                        <Trash2 size={18} />
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
+                    {[...pinnedEntries, ...rootEntries].map(entry => (
+                        entry.folder ? renderFolderCard(entry.folder) : entry.item ? renderIdentityCard(entry.item) : null
                     ))}
                 </div>
+            )}
+                </>
             )}
 
             {editingId && (
@@ -290,6 +514,22 @@ export function UserIdentitySettings() {
                                             </div>
                                         </div>
 
+                                        {folders.length > 0 && (
+                                            <div className="flex flex-col gap-1">
+                                                <label className="menu-desc ml-1">所在文件夹</label>
+                                                <select
+                                                    value={identity.folderId && folders.some(f => f.id === identity.folderId) ? identity.folderId : ""}
+                                                    onChange={(e) => updateIdentity(identity.id, { folderId: e.target.value || undefined })}
+                                                    className="ui-select"
+                                                >
+                                                    <option value="">未分类</option>
+                                                    {folders.map(folder => (
+                                                        <option key={folder.id} value={folder.id}>{folder.name}</option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                        )}
+
                                         <div className="flex flex-col gap-1">
                                             <label className="menu-desc ml-1">备注 (不进入上下文)</label>
                                             <input
@@ -345,6 +585,9 @@ export function UserIdentitySettings() {
                                                 className="ui-textarea"
                                             />
                                         </div>
+                                        <button type="button" onClick={() => duplicateIdentity(identity)} className="ui-btn ui-btn-soft-action mt-2 w-full">
+                                            <Copy size={16} /> 复制这个身份
+                                        </button>
                                     </>
                                 )
                             })()}
@@ -368,6 +611,101 @@ export function UserIdentitySettings() {
                         }}
                         onClose={() => setAvatarCrop(null)}
                     />
+                );
+            })()}
+
+            {folderNameDialog && (
+                <ContentDialog
+                    title={folderNameDialog.mode === "create" ? "新建文件夹" : "重命名文件夹"}
+                    confirmLabel={folderNameDialog.mode === "create" ? "新建" : "保存"}
+                    cancelLabel="取消"
+                    onConfirm={submitFolderName}
+                    onCancel={() => setFolderNameDialog(null)}
+                >
+                    <input
+                        type="text"
+                        value={folderNameDraft}
+                        maxLength={40}
+                        autoFocus
+                        placeholder="文件夹名称"
+                        onChange={(e) => setFolderNameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                                e.preventDefault();
+                                submitFolderName();
+                            }
+                        }}
+                        className="ui-input w-full"
+                    />
+                </ContentDialog>
+            )}
+
+            {confirmDeleteFolderId && (
+                <ConfirmDialog
+                    title="删除文件夹？"
+                    message="只删文件夹，里面的身份不会删除，会回到未分类。"
+                    icon={AlertCircle}
+                    variant="danger"
+                    confirmLabel="删除文件夹"
+                    cancelLabel="取消"
+                    onConfirm={() => {
+                        removeFolder(confirmDeleteFolderId);
+                        setConfirmDeleteFolderId(null);
+                    }}
+                    onCancel={() => setConfirmDeleteFolderId(null)}
+                />
+            )}
+
+            {moveSelection && currentFolder && (() => {
+                const candidates = identities.filter(i => i.folderId !== currentFolder.id);
+                const folderName = (identity: UserIdentity) => folders.find(f => f.id === identity.folderId)?.name ?? "未分类";
+                return (
+                    <BottomSheet title={`移入「${currentFolder.name}」`} onClose={() => setMoveSelection(null)}>
+                        <div className="flex flex-col gap-2">
+                            {candidates.length === 0 ? (
+                                <div className="menu-desc text-center py-6">没有别的身份可以移进来了</div>
+                            ) : (
+                                <div className="flex max-h-[50vh] flex-col gap-1 overflow-y-auto">
+                                    {candidates.map(identity => {
+                                        const checked = moveSelection.has(identity.id);
+                                        const note = identity.note?.trim();
+                                        return (
+                                            <button
+                                                key={identity.id}
+                                                type="button"
+                                                className="binding-sheet-option"
+                                                data-selected={checked}
+                                                aria-pressed={checked}
+                                                onClick={() => setMoveSelection(prev => {
+                                                    const next = new Set(prev ?? []);
+                                                    if (next.has(identity.id)) next.delete(identity.id); else next.add(identity.id);
+                                                    return next;
+                                                })}
+                                            >
+                                                <span className="binding-sheet-check">{checked && <Check size={15} />}</span>
+                                                <span className="binding-sheet-option-text">
+                                                    {identity.name || "未命名身份"}
+                                                    {note ? <span className="binding-sheet-option-hint">（{note}）</span> : null}
+                                                </span>
+                                                <span className="binding-sheet-option-meta">{folderName(identity)}</span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                            <button
+                                type="button"
+                                className="ui-btn ui-btn-primary w-full"
+                                disabled={moveSelection.size === 0}
+                                onClick={() => {
+                                    moveIdentitiesToFolder(moveSelection, currentFolder.id);
+                                    setMoveSelection(null);
+                                }}
+                            >
+                                <FolderInput size={16} /> 移入{moveSelection.size > 0 ? `（${moveSelection.size}）` : ""}
+                            </button>
+                        </div>
+                    </BottomSheet>
                 );
             })()}
 

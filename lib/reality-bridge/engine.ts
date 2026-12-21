@@ -255,6 +255,16 @@ async function runActions(rule: BridgeRule, item: BridgeItem, text: string): Pro
   return done;
 }
 
+/** 屏幕速聊带了截屏时，聊天里那行灰色系统提示 */
+const SCREEN_CHAT_NOTICE = "{{user}}通过悬浮球将当前界面发给{{char}}";
+
+/** 服务端（supabase/functions/screen-chat）写的是「（通过悬浮球把当前手机屏幕发给了XX）：说的话」，
+ *  拆出说的话；不是这个样子（没带截屏的「继续聊」）返回 null */
+function splitScreenChatText(text: string): { said: string } | null {
+  const match = text.match(/^（通过悬浮球把当前手机屏幕发给了[\s\S]*?）(?:：([\s\S]*))?$/);
+  return match ? { said: (match[1] ?? "").trim() } : null;
+}
+
 /** 服务端处理过的桥事件·回端补账：写桥消息、补执行非聊天动作、记流水、回灌冷却。
  *  角色回复正文由调用方（push-outbox-client）走通用解析管线单独合并。 */
 export async function applyServerBridgeEntry(meta: {
@@ -271,6 +281,7 @@ export async function applyServerBridgeEntry(meta: {
   feedNote?: string;
   shortcutNote?: string;
   capped?: boolean;
+  screenChat?: boolean;
   chat?: {
     characterId?: string;
     sessionId?: string;
@@ -304,18 +315,49 @@ export async function applyServerBridgeEntry(meta: {
     const fallbackId = `bridge_${String(meta.ruleId || "rule")}_${item.id}`
       .replace(/[^a-zA-Z0-9_-]/g, "_")
       .slice(0, 240);
-    upsertImportedChatMessage({
-      id: String(meta.chatMessageId || fallbackId),
-      sessionId: session.id,
-      role: meta.chat.role,
-      content: expandBridgeMacros(text, session.contactId),
-      status: "sent",
-      createdAt,
-      mediaData: (historyRole || meta.historyText) ? ({
-        ...(historyRole ? { appHistoryRole: historyRole } : {}),
-        ...(meta.historyText ? { appHistoryText: expandBridgeMacros(meta.historyText, session.contactId) } : {}),
-      } as ChatMessage["mediaData"]) : undefined,
-    });
+    const messageId = String(meta.chatMessageId || fallbackId);
+    const mediaData = (historyRole || meta.historyText) ? ({
+      ...(historyRole ? { appHistoryRole: historyRole } : {}),
+      ...(meta.historyText ? { appHistoryText: expandBridgeMacros(meta.historyText, session.contactId) } : {}),
+    } as ChatMessage["mediaData"]) : undefined;
+    const screenShare = meta.screenChat === true && meta.chat.role === "user" ? splitScreenChatText(text) : null;
+    if (screenShare) {
+      // 屏幕速聊发了截屏：前半句换成一行灰色系统提示（跟拍一拍、改日历那种一样），说的话单独一个气泡、排在提示后面。
+      // 说的话那条用原来的 id：这条之前按旧样子导进来过就不再补提示
+      const notice = (id: string) => upsertImportedChatMessage({
+        id,
+        sessionId: session.id,
+        role: "user",
+        content: expandBridgeMacros(SCREEN_CHAT_NOTICE, session.contactId),
+        mediaType: "group_admin_notice",
+        status: "sent",
+        createdAt,
+        mediaData,
+      });
+      if (screenShare.said) {
+        const { inserted } = upsertImportedChatMessage({
+          id: messageId,
+          sessionId: session.id,
+          role: "user",
+          content: screenShare.said,
+          status: "sent",
+          createdAt: new Date(Date.parse(createdAt) + 1).toISOString(),
+        });
+        if (inserted) notice(`${messageId}_notice`);
+      } else {
+        notice(messageId);
+      }
+    } else {
+      upsertImportedChatMessage({
+        id: messageId,
+        sessionId: session.id,
+        role: meta.chat.role,
+        content: expandBridgeMacros(text, session.contactId),
+        status: "sent",
+        createdAt,
+        mediaData,
+      });
+    }
     // 服务端回端补账发生在 App 重开时，不能用“此刻”作为桥事件时间；按收件箱
     // 原始 createdAt 重排，确保桥输入位于它触发的云端微信回复之前。
     reindexSessionMessageOrdersByTime(session.id);

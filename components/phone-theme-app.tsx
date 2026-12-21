@@ -18,7 +18,8 @@ import {
 } from "lucide-react";
 import CSSSchemeBar from "@/components/ui/css-scheme-picker";
 import { NightModeCard } from "@/components/night/night-mode-card";
-import { DAY_SET_ID, NIGHT_SET_ID, findLookSet, isNightActive, lookSetName, useActiveLookSet, useNightRevision } from "@/lib/night-mode";
+import { DAY_SET_ID, NIGHT_SET_ID, findLookSet, lookSetName, useActiveLookSet, useNightRevision } from "@/lib/night-mode";
+import { NightSideTabs, useNightDraft } from "@/components/ui/night-side-tabs";
 import { NightEntityPage, NightSetPage, type NightEntity } from "@/components/night/night-set-page";
 import { SplashLibraryPage } from "@/components/splash/splash-library-page";
 import { LookSetManagePage } from "@/components/night/look-set-manage-page";
@@ -55,6 +56,8 @@ import {
   deleteThemeAsset,
   getThemeAssetMap,
   describeAssetSaveError,
+  readThemeProfile,
+  writeThemeProfile,
 } from "@/lib/theme-storage";
 import { BINDING_ACCENTS } from "@/lib/ui-accent-colors";
 import { ConfirmDialog, ContentDialog } from "@/components/ui/modal";
@@ -335,7 +338,7 @@ export function PhoneThemeApp({
       onBack={handleBack}
       rightAction={editableLookSet ? <button type="button" className="look-set-edit-btn" onClick={() => setEditingLookSet(true)}>编辑</button> : undefined}
     >
-        {activeSet !== DAY_SET_ID && ["palette", "wallpaper", "icons", "css"].includes(section) ? (
+        {activeSet !== DAY_SET_ID && ["palette", "wallpaper", "icons"].includes(section) ? (
           <div className="night-theme-banner">
             {activeSet === NIGHT_SET_ID
               ? <Moon size={14} aria-hidden="true" />
@@ -1029,40 +1032,42 @@ function GlobalCSSPage({
   onApply: (next: ThemeProfile) => Promise<void> | void;
   onNotice: (text: string) => void;
 }) {
-  const [localCSS, setLocalCSS] = useState(() => {
-    // 夜间模式里编辑的是夜间那份，就是现在显示的这份
-    if (isNightActive()) return draft.globalCustomCSS;
-    // Read latest from storage in case 小卷 updated it
-    try {
-      const { readThemeProfile } = require("@/lib/theme-storage");
-      return readThemeProfile().globalCustomCSS || draft.globalCustomCSS;
-    } catch { return draft.globalCustomCSS; }
-  });
+  // 日间那份：总是从存储读（小卷可能刚改过；用着别的搭配时 draft 里是那套的）
+  const [localCSS, setLocalCSS] = useState(() => readThemeProfile().globalCustomCSS || "");
+  // 顶上「日间模式 | 某套搭配」：编辑的是哪一份（和聊天 App、音乐这些 CSS 框一样，存在搭配的「全局 CSS」格子里）
+  const night = useNightDraft("theme.css");
+  const activeSet = useActiveLookSet();
+  const editing = night.side === "night" ? night.draft : localCSS;
+  const setEditing = night.side === "night" ? night.setDraft : setLocalCSS;
 
   function handleApply() {
-    const next = normalizeThemeProfile({ ...draft, globalCustomCSS: localCSS });
-    onDraftChange(next);
-    onApply(next);
-    console.log("[GlobalCSS] Applied CSS length:", localCSS.length, "| preview:", localCSS.slice(0, 80));
+    night.commit();
+    if (activeSet === DAY_SET_ID) {
+      const next = normalizeThemeProfile({ ...draft, globalCustomCSS: localCSS });
+      onDraftChange(next);
+      onApply(next);
+    } else {
+      // 用着别的搭配时 draft 是叠过那套的，走 onApply 会存进那套；日间那份直接写日间
+      writeThemeProfile({ ...readThemeProfile(), globalCustomCSS: localCSS });
+      window.dispatchEvent(new CustomEvent("theme-css-updated"));
+    }
     onNotice("自定义 CSS 已应用");
   }
 
   return (
     <div className="theme-section-page">
-      <p className="ts-13 text-[var(--c-text)] mb-3 leading-relaxed">
-        {"编写自定义 CSS，覆盖 :root 变量或为任意元素添加样式。修改后点击「应用」生效。"}
-      </p>
+      <NightSideTabs state={night} dayValue={localCSS} />
       <textarea
         className="ui-textarea font-mono ts-13 leading-relaxed flex-1"
         style={{ minHeight: 280, resize: "none", scrollbarWidth: "none" }}
         placeholder={'[data-ui="card"] {\n  border-radius: 14px;\n}\n\n.ui-btn {\n  border-radius: 999px;\n}'}
-        value={localCSS}
-        onChange={(e) => setLocalCSS(e.target.value)}
+        value={editing}
+        onChange={(e) => setEditing(e.target.value)}
         spellCheck={false}
       />
       <div className="flex gap-2 mt-3 items-center">
-        <CSSSchemeBar target="global" currentCSS={localCSS} onLoad={setLocalCSS} />
-        <button type="button" className="ui-btn ui-btn-outline flex-1" onClick={() => setLocalCSS("")}>清除</button>
+        <CSSSchemeBar target="global" currentCSS={editing} onLoad={setEditing} />
+        <button type="button" className="ui-btn ui-btn-outline flex-1" onClick={() => setEditing("")}>清除</button>
         <button type="button" className="ui-btn ui-btn-soft-action flex-1" onClick={handleApply}>应用</button>
       </div>
     </div>
