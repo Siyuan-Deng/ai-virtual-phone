@@ -4450,6 +4450,114 @@
     font-size: 12.5px;
 }
 
+/* 酒柜多选导出：卡上的勾选圈、换掉底栏的选择条、导出弹层里的清单 */
+.mix-header-select[data-active="true"] {
+    color: var(--mix-violet);
+}
+
+.mix-select-mark {
+    flex: 0 0 auto;
+    display: flex;
+    margin-left: auto;
+    pointer-events: none;
+}
+
+.mix-select-mark > i {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border: 1.5px solid rgba(142, 142, 147, 0.85);
+    border-radius: 50%;
+    color: #fff;
+}
+
+.mix-select-mark > i[data-on="true"] {
+    border-color: var(--mix-violet);
+    background: var(--mix-violet);
+}
+
+/* 海报卡：铺一层盖住整张卡，勾选圈放右上角；外观 CSS 把海报改成矮条时（按这层的高度认）自动居中 */
+.mix-mat-card > .mix-select-mark {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    margin: 0;
+    justify-content: flex-end;
+    container-type: size;
+}
+
+.mix-mat-card > .mix-select-mark > i {
+    align-self: flex-start;
+    margin: 8px;
+}
+
+@container (max-height: 120px) {
+    .mix-mat-card > .mix-select-mark > i {
+        align-self: center;
+        margin-right: 14px;
+    }
+}
+
+/* 压在封面图上：白圈垫一层暗底，深浅封面都看得见 */
+.mix-mat-card > .mix-mat-cover ~ .mix-select-mark > i:not([data-on="true"]) {
+    border-color: rgba(255, 255, 255, 0.9);
+    background: rgba(0, 0, 0, 0.28);
+}
+
+.mix-mat-card[data-dimmed="true"],
+.mix-mat-row[data-dimmed="true"] {
+    opacity: 0.4;
+}
+
+.mix-select-bar {
+    align-items: center;
+    gap: 8px;
+    min-height: calc(61px + env(safe-area-inset-bottom, 0px));
+}
+
+/* 选择器写长一点：外观 CSS 会改底栏的内边距，这条要和列表两边对齐 */
+.mixology-app .mix-nav.mix-select-bar.mix-select-bar {
+    padding-left: 16px;
+    padding-right: 16px;
+}
+
+.mix-select-count {
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
+    color: var(--mix-text);
+    white-space: nowrap;
+}
+
+.mix-select-bar .mix-pill-btn[disabled] {
+    opacity: 0.4;
+    pointer-events: none;
+}
+
+.mix-export-list {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 2px;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--mix-text);
+}
+
+.mix-export-kind {
+    display: flex;
+    gap: 12px;
+}
+
+.mix-export-kind b {
+    flex: 0 0 auto;
+    min-width: 2em;
+    font-weight: 500;
+    color: var(--mix-dim);
+}
+
 /* 本局记忆：「还有几轮没总结」+「现在总结」，下面接长期记忆列表（和剧情摘要列表同一个样子） */
 .mix-app-hall-row .mix-memory-view {
     margin-left: auto;

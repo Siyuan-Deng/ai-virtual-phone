@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-    Archive, ChevronLeft, Copy, Download, GlassWater, ImageDown, ImagePlus, Martini, MessageSquareDashed, MoreHorizontal, Palette, Pencil, Play, Plug, Plus, RefreshCw, Settings, Share2, SlidersHorizontal, Sparkles, Trash2, Upload, Users, Wine, X } from "lucide-react";
+    Archive, ChevronLeft, Copy, Download, GlassWater, ImageDown, ImagePlus, ListChecks, Martini, MessageSquareDashed, MoreHorizontal, Palette, Pencil, Play, Plug, Plus, RefreshCw, Settings, Share2, SlidersHorizontal, Sparkles, Trash2, Upload, Users, Wine, X } from "lucide-react";
 import {
     clearMixMaterialPublished,
     clearMixRecipePublished,
@@ -55,9 +55,10 @@ import {
 } from "@/lib/mixology/types";
 import { fetchCurrentAccount } from "@/lib/account-client";
 import { MixHallGoneError, shareHallMaterial, shareHallRecipe, updateHallMaterial, updateHallRecipe } from "@/lib/mixology/hall-client";
-import { exportMixMaterial, exportMixMaterialPng, exportMixRecipeFile, importMixRecipePack, mixTrustedMechanismNames, parseMixMaterialsFromJson, parseMixMaterialsFromPng, parseMixRecipeFile } from "@/lib/mixology/transfer";
+import { canExportMixMaterial, exportMixMaterial, exportMixMaterialPng, exportMixRecipeFile, importMixRecipePack, mixTrustedMechanismNames, parseMixMaterialsFromJson, parseMixMaterialsFromPng, parseMixRecipeFile } from "@/lib/mixology/transfer";
 import { MixGuideToggle, MixMaterialEditor, readCoverFile } from "./mixology-editor";
 import { MixAppCssSheet } from "./app-css-sheet";
+import { MixExportSheet } from "./export-sheet";
 import { MixSettingsSheet } from "./settings-sheet";
 import { SessionCustomCSS } from "@/components/ui/session-custom-css";
 import { nightSlotKeys } from "@/lib/night-mode";
@@ -246,6 +247,29 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
         () => cabinet.filter((m) => m.kind === cabinetKind),
         [cabinet, cabinetKind],
     );
+
+    // 酒柜多选导出：换格子不丢已选的，几格的材料能进同一个文件
+    const [selecting, setSelecting] = useState(false);
+    const [pickedIds, setPickedIds] = useState<string[]>([]);
+    const [exportOpen, setExportOpen] = useState(false);
+    const pickedMaterials = useMemo(
+        () => MIX_SLOT_ORDER.flatMap((kind) => cabinet.filter((m) => m.kind === kind && pickedIds.includes(m.id) && canExportMixMaterial(m))),
+        [cabinet, pickedIds],
+    );
+    const pageExportable = cabinetFiltered.filter(canExportMixMaterial);
+    const pageAllPicked = pageExportable.length > 0 && pageExportable.every((m) => pickedIds.includes(m.id));
+    const stopSelecting = () => { setSelecting(false); setPickedIds([]); setExportOpen(false); };
+    const togglePicked = (material: MixMaterial) => {
+        if (!canExportMixMaterial(material)) {
+            showToast(isMixBuiltinId(material.id) ? "官方件大家都有，不用导出。" : "从集市或配方里导入的别人的作品不能导出。");
+            return;
+        }
+        setPickedIds((ids) => (ids.includes(material.id) ? ids.filter((id) => id !== material.id) : [...ids, material.id]));
+    };
+    const togglePage = () => {
+        const page = pageExportable.map((m) => m.id);
+        setPickedIds((ids) => (pageAllPicked ? ids.filter((id) => !page.includes(id)) : [...new Set([...ids, ...page])]));
+    };
 
     /** 吧台每格已放的材料实体（一格可能叠了多件，按顺序取全） */
     const slotMaterials = useMemo(() => {
@@ -658,6 +682,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
     // 酒柜详情里的评论区：自己发布过的（publishedId）或从酒材页整件入柜的
     // （imported 且 id 就是线上 id，前缀 mxi_）能对上线上条目；随配方连料入柜的
     // 材料 id 是作者本地 id，线上没有对应条目，不显示评论区。
+    const pickedCount = (kind: MixMaterialKind) => (tab === "cabinet" && selecting ? pickedMaterials.filter((m) => m.kind === kind).length : 0);
     const detailHallId = detail && hallOn
         ? detail.publishedId ?? (detail.imported && detail.id.startsWith("mxi_") ? detail.id : null)
         : null;
@@ -695,6 +720,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                         ) : null}
                         <button type="button" className="mix-icon-btn" onClick={() => setConnectorsOpen(true)} aria-label="连接器" title="连接器：给机括用的外部接口"><Plug size={17} /></button>
                         <button type="button" className="mix-icon-btn" onClick={() => importFileRef.current?.click()} aria-label="导入材料" title="从文件导入"><Upload size={17} /></button>
+                        <button type="button" className="mix-icon-btn mix-header-select" data-active={selecting ? "true" : undefined} onClick={() => (selecting ? stopSelecting() : setSelecting(true))} aria-label="多选导出" title="多选导出：几件材料导出成一个文件"><ListChecks size={17} /></button>
                     </>
                 ) : null}
                 {tab === "menu" || tab === "hall" ? (
@@ -733,7 +759,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                     key={kind}
                                 >
                                     <span>{MIX_KIND_LABELS[kind]}</span>
-                                    <small>{MIX_KIND_SECTION_LABELS[kind]}</small>
+                                    <small>{pickedCount(kind) ? `已选 ${pickedCount(kind)}` : MIX_KIND_SECTION_LABELS[kind]}</small>
                                 </button>
                             );
                         })}
@@ -918,11 +944,13 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                         preview={mixMatHasAutoCover(material) ? <MixMatAutoCover material={material} /> : undefined}
                                         badge={isMixBuiltinId(material.id)
                                             ? "官方"
-                                            : !hallOn || material.imported || mixCloudState(material) === "local"
+                                            : selecting || !hallOn || material.imported || mixCloudState(material) === "local"
                                                 ? undefined
                                                 : mixCloudState(material) === "dirty" ? "有未上架修改" : "已上架"}
                                         author={!isMixBuiltinId(material.id) ? material.author : undefined}
-                                        onClick={() => setDetail(material)}
+                                        selected={selecting && canExportMixMaterial(material) ? pickedIds.includes(material.id) : undefined}
+                                        dimmed={selecting && !canExportMixMaterial(material)}
+                                        onClick={() => (selecting ? togglePicked(material) : setDetail(material))}
                                         key={material.id}
                                     />
                                 ))}
@@ -997,7 +1025,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
             </div>
 
             {/* 悬浮创建按钮：必须在滚动容器之外，否则列表滚动后按钮会跟着内容坐标漂移 */}
-            {tab === "cabinet" ? (
+            {tab === "cabinet" && !selecting ? (
                 <button
                     type="button"
                     className="mix-fab"
@@ -1009,6 +1037,15 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                 </button>
             ) : null}
 
+            {/* 多选时底栏换成选择条，退出就换回来 */}
+            {tab === "cabinet" && selecting ? (
+                <div className="mix-nav mix-select-bar">
+                    <button type="button" className="mix-pill-btn" data-tone="ghost" onClick={stopSelecting}>取消</button>
+                    <span className="mix-select-count">已选 {pickedMaterials.length} 件</span>
+                    <button type="button" className="mix-pill-btn" data-tone="ghost" disabled={pageExportable.length === 0} onClick={togglePage}>{pageAllPicked ? "这格不选" : "全选这格"}</button>
+                    <button type="button" className="mix-pill-btn" disabled={pickedMaterials.length === 0} onClick={() => setExportOpen(true)}>导出</button>
+                </div>
+            ) : (
             <div className="mix-nav">
                 {hallOn ? (
                     <>
@@ -1030,6 +1067,17 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                     <GlassWater size={19} strokeWidth={1.8} />对局
                 </button>
             </div>
+            )}
+
+            {exportOpen && pickedMaterials.length ? (
+                <MixExportSheet
+                    materials={pickedMaterials}
+                    profile={profile}
+                    onProfile={setProfile}
+                    onClose={() => setExportOpen(false)}
+                    onToast={showToast}
+                />
+            ) : null}
 
             {/* 材料详情 */}
             {detail ? (
@@ -1211,7 +1259,8 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                         </div>
                         <div className="mix-sheet-body">
                             <div className="mix-author-row mix-detail-author">
-                                {detail.imported ? (
+                                {/* 朋友发来的文件算本地作品（照样能改），但作者写的是文件里的名字 */}
+                                {detail.imported || (detail.author && detail.author !== profile.name) ? (
                                     <>
                                         <AuthorAvatar name={detail.author || "匿名调酒师"} avatar={detail.authorAvatar} />
                                         <span className="mix-author-name">@{detail.author || "匿名调酒师"}</span>
