@@ -24,6 +24,7 @@ import { MIX_KIND_LABELS, MIX_PANEL_DEFAULT_LAYOUT, mixEncoreRenderHtml, mixKind
 import { applyMixMacros, MIX_DEFAULT_USER_NAME } from "@/lib/mixology/assembler";
 import { MixPreviewInline } from "./mixology-preview";
 import { MixRichText } from "./rich-text";
+import { useMixLongPress } from "./use-long-press";
 
 const KIND_ICONS: Record<MixMaterialKind, typeof UserRound> = {
     character: UserRound,
@@ -128,6 +129,7 @@ export function MatCard({
     selected,
     dimmed,
     onClick,
+    onLongPress,
 }: {
     kind: MixMaterialKind;
     name: string;
@@ -144,7 +146,9 @@ export function MatCard({
     /** 多选中选不了的件：压暗，不画勾选圈 */
     dimmed?: boolean;
     onClick: () => void;
+    onLongPress?: () => void;
 }) {
+    const pressProps = useMixLongPress(onLongPress);
     const mark = selected === undefined ? null : (
         <span className="mix-select-mark" aria-hidden="true"><i data-on={selected ? "true" : undefined}>{selected ? <Check size={14} strokeWidth={3} /> : null}</i></span>
     );
@@ -165,7 +169,7 @@ export function MatCard({
     const authorInline = author && (flowCover || liveCover);
     if (mixKindHasCover(kind)) {
         return (
-            <div className="mix-mat-card" data-kind={kind} data-poster="true" data-live={liveCover ? "true" : undefined} data-flow={flowCover ? "true" : undefined} data-selected={selected ? "true" : undefined} data-dimmed={dimmed ? "true" : undefined} onClick={onClick}>
+            <div className="mix-mat-card" data-kind={kind} data-poster="true" data-live={liveCover ? "true" : undefined} data-flow={flowCover ? "true" : undefined} data-selected={selected ? "true" : undefined} data-dimmed={dimmed ? "true" : undefined} onClick={onClick} {...pressProps}>
                 {shownCover ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img className="mix-mat-cover" src={shownCover} alt={name} onError={() => setCoverBroken(true)} />
@@ -190,7 +194,7 @@ export function MatCard({
     }
 
     return (
-        <div className="mix-mat-row" data-kind={kind} data-selected={selected ? "true" : undefined} data-dimmed={dimmed ? "true" : undefined} onClick={onClick}>
+        <div className="mix-mat-row" data-kind={kind} data-selected={selected ? "true" : undefined} data-dimmed={dimmed ? "true" : undefined} onClick={onClick} {...pressProps}>
             <div className="mix-mat-row-glyph"><MixKindAvatar kind={kind} avatar={kind === "persona" ? cover : undefined} size={22} avatarSize={44} /></div>
             <div className="mix-mat-info">
                 <div className="mix-mat-name">

@@ -4450,11 +4450,14 @@
     font-size: 12.5px;
 }
 
-/* 酒柜多选导出：卡上的勾选圈、换掉底栏的选择条、导出弹层里的清单 */
-.mix-header-select[data-active="true"] {
-    color: var(--mix-violet);
+/* 能长按的（酒柜里的材料、文件夹）：不让系统弹出选中 / 长按菜单 */
+[data-pressable="true"] {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
 }
 
+/* 酒柜多选：卡上的勾选圈、换掉底栏的选择条、导出弹层里的清单 */
 .mix-select-mark {
     flex: 0 0 auto;
     display: flex;
@@ -4602,11 +4605,6 @@
 
 .mix-folder-back {
     margin-left: -8px;
-}
-
-/* 点进文件夹后，这个文件夹里没东西的格子 */
-.mix-chip[data-none="true"] {
-    opacity: 0.4;
 }
 
 /* 选文件夹的下拉：系统箭头贴着右边框，换成自己画的 */

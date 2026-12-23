@@ -6,7 +6,7 @@
 import { kvGet, kvRemove, kvSet, registerKvMigration } from "../kv-db";
 import { loadWorldBooks } from "../settings-storage";
 import { hasMixWorldbookLink, withLiveWorldbook } from "./library-import";
-import { forgetMixFolderItem } from "./folders";
+import { forgetMixFolderItem, splitSharedMixFolders } from "./folders";
 import type {
     MixConnector,
     MixMaterial,
@@ -372,6 +372,15 @@ export function deleteMixSession(id: string): void {
     kvRemove(MIX_SESSION_BG_PREFIX + id);
     kvRemove(MIX_SESSION_MEMORY_PREFIX + id);
     forgetMixFolderItem(id);
+}
+
+/** 文件夹刚上线那一版是各格共用一套：打开独家特调时按里面的东西拆成各处自己的 */
+export function migrateMixFolders(): void {
+    splitSharedMixFolders([
+        ...loadMixCabinet().filter((m) => m.kind !== "character").map((m) => ({ id: m.id, scope: m.kind })),
+        ...loadMixRecipes().map((r) => ({ id: r.id, scope: "recipe" as const })),
+        ...loadMixSessions().map((s) => ({ id: s.id, scope: "game" as const })),
+    ]);
 }
 
 /** 这一局的长期记忆和单独的记忆设置，见 memory.ts */
