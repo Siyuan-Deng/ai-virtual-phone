@@ -30,6 +30,7 @@ import {
     saveMixMaterial,
     saveMixProfile,
     saveMixRecipe,
+    withKeptMixCover,
     type MixProfile,
 } from "@/lib/mixology/storage";
 import { deleteMixFolder, ensureMixFolder, fileMixItems, groupByMixFolder, loadMixFolderPlaces, loadMixFolders, mixFolderChoiceName, mixFolderNameFromFile, moveToMixFolder, patchMixFolder, type MixFolder, type MixFolderChoice, type MixFolderItem, type MixFolderScope } from "@/lib/mixology/folders";
@@ -155,6 +156,8 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
     const [detail, setDetail] = useState<MixMaterial | null>(null);
     // 导入的角色卡内容改不了，封面可以自己配一张（列表、对局背景都用它）
     const detailCoverRef = useRef<HTMLInputElement | null>(null);
+    /** 导入的角色卡的「上传替换」 */
+    const detailCardRef = useRef<HTMLInputElement | null>(null);
     // 整个 App 的界面 CSS（日间一份，夜间搭配另配）；编辑面板在吧台/对局等页的右上角
     const [appCss, setAppCss] = useState(() => loadMixAppCss());
     const [cssOpen, setCssOpen] = useState(false);
@@ -490,6 +493,20 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
     const [editorSeq, setEditorSeq] = useState(0);
 
     /**
+     * 「上传替换」从文件里挑哪一件：只认同一种的；有好几件时先认同名的，没有同名的才用第一件。
+     * 一件都没有就提示一声，返回 null。
+     */
+    const pickReplacement = (materials: MixMaterial[], kind: MixMaterialKind, name?: string): MixMaterial | null => {
+        const sameKind = materials.filter((m) => m.kind === kind);
+        if (sameKind.length === 0) {
+            const kinds = [...new Set(materials.map((m) => MIX_KIND_LABELS[m.kind]))];
+            showToast(`这个文件里没有${MIX_KIND_LABELS[kind]}${kinds.length ? `，只有${kinds.join("、")}` : ""}。`);
+            return null;
+        }
+        return sameKind.find((m) => m.name === name) ?? sameKind[0];
+    };
+
+    /**
      * 编辑器里的「上传替换」：用文件内容替掉表单，但身份与云端关联留在原件上——
      * id 不变，保存后覆盖同一条；已上架的那条也还认得它，点更新仍是覆盖而不是另发。
      */
@@ -501,12 +518,8 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                 ? parseMixMaterialsFromPng(await file.arrayBuffer())
                 : parseMixMaterialsFromJson(await file.text());
             // 一件都认不出时解析函数自己会抛错，所以走到这里 materials 一定非空
-            const picked = materials.find((m) => m.kind === editor.kind);
-            if (!picked) {
-                const kinds = [...new Set(materials.map((m) => MIX_KIND_LABELS[m.kind]))];
-                showToast(`这个文件里没有${MIX_KIND_LABELS[editor.kind]}，只有${kinds.join("、")}。`);
-                return;
-            }
+            const picked = pickReplacement(materials, editor.kind, editor.initial?.name);
+            if (!picked) return;
             const keep = editor.initial;
             const apply = () => {
                 setEditor({
@@ -537,6 +550,45 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                 return;
             }
             apply();
+        } catch (error) {
+            showToast(error instanceof Error ? error.message : "读取失败");
+        }
+    };
+
+    /**
+     * 导入的别人的角色卡正文封着、进不了编辑器，「上传替换」就直接换掉柜里这一张：
+     * id、署名、imported 都留着，用到它的配方和对局不用重放，内容照旧看不了改不了。
+     * 这种卡多半是跟着配方文件来的，所以配方文件也认，从里面挑出角色卡。
+     */
+    const handleSealedCardReplace = async (target: MixMaterial, file: File | undefined) => {
+        if (!file) return;
+        try {
+            const isPng = file.type === "image/png" || /\.png$/i.test(file.name);
+            const text = isPng ? "" : await file.text();
+            const materials = isPng
+                ? parseMixMaterialsFromPng(await file.arrayBuffer())
+                : parseMixRecipeFile(text)?.materials ?? parseMixMaterialsFromJson(text);
+            const picked = pickReplacement(materials, "character", target.name);
+            if (!picked) return;
+            setConfirm({
+                title: "更新这张角色卡？",
+                body: <>「{target.name}」会整份换成文件里的{picked.name === target.name ? "那一份" : `「${picked.name}」`}。<br />用到它的配方和对局不用重新放，下一轮就是新的。</>,
+                confirmText: "更新",
+                run: () => {
+                    const keep = getMixMaterial(target.id) ?? target;
+                    saveMixMaterial(withKeptMixCover({
+                        ...picked,
+                        id: keep.id,
+                        createdAt: keep.createdAt,
+                        author: keep.author || picked.author,
+                        authorAvatar: keep.authorAvatar,
+                        imported: true,
+                    } as MixMaterial));
+                    setDetail(getMixMaterial(keep.id));
+                    refresh();
+                    showToast(`「${picked.name}」已更新。`);
+                },
+            });
         } catch (error) {
             showToast(error instanceof Error ? error.message : "读取失败");
         }
@@ -1452,6 +1504,22 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                             ) : null}
                             {detail.imported && detail.kind === "character" ? (
                                 <>
+                                    <button
+                                        type="button"
+                                        className="mix-icon-btn"
+                                        onClick={() => detailCardRef.current?.click()}
+                                        aria-label="上传替换"
+                                        title="上传文件更新这张卡（JSON / PNG 卡 / 配方文件）"
+                                    >
+                                        <Upload size={16} />
+                                    </button>
+                                    <input
+                                        ref={detailCardRef}
+                                        type="file"
+                                        accept="application/json,.json,image/png,.png"
+                                        style={{ display: "none" }}
+                                        onChange={(e) => { void handleSealedCardReplace(detail, e.target.files?.[0]); e.target.value = ""; }}
+                                    />
                                     <button
                                         type="button"
                                         className="mix-icon-btn"
