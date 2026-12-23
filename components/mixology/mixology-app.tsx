@@ -4,9 +4,9 @@
 // 酒柜（十类材料 TAG + 瀑布与列表）/ 对局（酒局记录）。
 // 视觉：近黑 + 紫罗兰 + 琥珀金的暗色酒吧质感，见 styles/mixology.css。
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-    Archive, ChevronLeft, Copy, Download, GlassWater, ImageDown, ImagePlus, ListChecks, Martini, MessageSquareDashed, MoreHorizontal, Palette, Pencil, Play, Plug, Plus, RefreshCw, Settings, Share2, SlidersHorizontal, Sparkles, Trash2, Upload, Users, Wine, X } from "lucide-react";
+    Archive, ChevronLeft, Copy, Download, FolderInput, GlassWater, ImageDown, ImagePlus, ListChecks, Martini, MessageSquareDashed, MoreHorizontal, Palette, Pencil, Play, Plug, Plus, RefreshCw, Settings, Share2, SlidersHorizontal, Sparkles, Trash2, Upload, Users, Wine, X } from "lucide-react";
 import {
     clearMixMaterialPublished,
     clearMixRecipePublished,
@@ -31,6 +31,7 @@ import {
     saveMixRecipe,
     type MixProfile,
 } from "@/lib/mixology/storage";
+import { deleteMixFolder, groupByMixFolder, loadMixFolderPlaces, loadMixFolders, mixFolderNameFromFile, moveToMixFolder, patchMixFolder, settleMixFolderChoice, type MixFolder, type MixFolderChoice } from "@/lib/mixology/folders";
 import { mixRoundCount, runMixSessionStart, startMixSession } from "@/lib/mixology/engine";
 import { disposeMixSandboxesForMaterial } from "@/lib/mixology/mechanism-runtime";
 import { mixKindRunsActiveCode } from "@/lib/mixology/types";
@@ -59,6 +60,7 @@ import { canExportMixMaterial, exportMixMaterial, exportMixMaterialPng, exportMi
 import { MixGuideToggle, MixMaterialEditor, readCoverFile } from "./mixology-editor";
 import { MixAppCssSheet } from "./app-css-sheet";
 import { MixExportSheet } from "./export-sheet";
+import { MixFolderField, MixFolderMenu, MixFolderMoveSheet, MixFolderNameSheet, MixFolderRow, MixImportSheet } from "./folders";
 import { MixSettingsSheet } from "./settings-sheet";
 import { SessionCustomCSS } from "@/components/ui/session-custom-css";
 import { nightSlotKeys } from "@/lib/night-mode";
@@ -97,6 +99,8 @@ async function readAvatarFile(file: File): Promise<string> {
 }
 
 type MixTab = "menu" | "hall" | "bar" | "cabinet" | "games";
+/** 能分文件夹的三处列表 */
+type MixFolderArea = "cabinet" | "recipes" | "games";
 
 /**
  * 酒局列表上的名字：「角色名 · 配方名」。配方名本身已经以角色名开头的
@@ -118,6 +122,18 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
     const [recipes, setRecipes] = useState<MixRecipe[]>(() => loadMixRecipes());
     const [sessions, setSessions] = useState<MixSession[]>(() => loadMixSessions());
     const [cabinetKind, setCabinetKind] = useState<MixMaterialKind>("character");
+    // 文件夹：酒柜（角色卡除外）、我的配方、对局共用一套；正看着哪个，三处各记各的（没有就是最外层）
+    const [folders, setFolders] = useState<MixFolder[]>(() => loadMixFolders());
+    const [places, setPlaces] = useState(() => loadMixFolderPlaces());
+    const [openFolders, setOpenFolders] = useState<Partial<Record<MixFolderArea, string>>>({});
+    const [pickerFolderId, setPickerFolderId] = useState<string | null>(null);
+    const [folderMenu, setFolderMenu] = useState<MixFolder | null>(null);
+    const [folderRenaming, setFolderRenaming] = useState<MixFolder | null>(null);
+    const [moving, setMoving] = useState<{ title: string; ids: string[] } | null>(null);
+    const [importing, setImporting] = useState<{ title: string; name: string; materials: MixMaterial[]; run: (folderId: string | null) => void } | null>(null);
+    const bodyRef = useRef<HTMLDivElement | null>(null);
+    const chipRowRef = useRef<HTMLDivElement | null>(null);
+    const rootScroll = useRef<Partial<Record<MixFolderArea, number>>>({});
     // 酒材/配方页手动刷新：令牌触发子组件重拉，loading 驱动头部图标旋转
     const [hallReload, setHallReload] = useState(0);
     const [hallLoading, setHallLoading] = useState(false);
@@ -182,7 +198,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
     const [slotEditor, setSlotEditor] = useState<MixMaterialKind | null>(null);
     const [nameSheetOpen, setNameSheetOpen] = useState(false);
     /** 对局列表上改某一局的备注 */
-    const [noteEdit, setNoteEdit] = useState<{ id: string; label: string; draft: string } | null>(null);
+    const [noteEdit, setNoteEdit] = useState<{ id: string; label: string; draft: string; folder: MixFolderChoice } | null>(null);
     const [recipeName, setRecipeName] = useState("");
     const [openingPicker, setOpeningPicker] = useState<MixRecipe | null>(null);
     const [playing, setPlaying] = useState<string | null>(null);
@@ -220,6 +236,8 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
         setCabinet(loadMixCabinet());
         setRecipes(loadMixRecipes());
         setSessions(loadMixSessions());
+        setFolders(loadMixFolders());
+        setPlaces(loadMixFolderPlaces());
     }, []);
 
     // 小卷工具直写酒柜/配方后广播这个事件——不监听的话，App 开着时
@@ -239,6 +257,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
         if (!material) { showToast("没找到这件材料。"); return; }
         refresh();
         setTab("cabinet");
+        setOpenFolders((prev) => ({ ...prev, cabinet: undefined }));
         setCabinetKind(material.kind);
         setEditor({ kind: material.kind, initial: material });
     }, [refresh, showToast]);
@@ -248,27 +267,105 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
         [cabinet, cabinetKind],
     );
 
-    // 酒柜多选导出：换格子不丢已选的，几格的材料能进同一个文件
+    // ── 文件夹 ──
+    const folderArea: MixFolderArea | null = tab === "cabinet"
+        ? (cabinetKind === "character" ? null : "cabinet")
+        : tab === "games" ? "games" : tab === "bar" && barTab === "mine" ? "recipes" : null;
+    const openFolder = (() => {
+        const id = folderArea ? openFolders[folderArea] : undefined;
+        const folder = id ? folders.find((f) => f.id === id) : undefined;
+        if (!folder) return null;
+        // 配方和对局只有一个列表：里面空了就直接回最外层。酒柜还能换格看，空着也留在里面
+        if (folderArea === "recipes" && !recipes.some((r) => places[r.id] === folder.id)) return null;
+        if (folderArea === "games" && !sessions.some((s) => places[s.id] === folder.id)) return null;
+        return folder;
+    })();
+    const openFolderId = openFolder?.id ?? null;
+    const enterFolder = (folder: MixFolder) => {
+        if (!folderArea) return;
+        rootScroll.current[folderArea] = bodyRef.current?.scrollTop ?? 0;
+        setOpenFolders((prev) => ({ ...prev, [folderArea]: folder.id }));
+    };
+    const leaveFolder = () => {
+        if (folderArea) setOpenFolders((prev) => ({ ...prev, [folderArea]: undefined }));
+    };
+    // 点进文件夹从头看，出来回到刚才的位置
+    useLayoutEffect(() => {
+        if (bodyRef.current && folderArea) bodyRef.current.scrollTop = openFolderId ? 0 : rootScroll.current[folderArea] ?? 0;
+        // 进出文件夹时那排格子的宽度会变，把正看着的那格放回中间
+        const row = chipRowRef.current;
+        const active = row?.querySelector<HTMLElement>('.mix-chip[data-active="true"]');
+        if (row && active) {
+            const offset = active.getBoundingClientRect().left - row.getBoundingClientRect().left;
+            row.scrollLeft += offset - (row.clientWidth - active.offsetWidth) / 2;
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在进出文件夹时动，换页签照旧
+    }, [openFolderId]);
+    /** 每个文件夹一共有几件：各格材料、配方、对局都算 */
+    const folderTotals = useMemo(() => {
+        const totals: Record<string, number> = {};
+        for (const { id } of [...cabinet.filter((m) => m.kind !== "character"), ...recipes, ...sessions]) {
+            if (places[id]) totals[places[id]] = (totals[places[id]] ?? 0) + 1;
+        }
+        return totals;
+    }, [cabinet, recipes, sessions, places]);
+    const cabinetView = cabinetKind === "character"
+        ? { groups: [], items: cabinetFiltered }
+        : groupByMixFolder(cabinetFiltered, folders, places, openFolderId);
+    // 哪儿都没东西的文件夹留在酒柜最外层，不然就找不到它、也删不掉了
+    const emptyFolders = folderArea === "cabinet" && !openFolderId ? folders.filter((f) => !folderTotals[f.id]) : [];
+    const recipesView = groupByMixFolder(recipes, folders, places, openFolderId);
+    const sessionsView = groupByMixFolder(sessions, folders, places, openFolderId);
+    const pickerView = slotPicker
+        ? groupByMixFolder(listMixPickables(slotPicker), slotPicker === "character" ? [] : folders, places, slotPicker === "character" ? null : pickerFolderId)
+        : { groups: [], items: [] };
+    const pickerFolder = slotPicker && pickerFolderId ? folders.find((f) => f.id === pickerFolderId) ?? null : null;
+    useEffect(() => { setPickerFolderId(null); }, [slotPicker]);
+
+    const handleMove = (folderId: string | null) => {
+        if (!moving) return;
+        moveToMixFolder(moving.ids, folderId);
+        const name = loadMixFolders().find((f) => f.id === folderId)?.name;
+        setMoving(null);
+        stopSelecting();
+        refresh();
+        showToast(name ? `已移到「${name}」。` : "已移出文件夹。");
+    };
+
+    // 酒柜多选：换格子、进出文件夹都不丢已选的，几格的材料能一起移动、导出成一个文件
     const [selecting, setSelecting] = useState(false);
     const [pickedIds, setPickedIds] = useState<string[]>([]);
-    const [exportOpen, setExportOpen] = useState(false);
+    const [exporting, setExporting] = useState<{ materials: MixMaterial[]; name?: string } | null>(null);
+    /** 别人的作品能挑来移动，不能导出；角色卡不分文件夹，别人的角色卡就两样都不行 */
+    const canPick = (m: MixMaterial) => (m.kind === "character" ? canExportMixMaterial(m) : !isMixBuiltinId(m.id));
     const pickedMaterials = useMemo(
-        () => MIX_SLOT_ORDER.flatMap((kind) => cabinet.filter((m) => m.kind === kind && pickedIds.includes(m.id) && canExportMixMaterial(m))),
+        () => MIX_SLOT_ORDER.flatMap((kind) => cabinet.filter((m) => m.kind === kind && pickedIds.includes(m.id))),
         [cabinet, pickedIds],
     );
-    const pageExportable = cabinetFiltered.filter(canExportMixMaterial);
-    const pageAllPicked = pageExportable.length > 0 && pageExportable.every((m) => pickedIds.includes(m.id));
-    const stopSelecting = () => { setSelecting(false); setPickedIds([]); setExportOpen(false); };
+    const pickedMovable = pickedMaterials.filter((m) => m.kind !== "character");
+    const pageItems = cabinetView.items.filter(canPick);
+    const pageAllPicked = pageItems.length > 0 && pageItems.every((m) => pickedIds.includes(m.id));
+    const stopSelecting = () => { setSelecting(false); setPickedIds([]); };
     const togglePicked = (material: MixMaterial) => {
-        if (!canExportMixMaterial(material)) {
-            showToast(isMixBuiltinId(material.id) ? "官方件大家都有，不用导出。" : "从集市或配方里导入的别人的作品不能导出。");
+        if (!canPick(material)) {
+            showToast("从集市或配方里导入的别人的作品不能导出。");
             return;
         }
         setPickedIds((ids) => (ids.includes(material.id) ? ids.filter((id) => id !== material.id) : [...ids, material.id]));
     };
     const togglePage = () => {
-        const page = pageExportable.map((m) => m.id);
+        const page = pageItems.map((m) => m.id);
         setPickedIds((ids) => (pageAllPicked ? ids.filter((id) => !page.includes(id)) : [...new Set([...ids, ...page])]));
+    };
+    /** 打开导出弹层：里面夹着别人的作品就只导自己的，并说一声 */
+    const openExport = (materials: MixMaterial[], name?: string) => {
+        const own = materials.filter(canExportMixMaterial);
+        if (!own.length) {
+            showToast("从集市或配方里导入的别人的作品不能导出。");
+            return;
+        }
+        setExporting({ materials: own, name });
+        if (own.length < materials.length) showToast(`有 ${materials.length - own.length} 件是导入的别人的作品，不会导出。`);
     };
 
     /** 吧台每格已放的材料实体（一格可能叠了多件，按顺序取全） */
@@ -461,10 +558,18 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                 // 配方文件（整杯打包）：配方与材料按他人作品落库——搭配可换、内容不可改、不能发布
                 const pack = parseMixRecipeFile(await file.text());
                 if (pack) {
-                    const finishPack = () => {
-                        showToast(importMixRecipePack(pack));
-                        refresh();
-                    };
+                    const finishPack = () => setImporting({
+                        title: `导入配方「${pack.recipe.name}」`,
+                        name: mixFolderNameFromFile(file.name) || pack.recipe.name,
+                        materials: pack.materials,
+                        run: (folderId) => {
+                            showToast(importMixRecipePack(pack));
+                            // 柜里已经有自己原件的那几件（没有被这份盖掉）留在原处
+                            const landed = pack.materials.filter((m) => m.kind !== "character" && getMixMaterial(m.id)?.imported).map((m) => m.id);
+                            moveToMixFolder(getMixRecipe(pack.recipe.id)?.imported ? [...landed, pack.recipe.id] : landed, folderId);
+                            refresh();
+                        },
+                    });
                     // 整杯打包里夹着信任模式的机括：和单件导入一样，入柜前明示
                     const trustedInPack = mixTrustedMechanismNames(pack.materials);
                     if (trustedInPack.length) {
@@ -483,11 +588,16 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
             const materials = isPng
                 ? parseMixMaterialsFromPng(await file.arrayBuffer())
                 : parseMixMaterialsFromJson(await file.text());
-            const finish = () => {
+            const land = (folderId: string | null) => {
                 materials.forEach(saveMixMaterial);
+                if (folderId) moveToMixFolder(materials.filter((m) => m.kind !== "character").map((m) => m.id), folderId);
                 refresh();
                 showToast(materials.length > 1 ? `已导入 ${materials.length} 件材料。` : `「${materials[0].name}」已入柜。`);
             };
+            // 好几件才问放哪；只有一件就放在正看着的地方
+            const finish = () => (materials.length > 1 && materials.some((m) => m.kind !== "character")
+                ? setImporting({ title: `导入 ${materials.length} 件`, name: mixFolderNameFromFile(file.name), materials, run: land })
+                : land(openFolderId));
             // 文件里带信任模式的机括：入柜前明示（它不进沙盒，能碰本机数据）
             const trustedOnes = mixTrustedMechanismNames(materials);
             if (trustedOnes.length) {
@@ -691,18 +801,21 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
         <div className="mixology-app">
             <SessionCustomCSS css={appCss} scope=".mixology-app" nightKey={nightSlotKeys.mixology} />
             <div className="mix-header">
-                <button type="button" className="mix-icon-btn" onClick={onClose} aria-label="关闭"><ChevronLeft size={20} /></button>
-                <div className="mix-header-title">独家<em>特调</em></div>
+                <button type="button" className="mix-icon-btn" onClick={openFolder ? leaveFolder : onClose} aria-label={openFolder ? "返回" : "关闭"}><ChevronLeft size={20} /></button>
+                <div className="mix-header-title">{openFolder ? openFolder.name : <>独家<em>特调</em></>}</div>
+                {openFolder ? (
+                    <button type="button" className="mix-icon-btn" onClick={() => setFolderMenu(openFolder)} aria-label="文件夹操作" title="文件夹操作"><MoreHorizontal size={18} /></button>
+                ) : null}
                 {/* 酒柜页头部已经挤满（资料/连接器/导入），界面外观入口放在其余各页 */}
-                {tab !== "cabinet" ? (
+                {tab !== "cabinet" && !openFolder ? (
                     <button type="button" className="mix-icon-btn mix-header-css" onClick={() => setCssOpen(true)} aria-label="界面外观" title="界面外观：自定义独家特调的样式"><Palette size={17} /></button>
                 ) : null}
-                {tab === "bar" || tab === "games" ? (
+                {(tab === "bar" || tab === "games") && !openFolder ? (
                     <button type="button" className="mix-icon-btn mix-header-settings" onClick={() => setSettingsOpen(true)} aria-label="设置" title="设置"><Settings size={17} /></button>
                 ) : null}
                 {tab === "cabinet" ? (
                     <>
-                        {hallOn ? (
+                        {hallOn && !openFolder ? (
                         <button
                             type="button"
                             className="mix-profile-chip"
@@ -718,9 +831,11 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                             <Pencil size={12} />
                         </button>
                         ) : null}
+                        {openFolder ? null : (
                         <button type="button" className="mix-icon-btn" onClick={() => setConnectorsOpen(true)} aria-label="连接器" title="连接器：给机括用的外部接口"><Plug size={17} /></button>
+                        )}
                         <button type="button" className="mix-icon-btn" onClick={() => importFileRef.current?.click()} aria-label="导入材料" title="从文件导入"><Upload size={17} /></button>
-                        <button type="button" className="mix-icon-btn mix-header-select" data-active={selecting ? "true" : undefined} onClick={() => (selecting ? stopSelecting() : setSelecting(true))} aria-label="多选导出" title="多选导出：几件材料导出成一个文件"><ListChecks size={17} /></button>
+                        <button type="button" className="mix-icon-btn mix-header-select" data-active={selecting ? "true" : undefined} onClick={() => (selecting ? stopSelecting() : setSelecting(true))} aria-label="多选" title="多选：几件材料一起移动或导出"><ListChecks size={17} /></button>
                     </>
                 ) : null}
                 {tab === "menu" || tab === "hall" ? (
@@ -746,20 +861,23 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
             {/* TAG 行在滚动容器之外：真固定，橡皮筋回弹只作用下面的内容区 */}
             {tab === "menu" || tab === "cabinet" ? (
                 <div className="mix-topbar">
-                    <div className="mix-chip-row">
-                        {MIX_SLOT_ORDER.map((kind) => {
+                    <div className="mix-chip-row" ref={chipRowRef}>
+                        {/* 文件夹里不放角色卡，那一格收起；空着的格子压淡 */}
+                        {MIX_SLOT_ORDER.filter((kind) => !(openFolder && kind === "character")).map((kind) => {
                             const active = (tab === "menu" ? hallKind : cabinetKind) === kind;
+                            const inside = openFolder ? cabinet.filter((m) => m.kind === kind && places[m.id] === openFolder.id).length : 0;
                             return (
                                 <button
                                     type="button"
                                     className="mix-chip"
                                     data-two-line="true"
                                     data-active={active ? "true" : undefined}
+                                    data-none={openFolder && !inside && !active ? "true" : undefined}
                                     onClick={() => (tab === "menu" ? setHallKind(kind) : setCabinetKind(kind))}
                                     key={kind}
                                 >
                                     <span>{MIX_KIND_LABELS[kind]}</span>
-                                    <small>{pickedCount(kind) ? `已选 ${pickedCount(kind)}` : MIX_KIND_SECTION_LABELS[kind]}</small>
+                                    <small>{pickedCount(kind) ? `已选 ${pickedCount(kind)}` : openFolder ? (inside ? `${inside} 件` : "空") : MIX_KIND_SECTION_LABELS[kind]}</small>
                                 </button>
                             );
                         })}
@@ -767,7 +885,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                 </div>
             ) : null}
 
-            <div className="mix-body" data-fill={tab === "bar" && barTab === "create" ? "true" : undefined}>
+            <div className="mix-body" ref={bodyRef} data-fill={tab === "bar" && barTab === "create" ? "true" : undefined}>
                 {tab === "menu" ? (
                     <MixologyHall mode="menu" kind={hallKind} scope={hallScope} onToast={showToast} onImported={refresh} reloadToken={hallReload} onLoadingChange={setHallLoading} onEditLocal={openLocalEditor} />
                 ) : null}
@@ -864,7 +982,13 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                 去「创建配方」配齐材料，按下「调配」。
                             </div>
                         ) : (
-                            recipes.map((recipe) => {
+                            <>
+                            {recipesView.groups.length ? (
+                                <div className="mix-mat-list mix-folder-list">
+                                    {recipesView.groups.map(({ folder, items }) => <MixFolderRow folder={folder} names={items.map((r) => r.name)} onOpen={() => enterFolder(folder)} key={folder.id} />)}
+                                </div>
+                            ) : null}
+                            {recipesView.items.map((recipe) => {
                                 const recipeCardId = mixSlotFirstId(recipe.slots, "character");
                                 const card = recipeCardId ? cabinet.find((m) => m.id === recipeCardId) : null;
                                 const parts = MIX_SLOT_ORDER
@@ -918,23 +1042,32 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                         </div>
                                     </div>
                                 );
-                            })
+                            })}
+                            </>
                         )}
                     </>
                 ) : null}
 
                 {tab === "cabinet" ? (
                     <>
-                        {cabinetFiltered.length === 0 ? (
+                        {cabinetView.groups.length || emptyFolders.length ? (
+                            <div className="mix-mat-list mix-folder-list">
+                                {[...cabinetView.groups, ...emptyFolders.map((folder) => ({ folder, items: [] as MixMaterial[] }))].map(({ folder, items }) => {
+                                    const picked = selecting ? items.filter((m) => pickedIds.includes(m.id)).length : 0;
+                                    return <MixFolderRow folder={folder} names={items.map((m) => m.name)} badge={picked ? `已选 ${picked}` : undefined} onOpen={() => enterFolder(folder)} key={folder.id} />;
+                                })}
+                            </div>
+                        ) : null}
+                        {cabinetView.items.length === 0 ? (cabinetView.groups.length ? null : (
                             <div className="mix-empty">
                                 <Archive size={32} strokeWidth={1.4} />
                                 这一格还空着——
                                 <br />
                                 点右下角 ＋ 自建一件{MIX_KIND_LABELS[cabinetKind]}。
                             </div>
-                        ) : (
+                        )) : (
                             <div className={mixKindHasCover(cabinetKind) ? "mix-waterfall" : "mix-mat-list"}>
-                                {cabinetFiltered.map((material) => (
+                                {cabinetView.items.map((material) => (
                                     <MatCard
                                         kind={material.kind}
                                         name={material.name}
@@ -948,8 +1081,8 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                                 ? undefined
                                                 : mixCloudState(material) === "dirty" ? "有未上架修改" : "已上架"}
                                         author={!isMixBuiltinId(material.id) ? material.author : undefined}
-                                        selected={selecting && canExportMixMaterial(material) ? pickedIds.includes(material.id) : undefined}
-                                        dimmed={selecting && !canExportMixMaterial(material)}
+                                        selected={selecting && canPick(material) ? pickedIds.includes(material.id) : undefined}
+                                        dimmed={selecting && !canPick(material)}
                                         onClick={() => (selecting ? togglePicked(material) : setDetail(material))}
                                         key={material.id}
                                     />
@@ -961,7 +1094,12 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
 
                 {tab === "games" ? (
                     <>
-                        <div className="mix-section-title" style={{ marginTop: 14 }}>酒局<small>{sessions.length ? `${sessions.length} 场` : ""}</small></div>
+                        <div className="mix-section-title" style={{ marginTop: 14 }}>酒局<small>{sessions.length ? `${openFolder ? sessionsView.items.length : sessions.length} 场` : ""}</small></div>
+                        {sessionsView.groups.length ? (
+                            <div className="mix-mat-list mix-folder-list">
+                                {sessionsView.groups.map(({ folder, items }) => <MixFolderRow folder={folder} names={items.map((s) => s.note?.trim() || mixSessionLabel(s))} onOpen={() => enterFolder(folder)} key={folder.id} />)}
+                            </div>
+                        ) : null}
                         {sessions.length === 0 ? (
                             <div className="mix-empty">
                                 <Martini size={32} strokeWidth={1.4} />
@@ -970,7 +1108,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                 去吧台调一杯，按「开始」。
                             </div>
                         ) : (
-                            sessions.map((session) => {
+                            sessionsView.items.map((session) => {
                                 const sessionCardId = mixSlotFirstId(session.recipe.slots, "character");
                                 const card = sessionCardId ? cabinet.find((m) => m.id === sessionCardId) : null;
                                 const label = mixSessionLabel(session);
@@ -993,7 +1131,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                             className="mix-icon-btn"
                                             onClick={(e) => {
                                                 e.stopPropagation();
-                                                setNoteEdit({ id: session.id, label, draft: session.note ?? "" });
+                                                setNoteEdit({ id: session.id, label, draft: session.note ?? "", folder: { folderId: folders.some((f) => f.id === places[session.id]) ? places[session.id] : null } });
                                             }}
                                             aria-label="编辑备注"
                                         >
@@ -1042,8 +1180,9 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                 <div className="mix-nav mix-select-bar">
                     <button type="button" className="mix-pill-btn" data-tone="ghost" onClick={stopSelecting}>取消</button>
                     <span className="mix-select-count">已选 {pickedMaterials.length} 件</span>
-                    <button type="button" className="mix-pill-btn" data-tone="ghost" disabled={pageExportable.length === 0} onClick={togglePage}>{pageAllPicked ? "这格不选" : "全选这格"}</button>
-                    <button type="button" className="mix-pill-btn" disabled={pickedMaterials.length === 0} onClick={() => setExportOpen(true)}>导出</button>
+                    <button type="button" className="mix-pill-btn" data-tone="ghost" disabled={pageItems.length === 0} onClick={togglePage}>{pageAllPicked ? "全不选" : "全选"}</button>
+                    <button type="button" className="mix-pill-btn" disabled={pickedMovable.length === 0} onClick={() => setMoving({ title: `移动 ${pickedMovable.length} 件`, ids: pickedMovable.map((m) => m.id) })}>移动</button>
+                    <button type="button" className="mix-pill-btn" disabled={pickedMaterials.length === 0} onClick={() => openExport(pickedMaterials)}>导出</button>
                 </div>
             ) : (
             <div className="mix-nav">
@@ -1069,12 +1208,73 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
             </div>
             )}
 
-            {exportOpen && pickedMaterials.length ? (
+            {folderMenu ? (
+                <MixFolderMenu
+                    folder={folderMenu}
+                    onRename={() => { setFolderRenaming(folderMenu); setFolderMenu(null); }}
+                    onTogglePinned={() => { patchMixFolder(folderMenu.id, { pinned: !folderMenu.pinned }); setFolderMenu(null); refresh(); }}
+                    onExport={cabinet.some((m) => m.kind !== "character" && places[m.id] === folderMenu.id && canExportMixMaterial(m))
+                        ? () => {
+                            const target = folderMenu;
+                            setFolderMenu(null);
+                            openExport(MIX_SLOT_ORDER.flatMap((kind) => (kind === "character" ? [] : cabinet.filter((m) => m.kind === kind && places[m.id] === target.id))), target.name);
+                        }
+                        : undefined}
+                    onDelete={() => {
+                        const target = folderMenu;
+                        setFolderMenu(null);
+                        setConfirm({
+                            title: `删除「${target.name}」？`,
+                            body: <>只删文件夹，包含的材料、配方和对局都会保留。</>,
+                            confirmText: "删除",
+                            tone: "danger",
+                            run: () => { deleteMixFolder(target.id); refresh(); showToast(`「${target.name}」已删除，里面的都回到了外面。`); },
+                        });
+                    }}
+                    onClose={() => setFolderMenu(null)}
+                />
+            ) : null}
+
+            {folderRenaming ? (
+                <MixFolderNameSheet
+                    title="重命名文件夹"
+                    initial={folderRenaming.name}
+                    confirmText="保存"
+                    onSubmit={(name) => { patchMixFolder(folderRenaming.id, { name }); setFolderRenaming(null); refresh(); }}
+                    onClose={() => setFolderRenaming(null)}
+                />
+            ) : null}
+
+            {moving ? (
+                <MixFolderMoveSheet
+                    title={moving.title}
+                    folders={folders}
+                    totals={folderTotals}
+                    from={moving.ids.map((id) => (folders.some((f) => f.id === places[id]) ? places[id] : null))}
+                    onMove={handleMove}
+                    onClose={() => setMoving(null)}
+                />
+            ) : null}
+
+            {importing ? (
+                <MixImportSheet
+                    title={importing.title}
+                    materials={importing.materials}
+                    name={importing.name}
+                    folders={folders}
+                    currentId={openFolderId}
+                    onImport={(folderId) => { const run = importing.run; setImporting(null); run(folderId); }}
+                    onClose={() => setImporting(null)}
+                />
+            ) : null}
+
+            {exporting ? (
                 <MixExportSheet
-                    materials={pickedMaterials}
+                    materials={exporting.materials}
+                    suggestedName={exporting.name}
                     profile={profile}
                     onProfile={setProfile}
-                    onClose={() => setExportOpen(false)}
+                    onClose={() => setExporting(null)}
                     onToast={showToast}
                 />
             ) : null}
@@ -1106,6 +1306,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                         const now = Date.now();
                                         const dup = { ...rest, id: createMixId("mixmat"), name: `${detail.name} 副本`, createdAt: now, updatedAt: now } as MixMaterial;
                                         saveMixMaterial(dup);
+                                        if (places[detail.id]) moveToMixFolder([dup.id], places[detail.id]);
                                         setDetail(null);
                                         refresh();
                                         showToast(`已复制为「${dup.name}」，不关联云端。`);
@@ -1404,6 +1605,8 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                     saveMixMaterial(editor.initial?.publishedId
                                         ? { ...material, publishedId: editor.initial.publishedId, publishedAt: editor.initial.publishedAt }
                                         : material);
+                                    // 在文件夹里新建的就放在这个文件夹
+                                    if (!editor.initial && folderArea === "cabinet" && openFolderId) moveToMixFolder([material.id], openFolderId);
                                     // 机括改完，正在跑的沙盒里还是老代码——收掉，下次调用重建
                                     if (material.kind === "mechanism") disposeMixSandboxesForMaterial(material.id);
                                     setEditor(null);
@@ -1439,7 +1642,8 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                 <div className="mix-sheet-mask" onClick={() => setSlotPicker(null)}>
                     <div className="mix-sheet" onClick={(e) => e.stopPropagation()}>
                         <div className="mix-sheet-head">
-                            <div className="mix-sheet-title">挑一件{MIX_KIND_LABELS[slotPicker]}</div>
+                            {pickerFolder ? <button type="button" className="mix-icon-btn mix-folder-back" onClick={() => setPickerFolderId(null)} aria-label="返回"><ChevronLeft size={20} /></button> : null}
+                            <div className="mix-sheet-title">{pickerFolder ? pickerFolder.name : <>挑一件{MIX_KIND_LABELS[slotPicker]}</>}</div>
                             {slotPicker !== "character" && mixSlotEntries(barSlots, slotPicker).length ? (
                                 <button
                                     type="button"
@@ -1459,17 +1663,23 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                             ) : null}
                             <button type="button" className="mix-icon-btn" onClick={() => setSlotPicker(null)} aria-label="关闭"><X size={18} /></button>
                         </div>
-                        <div className="mix-sheet-body">
-                            {listMixPickables(slotPicker).length === 0 ? (
+                        {/* 进出文件夹都从头看 */}
+                        <div className="mix-sheet-body" key={pickerFolderId ?? "root"}>
+                            {pickerView.groups.length ? (
+                                <div className="mix-mat-list mix-folder-list">
+                                    {pickerView.groups.map(({ folder, items }) => <MixFolderRow folder={folder} names={items.map((m) => m.name)} onOpen={() => setPickerFolderId(folder.id)} key={folder.id} />)}
+                                </div>
+                            ) : null}
+                            {pickerView.items.length === 0 ? (pickerView.groups.length ? null : (
                                 <div className="mix-empty">
                                     <Archive size={30} strokeWidth={1.4} />
                                     酒柜里还没有{MIX_KIND_LABELS[slotPicker]}——
                                     <br />
                                     去酒柜页点 ＋ 自建一件。
                                 </div>
-                            ) : (
+                            )) : (
                                 <div className={mixKindHasCover(slotPicker) ? "mix-waterfall" : "mix-mat-list"}>
-                                    {listMixPickables(slotPicker).map((material) => (
+                                    {pickerView.items.map((material) => (
                                         <MatCard
                                             kind={material.kind}
                                             name={material.name}
@@ -1528,6 +1738,8 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                 maxLength={60}
                                 autoFocus
                             />
+                            <label className="mix-form-label">文件夹</label>
+                            <MixFolderField value={noteEdit.folder} folders={folders} onChange={(folder) => setNoteEdit({ ...noteEdit, folder })} />
                             <div className="mix-form-footer">
                                 <button type="button" className="mix-ghost-btn" onClick={() => setNoteEdit(null)}>取消</button>
                                 <button
@@ -1535,6 +1747,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                     className="mix-brew-btn"
                                     onClick={() => {
                                         patchMixSessionMeta(noteEdit.id, { note: noteEdit.draft.trim() || undefined });
+                                        moveToMixFolder([noteEdit.id], settleMixFolderChoice(noteEdit.folder));
                                         setNoteEdit(null);
                                         refresh();
                                     }}
@@ -1621,6 +1834,17 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                 <SlidersHorizontal size={17} />
                                 <span>装载到吧台<i>{recipeMenu.imported ? "换用哪件材料可以改，调配时存回这杯" : "把这杯的材料放回槽位，改完调配时存回这杯"}</i></span>
                             </button>
+                            <button
+                                type="button"
+                                className="mix-action-row"
+                                onClick={() => {
+                                    setMoving({ title: "移到文件夹", ids: [recipeMenu.id] });
+                                    setRecipeMenu(null);
+                                }}
+                            >
+                                <FolderInput size={17} />
+                                <span>移到文件夹</span>
+                            </button>
                             {recipeMenu.imported ? null : (
                             <button
                                 type="button"
@@ -1646,6 +1870,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                     const now = Date.now();
                                     const dup: MixRecipe = { ...rest, id: createMixId("mixrec"), name: `${recipeMenu.name} 副本`, createdAt: now, updatedAt: now };
                                     saveMixRecipe(dup);
+                                    if (places[recipeMenu.id]) moveToMixFolder([dup.id], places[recipeMenu.id]);
                                     setRecipeMenu(null);
                                     refresh();
                                     showToast(`已复制为「${dup.name}」，不关联云端。`);

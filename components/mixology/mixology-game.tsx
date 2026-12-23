@@ -11,6 +11,7 @@ import { MIX_MEMORY_EVENT, mixSessionMemoryOwn, resolveMixMemoryConfig } from "@
 import { loadMixQuickInstructions, saveMixQuickInstructions } from "@/lib/mixology/prefs";
 import { extractMixSummary, listMixSummaryRows, stripMixSummary, stripMixSummaryStreaming } from "@/lib/mixology/summary";
 import { findMixConnector, getMixMaterial, getMixSession, isMixBuiltinId, listMixPickables, loadMixSessionBg, MIX_CABINET_UPDATED_EVENT, patchMixSessionMeta, resolveMixRecipeMaterials, saveMixMaterial, saveMixSession, saveMixSessionBg } from "@/lib/mixology/storage";
+import { groupByMixFolder, loadMixFolderPlaces, loadMixFolders, moveToMixFolder } from "@/lib/mixology/folders";
 import { loadApiConfigs } from "@/lib/settings-storage";
 import { AppApiPickerDialog } from "@/components/settings/app-api-picker-dialog";
 import { applyMixMacros, MIX_DEFAULT_USER_NAME } from "@/lib/mixology/assembler";
@@ -22,6 +23,7 @@ import { splitMixThinkStreaming } from "@/lib/mixology/think";
 import { describeMixFailure } from "@/lib/mixology/failure";
 import { MixProseView } from "./prose-view";
 import { MixRichText } from "./rich-text";
+import { MixFolderRow } from "./folders";
 import { describeMixMemory, MixMemorySheet } from "./memory-sheet";
 import { KindGlyph, MIX_API_SKIN, MixConfirm, MixKindAvatar } from "./mixology-shared";
 import { MixTicketFrame } from "./ticket-frame";
@@ -335,6 +337,15 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
     /** 局内的叠层编辑：排序 / 生效条件 / 移除，和吧台同一套编辑器 */
     const [slotEdit, setSlotEdit] = useState<MixMaterialKind | null>(null);
     const [slotPick, setSlotPick] = useState<MixMaterialKind | null>(null);
+    /** 挑材料时点进了哪个文件夹（null = 最外层） */
+    const [slotPickFolderId, setSlotPickFolderId] = useState<string | null>(null);
+    useEffect(() => { setSlotPickFolderId(null); }, [slotPick]);
+    // 角色卡不分文件夹
+    const slotPickFolders = slotPick && slotPick !== "character" ? loadMixFolders() : [];
+    const slotPickFolder = slotPickFolders.find((f) => f.id === slotPickFolderId) ?? null;
+    const slotPickView = slotPick
+        ? groupByMixFolder(listMixPickables(slotPick), slotPickFolders, loadMixFolderPlaces(), slotPickFolder?.id ?? null)
+        : { groups: [], items: [] };
     /**
      * 局内材料编辑器：复用酒柜的创建弹窗（MixMaterialEditor），觉得哪里不对味
      * 不用退出对局回酒柜改。slot 有值 = 从某格的「+」新建，保存后顺手放进那一格。
@@ -2342,16 +2353,17 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                 <div className="mix-sheet-mask" onClick={() => setSlotPick(null)}>
                     <div className="mix-sheet" onClick={(e) => e.stopPropagation()}>
                         <div className="mix-sheet-head">
+                            {slotPickFolder ? <button type="button" className="mix-icon-btn mix-folder-back" onClick={() => setSlotPickFolderId(null)} aria-label="返回"><ChevronLeft size={20} /></button> : null}
                             <div className="mix-sheet-title">
-                                {MIX_KIND_LABELS[slotPick]} · 已放 {mixSlotEntries(session.recipe.slots, slotPick).length} 件
+                                {slotPickFolder ? slotPickFolder.name : <>{MIX_KIND_LABELS[slotPick]} · 已放 {mixSlotEntries(session.recipe.slots, slotPick).length} 件</>}
                             </div>
                             <button type="button" className="mix-icon-btn" onClick={() => setMatEditor({ kind: slotPick, slot: slotPick })} aria-label={`自建一件${MIX_KIND_LABELS[slotPick]}`} title={`自建一件${MIX_KIND_LABELS[slotPick]}`}><Plus size={18} /></button>
                             <button type="button" className="mix-icon-btn" onClick={() => setSlotPick(null)} aria-label="关闭"><X size={18} /></button>
                         </div>
-                        <div className="mix-sheet-body">
+                        <div className="mix-sheet-body" key={slotPickFolderId ?? "root"}>
                             <div className="mix-bar-hint">点一下加入或移出 · 叠了多件按从上到下的顺序依次生效</div>
                             <div className="mix-mat-list">
-                                {mixSlotEntries(session.recipe.slots, slotPick).length ? (
+                                {!slotPickFolder && mixSlotEntries(session.recipe.slots, slotPick).length ? (
                                     <div className="mix-mat-row" onClick={() => clearSlot(slotPick)}>
                                         <div className="mix-mat-row-glyph"><X size={18} /></div>
                                         <div className="mix-mat-info">
@@ -2359,7 +2371,11 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                                         </div>
                                     </div>
                                 ) : null}
-                                {listMixPickables(slotPick).map((m) => (
+                                {slotPickView.groups.map(({ folder, items }) => {
+                                    const placed = items.filter((m) => mixSlotEntries(session.recipe.slots, slotPick).some((e) => e.materialId === m.id)).length;
+                                    return <MixFolderRow folder={folder} names={items.map((m) => m.name)} badge={placed ? `已放 ${placed}` : undefined} onOpen={() => setSlotPickFolderId(folder.id)} key={folder.id} />;
+                                })}
+                                {slotPickView.items.map((m) => (
                                     <div className="mix-mat-row" data-kind={m.kind} onClick={() => toggleSlotItem(slotPick, m.id)} key={m.id}>
                                         <div className="mix-mat-row-glyph"><MixKindAvatar kind={m.kind} avatar={m.kind === "persona" ? m.cover : undefined} size={22} avatarSize={44} /></div>
                                         <div className="mix-mat-info">
@@ -2387,7 +2403,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                                         ) : null}
                                     </div>
                                 ))}
-                                {listMixPickables(slotPick).length === 0 ? (
+                                {!slotPickView.groups.length && !slotPickView.items.length ? (
                                     <div className="mix-comment-empty">酒柜里还没有{MIX_KIND_LABELS[slotPick]}——点右上角的「+」现场自建一件。</div>
                                 ) : null}
                             </div>
@@ -2501,6 +2517,8 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                                     // 机括改完，正在跑的沙盒里还是老代码——收掉，下次调用重建
                                     if (material.kind === "mechanism") { disposeMixSandboxesForMaterial(material.id); disposeMixTrustedForMaterial(material.id); }
                                     if (matEditor.slot && !matEditor.initial) {
+                                        // 在文件夹里点的「+」：新的也放在这个文件夹
+                                        if (slotPickFolder) moveToMixFolder([material.id], slotPickFolder.id);
                                         // 从「+」现场新建的就是为这一格建的：保存即入格，排在已有的后面
                                         writeSlot(matEditor.slot, [...mixSlotEntries(session.recipe.slots, matEditor.slot), mixEntryFor(material)]);
                                         onToast(`「${material.name}」已入柜并放进本局，下一轮生效。`);

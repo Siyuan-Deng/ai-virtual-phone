@@ -4558,6 +4558,83 @@
     color: var(--mix-dim);
 }
 
+/* 文件夹：和材料横条一个样子，右边是件数；下面一行只占一行，装不下就省略 */
+.mix-folder-list + :is(.mix-mat-list, .mix-waterfall),
+.mix-folder-list + :is(.mix-recipe-card, .mix-session-row) {
+    margin-top: 0;
+}
+
+.mix-body > .mix-folder-list:has(+ :is(.mix-recipe-card, .mix-session-row)) {
+    padding-bottom: 10px;
+}
+
+.mix-folder-row .mix-mat-info {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.mixology-app .mix-folder-row .mix-mat-hook {
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mix-folder-pin {
+    flex: 0 0 auto;
+    margin-left: 6px;
+    color: var(--mix-faint);
+}
+
+.mix-folder-count {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    font-size: 13px;
+    color: var(--mix-dim);
+}
+
+.mix-folder-count svg {
+    opacity: 0.5;
+}
+
+.mix-folder-back {
+    margin-left: -8px;
+}
+
+/* 点进文件夹后，这个文件夹里没东西的格子 */
+.mix-chip[data-none="true"] {
+    opacity: 0.4;
+}
+
+/* 选文件夹的下拉：系统箭头贴着右边框，换成自己画的 */
+.mix-folder-select {
+    position: relative;
+    display: block;
+}
+
+.mix-folder-select select {
+    -webkit-appearance: none;
+    appearance: none;
+    padding-right: 38px;
+    text-overflow: ellipsis;
+}
+
+.mix-folder-select svg {
+    position: absolute;
+    top: 50%;
+    right: 14px;
+    transform: translateY(-50%);
+    color: var(--mix-dim);
+    pointer-events: none;
+}
+
+.mix-folder-new {
+    margin-top: 8px;
+}
+
 /* 本局记忆：「还有几轮没总结」+「现在总结」，下面接长期记忆列表（和剧情摘要列表同一个样子） */
 .mix-app-hall-row .mix-memory-view {
     margin-left: auto;

@@ -387,6 +387,8 @@ const PRIMARY_DATA_MODULES: DataModuleDefinition[] = [
           "mixology_sessions_v1",
           "mixology_builtin_version_v1",
           "mixology_profile_v1",
+          "mixology_folders_v1",
+          "mixology_folder_places_v1",
           "mixology-gen-params",
           "mixology-memory",
           "mixology-memory-prompts",
