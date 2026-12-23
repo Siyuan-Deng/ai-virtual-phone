@@ -332,6 +332,20 @@ export async function saveThemeAssetFromBlob(
   return id;
 }
 
+/** 原样存，不压缩、不重新编码。上面那个会把 PNG / WebP 过一遍 canvas，会动的（APNG、动态 WebP）只剩第一帧 */
+export async function saveThemeAssetRaw(blob: Blob, type: ThemeAssetType): Promise<string> {
+  const dataUrl = await blobToDataUrl(blob);
+  const id = createThemeAssetId(type);
+  await saveAssetRecord({
+    id,
+    type,
+    mimeType: blob.type || dataUrlToMimeType(dataUrl),
+    dataUrl,
+    updatedAt: new Date().toISOString()
+  });
+  return id;
+}
+
 export function readThemeProfile(): ThemeProfile {
   if (!hasLocalStorage()) {
     return { ...DEFAULT_THEME_PROFILE };

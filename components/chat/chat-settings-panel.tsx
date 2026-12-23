@@ -39,12 +39,14 @@ import { loadCharacters } from "@/lib/character-storage";
 import { isAgentComputerConfigured } from "@/lib/agent-computer";
 import { CharacterComputerPage } from "./character-computer-page";
 import { resolveUserIdentity, loadApiConfigs, loadBindingConfig, loadPresets, loadUserIdentities, resolveBinding } from "@/lib/settings-storage";
-import { getActiveGroupUserIdentity, getGroupUserIdentities, getGroupUserNickname } from "@/lib/group-user-identities";
+import { getActiveGroupUserIdentity, getGroupUserIdentities, getGroupUserNickname, groupUserAvatarKey } from "@/lib/group-user-identities";
 import { getStatusRegionConfig, saveStatusRegionConfig, presetSupportsStatusRegion, isCustomStatusRegionActive, STATUS_REGION_SCHEME_TARGET, STATUS_REGION_UPDATED_EVENT, type StatusRegionConfig } from "@/lib/chat-status-region";
 import { downloadFile } from "@/lib/download-utils";
 import { getSchemes, saveScheme, deleteScheme, type CSSScheme } from "@/lib/css-scheme-storage";
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
 import { KeyboardAutoSendDebounceItem } from "@/components/chat/keyboard-auto-send-debounce-item";
+import { ChatDecorPage, type DecorPerson } from "@/components/chat/chat-decor-page";
+import { useChatAvatarOverrides } from "@/components/chat/use-chat-avatar-overrides";
 import { BookOpen, ChevronRight, Image as ImageIcon, Video, Mic, User, UserMinus, UserPlus, Users, Pin, MessageSquare, Plus, Search, AlertCircle, Code, Laptop, Trash2, Smile, SmilePlus, Hash, Heart, Sparkles, X, Play, Upload, Download, Save, FolderOpen, type LucideIcon } from "lucide-react";
 import { BINDING_ACCENTS, CONTENT_APP_ACCENTS } from "@/lib/ui-accent-colors";
 import CSSSchemeBar from "@/components/ui/css-scheme-picker";
@@ -603,6 +605,21 @@ export function ChatSettingsPanel({
     const showIdentityGroup = session.isGroup && !session.isSpectator && myGroupIdentities.length > 0;
     const identityNickname = (id: string) => (groupIdentities.length > 0 ? getGroupUserNickname(session, id) : userNickname.trim());
     const addIdentityCandidates = allUserIdentities.filter(identity => !myGroupIdentities.some(item => item.id === identity.id));
+
+    // ── 气泡和挂件：这个聊天里的每个人，头像用聊天窗里正显示的那张 ──
+    const [showDecor, setShowDecor] = useState(false);
+    const decorAvatars = useChatAvatarOverrides(session.avatarOverrides);
+    const decorPeople: DecorPerson[] = [
+        ...(session.isGroup ? groupChars : [character])
+            .filter((item): item is NonNullable<typeof item> => Boolean(item))
+            .map(item => ({ key: item.id, name: session.isGroup ? item.name : characterName, avatar: decorAvatars[item.id] || item.avatar || null })),
+        ...(session.isGroup && session.isSpectator ? [] : session.isGroup && groupIdentities.length > 0
+            ? groupIdentities.map((item) => {
+                const key = groupUserAvatarKey(session, item.id);
+                return { key, name: item.name, avatar: decorAvatars[key] || item.avatarUrl || null };
+            })
+            : [{ key: "self", name: chatUserName, avatar: decorAvatars.self || (session.isGroup ? userIdentity : resolveUserIdentity(session.contactId, "chat"))?.avatarUrl || null }]),
+    ];
 
     // ── Group member management ──
     const [, setRosterVersion] = useState(0); // bump to re-render after admin actions
@@ -1540,6 +1557,11 @@ export function ChatSettingsPanel({
                             <ChevronRight size={16} />
                         </div>
                     </button>
+                    <button className="menu-item" onClick={() => setShowDecor(true)}>
+                        <ChatInfoIcon icon={Sparkles} color={BINDING_ACCENTS.api} />
+                        <div className="menu-label-group"><span className="menu-label">气泡和挂件</span></div>
+                        <div className="menu-right"><ChevronRight size={16} /></div>
+                    </button>
                 </div>
 
                 {/* Destructive Actions */}
@@ -2021,6 +2043,15 @@ export function ChatSettingsPanel({
                     }}
                     onCancel={() => setShowConfirmDelete(false)}
                 />
+            )}
+
+            {/* Sub-page: 气泡和挂件 */}
+            {showDecor && (
+                <div style={{ position: "absolute", inset: 0, zIndex: 9999, background: "#ffffff" }}>
+                <div style={{ position: "absolute", inset: 0, background: "var(--c-page-body-bg)" }}>
+                    <ChatDecorPage sessionId={session.id} people={decorPeople} onBack={() => setShowDecor(false)} />
+                </div>
+                </div>
             )}
 
             {/* Sub-page: Custom CSS */}

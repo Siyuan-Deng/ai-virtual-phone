@@ -8659,3 +8659,202 @@
   cursor: pointer;
   outline: none;
 }
+
+/* ── 气泡和头像挂件（聊天信息 → 气泡和挂件；数据和气泡 CSS 在 lib/chat-decor） ── */
+/* :not(#_) 只为了压过美化里带 !important 的长选择器；只有戴了挂件的头像才会有这些属性 */
+.chat-msg-avatar[data-has-pendant]:not(#_),
+[data-pendant-frame]:not(#_) {
+  overflow: visible !important;
+}
+[data-pendant-frame]:not(#_) {
+  position: relative !important;
+}
+.chat-avatar-clip:not(#_) {
+  position: absolute !important;
+  inset: 0 !important;
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden !important;
+  border-radius: inherit !important;
+}
+.chat-avatar-pendant:not(#_) {
+  position: absolute !important;
+  z-index: 1;
+  left: calc(50% + var(--pendant-x, 0%)) !important;
+  top: calc(50% + var(--pendant-y, 0%)) !important;
+  display: block !important;
+  width: calc(100% * var(--pendant-scale, 1)) !important;
+  height: calc(100% * var(--pendant-scale, 1)) !important;
+  max-width: none !important;
+  margin: 0 !important;
+  transform: translate(-50%, -50%);
+  pointer-events: none !important;
+}
+.chat-avatar-pendant-image:not(#_) {
+  display: block !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background-color: transparent !important;
+  background-position: center !important;
+  background-size: contain !important;
+  background-repeat: no-repeat !important;
+  box-shadow: none !important;
+  filter: none !important;
+  opacity: 1 !important;
+}
+
+.chat-decor-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px calc(24px + env(safe-area-inset-bottom));
+}
+.chat-decor-tabs {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--c-icon) 14%, transparent);
+}
+.chat-decor-tabs button {
+  flex: 1;
+  padding: 7px 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--c-text);
+  font-size: calc(12.5px*var(--app-text-scale,1));
+  cursor: pointer;
+}
+.chat-decor-tabs button[aria-selected="true"] {
+  background: var(--c-panel);
+  color: var(--c-text-title);
+  font-weight: 600;
+}
+.chat-decor-people {
+  display: flex;
+  gap: 8px;
+  margin-inline: -16px;
+  padding-inline: 16px;
+  overflow-x: auto;
+}
+/* 夜间的选中底是浅色，白字会看不见；用页面底色当字色，日夜都分得开 */
+.chat-decor-people .ui-chip[data-selected] { color: var(--c-page-body-bg); }
+.chat-decor-heading {
+  margin-top: 4px;
+  color: var(--c-text-title);
+  font-size: calc(13.5px*var(--app-text-scale,1));
+  font-weight: 600;
+}
+.chat-decor-grid {
+  display: grid;
+  gap: 10px;
+}
+.chat-decor-grid[data-slot="bubble"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.chat-decor-grid[data-slot="pendant"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.chat-decor-tile {
+  position: relative;
+  border: 1.5px solid transparent;
+  border-radius: 14px;
+  background: var(--c-panel);
+}
+.chat-decor-tile[data-selected] { border-color: var(--c-icon-active); }
+.chat-decor-tile-main {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  padding: 0 8px 9px;
+  border: 0;
+  background: transparent;
+  color: var(--c-icon);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.chat-decor-tile-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 76px;
+}
+.chat-decor-tile-name {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--c-text);
+  font-size: calc(11.7px*var(--app-text-scale,1));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-decor-tile-edit {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  background: transparent;
+  color: var(--c-icon);
+  cursor: pointer;
+}
+.chat-decor-avatar {
+  position: relative;
+  display: inline-block;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--c-input);
+}
+.chat-decor-bubble {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  border-radius: 14px;
+  line-height: 1.45;
+  text-align: left;
+}
+/* 没换的那格：TA 的默认气泡是白的，落在白格子里看不见，垫一点灰 */
+.chat-decor-bubble.chat-bubble-role-assistant:not([data-bubble-skin]) {
+  background: color-mix(in srgb, var(--c-icon) 14%, transparent);
+  box-shadow: none;
+}
+.chat-decor-preview {
+  display: flex;
+  border-radius: 14px;
+  background: var(--c-panel);
+}
+.chat-decor-preview[data-slot="bubble"] {
+  flex-direction: column;
+  gap: 16px;
+  padding: 22px 18px;
+}
+.chat-decor-preview[data-side="left"] { align-items: flex-start; }
+.chat-decor-preview[data-side="right"] { align-items: flex-end; }
+.chat-decor-preview[data-slot="pendant"] {
+  align-items: center;
+  justify-content: center;
+  height: 220px;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.chat-decor-center {
+  padding: 4px 0 4px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--c-icon-active);
+  font-size: calc(11.7px*var(--app-text-scale,1));
+  cursor: pointer;
+}
+.chat-decor-center:disabled { color: var(--c-icon); opacity: 0.5; }

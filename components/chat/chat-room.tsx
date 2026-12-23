@@ -101,6 +101,7 @@ import { CHAT_PLUGIN_TOAST_EVENT, getChatPluginRuntime } from "@/lib/chat-plugin
 import { ChatPluginSlot } from "@/components/chat/chat-plugin-slot";
 import { AvatarCropDialog } from "@/components/chat/avatar-crop-dialog";
 import { useChatAvatarOverrides } from "@/components/chat/use-chat-avatar-overrides";
+import { bubbleSkinProps, ChatDecorStyles, PendantAvatar, pendantFrameProps, pendantHostProps, useSessionDecor } from "@/components/chat/chat-decor";
 import { saveChatImageToIndexedDB } from "@/lib/chat-asset-storage";
 
 // ── Call system message detection ──────────────────────────
@@ -1322,6 +1323,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const [avatarOverrides, setAvatarOverrides] = useState<Record<string, string> | undefined>(session.avatarOverrides);
     const avatarUrls = useChatAvatarOverrides(avatarOverrides);
     const [avatarEditKey, setAvatarEditKey] = useState<string | null>(null);
+    // 叠在美化上面的气泡和头像挂件（聊天信息 → 气泡和挂件）
+    const { decor, decorOf } = useSessionDecor(session.id);
     const avatarTapTimerRef = useRef<number | null>(null);
     useEffect(() => {
         setAvatarOverrides(session.avatarOverrides);
@@ -6478,6 +6481,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         <div ref={wrapperRef} className={`session-${session.id} chat-room-wrapper page-shell inset-0 flex flex-col z-20`} style={chatRoomBackgroundStyle} {...(bgLoading ? { "data-loading": "" } : {})} {...(bgImageResolved ? { "data-has-bg-image": "" } : {})} {...(showSettings ? { "data-settings-open": "" } : {})}>
             {/* Custom CSS Injection for this session — scoped to prevent leaking */}
             <SessionCustomCSS css={liveCSS || ""} scope={`.session-${session.id}`} nightKey={nightSlotKeys.chatSession(session.id)} />
+            <ChatDecorStyles decor={decor} />
 
             {/* 全屏特效层（表情雨/礼花），不拦截任何触摸操作 */}
             <ChatScreenEffectOverlay active={activeScreenEffect} onDone={() => setActiveScreenEffect(null)} />
@@ -6894,6 +6898,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     const isSilentThought = !visibleContent && !renderMsg.mediaType && hasFoldedPanel && msg.role !== "user";
                     const isStandaloneHtmlPreview = !renderMsg.mediaType && isStandaloneHtmlPreviewContent(bubbleDisplayContent);
                     const isMediaBubble = (renderMsg.mediaType && CHAT_MEDIA_BUBBLE_TYPES.has(renderMsg.mediaType)) || isStandaloneHtmlPreview;
+                    // 气泡只换文字、语音、引用这些；图片、红包、卡片本来就没有气泡底
+                    const personDecor = decorOf(msg.role === "user"
+                        ? (msgUserIdentity ? groupUserAvatarKey(session, msgUserIdentity.id) : "self")
+                        : (session.isGroup && msg.senderCharacterId) || session.contactId);
                     // Empty bubble: no visible content AND no visual media AND no folded panel.
                     const isEmptyBubble = !isVisualMedia && !visibleContent && uiRole(msg) !== "system" && !hasFoldedPanel;
                     const selectableStoredId = getSelectableStoredMessageId(msg);
@@ -7095,7 +7103,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                                     {activeMessageId === msg.id && renderDeleteOnlyContextMenu(() => handleDeleteMessage(getStoredActionMessageId(msg)), () => startMultiSelectFromMessage(msg))}
                                                 </div>
                                             ) : (
-                                                <div className="chat-msg-avatar flex flex-col items-center gap-1 shrink-0">
+                                                <div className="chat-msg-avatar flex flex-col items-center gap-1 shrink-0" {...pendantHostProps(personDecor.pendant)}>
                                                     {(() => {
                                                         const senderChar = session.isGroup && msg.senderCharacterId
                                                             ? groupCharMap.get(msg.senderCharacterId) || character
@@ -7113,12 +7121,14 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                                             ? groupCharMap.get(msg.senderCharacterId) || character
                                                             : character;
                                                         if (targetChar) sendRichMessage("poke", { pokeTarget: targetChar.name });
-                                                    }} className="w-[40px] h-[40px] rounded-[20px] bg-[var(--c-input)] overflow-hidden cursor-pointer">
+                                                    }} className="w-[40px] h-[40px] rounded-[20px] bg-[var(--c-input)] overflow-hidden cursor-pointer" {...pendantFrameProps(personDecor.pendant)}>
+                                                        <PendantAvatar pendant={personDecor.pendant}>
                                                         {charAvatarUrl(senderChar) ? (
                                                             <img src={charAvatarUrl(senderChar)!} className="w-full h-full object-cover" alt="" />
                                                         ) : (
                                                             <ChatFallbackAvatar />
                                                         )}
+                                                        </PendantAvatar>
                                                     </div>
                                                             </>
                                                         );
@@ -7197,6 +7207,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                             className={`chat-bubble-role-${msg.role} ${isMediaBubble ? "chat-bubble-media" : ""} ${isStandaloneHtmlPreview ? "chat-bubble-html-preview" : ""} ${renderMsg.mediaType === "music_share" ? "chat-bubble-music-share" : ""} ${renderMsg.mediaType === "gift" || renderMsg.mediaType === "image" || isStandaloneHtmlPreview ? "rounded-none" : "rounded-md"} break-words relative cursor-pointer select-none`}
                                             style={isStandaloneHtmlPreview ? STANDALONE_CARD_BUBBLE_STYLE : undefined}
                                             data-ui={msg.role === "user" ? "bubble-user" : "bubble-bot"}
+                                            {...(isMediaBubble ? {} : bubbleSkinProps(personDecor.bubble, msg.role === "user" && !isOtherSelf ? "right" : "left"))}
                                             data-msg-id={msg.id}
                                             {...(activeMessageId === msg.id ? { "data-active": "" } : {})}
                                             >
@@ -7266,12 +7277,16 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                             <div
                                                 className="chat-msg-avatar w-[40px] h-[40px] rounded-[20px] bg-[var(--c-page-body-bg)] shrink-0 flex items-center justify-center overflow-hidden cursor-pointer"
                                                 onClick={() => { if (!isMultiSelectMode) setAvatarEditKey(msgUserIdentity ? groupUserAvatarKey(session, msgUserIdentity.id) : "self"); }}
+                                                {...pendantHostProps(personDecor.pendant)}
+                                                {...pendantFrameProps(personDecor.pendant)}
                                             >
+                                                <PendantAvatar pendant={personDecor.pendant}>
                                                 {(msgUserIdentity ? personaAvatarUrl(msgUserIdentity) : userAvatarUrl) ? (
                                                     <img src={(msgUserIdentity ? personaAvatarUrl(msgUserIdentity) : userAvatarUrl)!} alt="Me" className="w-full h-full object-cover rounded-[20px]" />
                                                 ) : (
                                                     <User size={20} color="var(--c-text)" />
                                                 )}
+                                                </PendantAvatar>
                                             </div>
                                         )}
                                     </>
@@ -7343,19 +7358,22 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             /* 按空行定型：写完的段落立即成为独立气泡（与最终拆条同规则），只有最后一段带光标打字 */
                             streamPreview.parts.map((part, i) => {
                                 const senderChar = groupCharMap.get(part.characterId) || character;
+                                const partDecor = decorOf(part.characterId);
                                 const isLastPart = i === (streamPreview.parts?.length ?? 0) - 1;
                                 return part.texts.map((segText, j) => {
                                     const isTyping = isLastPart && j === part.texts.length - 1;
                                     return (
                                         <div key={`stream-${part.characterId}-${i}-${j}`} className="chat-msg-wrapper" data-role="assistant">
-                                            <div className="chat-msg-avatar flex flex-col items-center gap-1 shrink-0">
-                                                <div className="w-[40px] h-[40px] rounded-[20px] bg-[var(--c-input)] overflow-hidden">
-                                                    {charAvatarUrl(senderChar) ? <img src={charAvatarUrl(senderChar)!} className="w-full h-full object-cover" alt="" /> : <ChatFallbackAvatar />}
+                                            <div className="chat-msg-avatar flex flex-col items-center gap-1 shrink-0" {...pendantHostProps(partDecor.pendant)}>
+                                                <div className="w-[40px] h-[40px] rounded-[20px] bg-[var(--c-input)] overflow-hidden" {...pendantFrameProps(partDecor.pendant)}>
+                                                    <PendantAvatar pendant={partDecor.pendant}>
+                                                        {charAvatarUrl(senderChar) ? <img src={charAvatarUrl(senderChar)!} className="w-full h-full object-cover" alt="" /> : <ChatFallbackAvatar />}
+                                                    </PendantAvatar>
                                                 </div>
                                             </div>
                                             <div className="chat-msg-content-wrap flex flex-col min-w-0 max-w-[70%]">
                                                 <span className="chat-group-sender-name">{part.characterName}</span>
-                                                <div className="chat-bubble-role-assistant chat-stream-bubble break-words rounded-md px-3 py-2">
+                                                <div className="chat-bubble-role-assistant chat-stream-bubble break-words rounded-md px-3 py-2" {...bubbleSkinProps(partDecor.bubble, "left")}>
                                                     {/* 流式预览用轻量 pre-wrap 渲染：避免每帧跑 markdown/双语解析导致闪烁卡顿 */}
                                                     <div className="chat-stream-text whitespace-pre-wrap break-words">{segText}</div>
                                                     {isTyping && <span className="chat-stream-cursor" aria-hidden="true" />}
@@ -7370,13 +7388,15 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                 const isTyping = j === (streamPreview.texts?.length ?? 0) - 1;
                                 return (
                                     <div key={`stream-seg-${j}`} className="chat-msg-wrapper" data-role="assistant">
-                                        <div className="chat-msg-avatar flex flex-col items-center gap-1 shrink-0">
-                                            <div className="w-[40px] h-[40px] rounded-[20px] bg-[var(--c-input)] overflow-hidden">
-                                                {charAvatarUrl(character) ? <img src={charAvatarUrl(character)!} className="w-full h-full object-cover" alt="" /> : <ChatFallbackAvatar />}
+                                        <div className="chat-msg-avatar flex flex-col items-center gap-1 shrink-0" {...pendantHostProps(decorOf(session.contactId).pendant)}>
+                                            <div className="w-[40px] h-[40px] rounded-[20px] bg-[var(--c-input)] overflow-hidden" {...pendantFrameProps(decorOf(session.contactId).pendant)}>
+                                                <PendantAvatar pendant={decorOf(session.contactId).pendant}>
+                                                    {charAvatarUrl(character) ? <img src={charAvatarUrl(character)!} className="w-full h-full object-cover" alt="" /> : <ChatFallbackAvatar />}
+                                                </PendantAvatar>
                                             </div>
                                         </div>
                                         <div className="chat-msg-content-wrap flex flex-col min-w-0 max-w-[70%]">
-                                            <div className="chat-bubble-role-assistant chat-stream-bubble break-words rounded-md px-3 py-2">
+                                            <div className="chat-bubble-role-assistant chat-stream-bubble break-words rounded-md px-3 py-2" {...bubbleSkinProps(decorOf(session.contactId).bubble, "left")}>
                                                 {/* 流式预览用轻量 pre-wrap 渲染：避免每帧跑 markdown/双语解析导致闪烁卡顿 */}
                                                 <div className="chat-stream-text whitespace-pre-wrap break-words">{segText}</div>
                                                 {isTyping && <span className="chat-stream-cursor" aria-hidden="true" />}
