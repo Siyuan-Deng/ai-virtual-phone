@@ -113,8 +113,7 @@ type Editing =
     | { slot: "pendant"; item: AvatarPendant; isNew: boolean };
 
 /** sessionId 不传 = 改全部聊天共用的，people 传 key 为 "char"、"self" 的两个 */
-export function ChatDecorPage({ title = "气泡和挂件", sessionId, people, onBack }: {
-    title?: string;
+export function ChatDecorPage({ sessionId, people, onBack }: {
     sessionId?: string;
     people: DecorPerson[];
     onBack: () => void;
@@ -174,7 +173,7 @@ export function ChatDecorPage({ title = "气泡和挂件", sessionId, people, on
     const sampleText = side === "right" ? "好呀" : "在干嘛";
 
     return (
-        <PageShell title={title} onBack={onBack}>
+        <PageShell title="气泡和挂件" onBack={onBack}>
             <ChatDecorStyles decor={decor} />
             <div className="chat-decor-page">
                 <div className="chat-decor-people hide-scrollbar">
