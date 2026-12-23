@@ -19,7 +19,7 @@ import { prepareShortTermContext } from "./short-term-assembler";
 import { buildCalendarScheduleMarker, getCurrentCalendarScheduleForPrompt } from "./calendar-storage";
 import { getWeekStartIso } from "./calendar-utils";
 import { parseStoryResponse } from "./story-parser";
-import { nightSlotKeys, resolveNightRegexes } from "./night-mode";
+import { activeNightBoundIds, nightSlotKeys, resolveNightRegexes } from "./night-mode";
 import { STORY_PARSER_VERSION } from "./story-parser";
 import { loadStoryMessages, replaceStoryMessages, type StoryExtraBindings, type StoryMessage } from "./story-storage";
 import type { ChatMessage } from "./chat-storage";
@@ -112,7 +112,8 @@ function storyAppTags(extra?: boolean): string[] {
 }
 
 /** overrides：番外单独的绑定。哪项没填（或绑的东西已经删了）就跟随剧情。
- *  sessionId：哪个剧情窗口（正篇 / 番外），夜间模式里它另绑了一套正则就拿来渲染 */
+ *  sessionId：哪个剧情窗口（正篇 / 番外），夜间模式里它另绑了 API、预设、世界书就用那几个，
+ *  另绑了一套正则就拿来渲染 */
 function resolveStoryConfigs(characterId: string, overrides?: StoryExtraBindings, sessionId?: string): {
   apiConfig: ApiConfig;
   preset: PresetConfig | null;
@@ -130,19 +131,25 @@ function resolveStoryConfigs(characterId: string, overrides?: StoryExtraBindings
 
   const bindings = loadBindingConfig();
   const activeSlot = resolveBinding(bindings, characterId, "story");
-  if (!activeSlot.apiConfigId) {
+  const nightIds = (key: (id: string) => string) => (sessionId ? activeNightBoundIds(key(sessionId)) : null);
+  const apiConfigs = loadApiConfigs();
+  const nightApiId = nightIds(nightSlotKeys.storyApi)?.[0];
+  const nightApi = nightApiId ? apiConfigs.find((config) => config.id === nightApiId) : undefined;
+  if (!activeSlot.apiConfigId && !nightApi) {
     throw new ChatEngineError(`No API Configuration bound for ${character.name}. Please go to Settings -> 绑定管理 -> 剧情 to assign one.`);
   }
 
-  const apiConfigs = loadApiConfigs();
-  const apiConfig = (overrides?.apiConfigId ? apiConfigs.find((config) => config.id === overrides.apiConfigId) : undefined)
+  const apiConfig = nightApi
+    ?? (overrides?.apiConfigId ? apiConfigs.find((config) => config.id === overrides.apiConfigId) : undefined)
     ?? apiConfigs.find((config) => config.id === activeSlot.apiConfigId);
   if (!apiConfig) {
     throw new ChatEngineError(`API Configuration not found for ${character.name}.`);
   }
 
   const presets = loadPresets();
-  const overridePreset = overrides?.presetId ? presets.find((item) => item.id === overrides.presetId) || null : null;
+  const nightPresetId = nightIds(nightSlotKeys.storyPreset)?.[0];
+  const overridePreset = (nightPresetId ? presets.find((item) => item.id === nightPresetId) : undefined)
+    ?? (overrides?.presetId ? presets.find((item) => item.id === overrides.presetId) || null : null);
   let preset = overridePreset ?? (activeSlot.presetId ? presets.find((item) => item.id === activeSlot.presetId) || null : null);
   if (!preset) {
     preset = presets.find((item) => item.builtIn) ?? null;
@@ -160,7 +167,7 @@ function resolveStoryConfigs(characterId: string, overrides?: StoryExtraBindings
     .filter(Boolean) as RegexConfig[];
 
   const allWorldBooks = loadWorldBooks();
-  const worldBooks = (overrides?.worldBookIds ?? activeSlot.worldBookIds ?? [])
+  const worldBooks = (nightIds(nightSlotKeys.storyWorldBooks) ?? overrides?.worldBookIds ?? activeSlot.worldBookIds ?? [])
     .map((id) => allWorldBooks.find((worldBook) => worldBook.id === id))
     .filter(Boolean) as WorldBookConfig[];
   const summaryTag = preset?.story_summary_tag?.trim() || "summary";

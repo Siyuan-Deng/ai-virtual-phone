@@ -477,8 +477,8 @@ export function resolveNightStatusRender(sessionId: string, dayRender: string): 
     return dayRender;
 }
 
-/** 正则：这个角色在聊天 / 剧情里这套搭配绑的另一套（存的是正则 id 列表）；没配就是 null */
-export function nightRegexIds(key: string, setId: string = defaultEditSet()): string[] | null {
+/** 正则、剧情的 API / 预设 / 世界书：这个角色在聊天 / 剧情里这套搭配绑的另一套（存的是 id 列表）；没配就是 null */
+export function nightBoundIds(key: string, setId: string = defaultEditSet()): string[] | null {
     const binding = getNightBinding(key, setId);
     if (binding?.kind !== "own") return null;
     try {
@@ -489,10 +489,14 @@ export function nightRegexIds(key: string, setId: string = defaultEditSet()): st
     }
 }
 
+/** 生成、渲染时用：现在这套搭配绑的另一套；用的是日间或没配就是 null */
+export function activeNightBoundIds(key: string | undefined): string[] | null {
+    return key && isNightActive() ? nightBoundIds(key, activeLookSet()) : null;
+}
+
 /** 显示 / 剧情渲染用的正则：现在这套搭配里这个角色配了另一套就换成它（提示词照日间那套） */
 export function resolveNightRegexes(key: string | undefined, dayRegexes: RegexConfig[], all: RegexConfig[]): RegexConfig[] {
-    if (!key || !isNightActive()) return dayRegexes;
-    const ids = nightRegexIds(key, activeLookSet());
+    const ids = activeNightBoundIds(key);
     if (!ids) return dayRegexes;
     return ids
         .map((id) => all.find((regex) => regex.id === id))
@@ -526,6 +530,10 @@ export const nightSlotKeys = {
     story: (sessionId: string) => `story.css:${sessionId}`,
     /** 剧情（正篇 / 番外各自）这套搭配绑的另一套正则 */
     storyRegex: (sessionId: string) => `story.regex:${sessionId}`,
+    /** 剧情（正篇 / 番外各自）这套搭配绑的另一个 API、另一个预设、另一套世界书；和正则一样存 id 列表 */
+    storyApi: (sessionId: string) => `story.api:${sessionId}`,
+    storyPreset: (sessionId: string) => `story.preset:${sessionId}`,
+    storyWorldBooks: (sessionId: string) => `story.worldBooks:${sessionId}`,
     /** 剧情显示选项（主题、背景、亮度、纸张、字体、文字颜色）：这套搭配改过的那几项，JSON */
     storyLook: (sessionId: string) => `story.look:${sessionId}`,
 };

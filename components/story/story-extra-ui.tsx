@@ -19,6 +19,8 @@ import { loadWorldBookFolders, loadWorldBookRootOrder } from "@/lib/worldbook-fo
 import { loadApiConfigFolders, loadApiConfigRootOrder } from "@/lib/api-config-folders";
 import { useApiRowSwipe } from "@/components/settings/api-config-editor";
 import { buildPickerEntries } from "@/lib/item-folders";
+import { NightSideSwitch, useNightSide } from "@/components/ui/night-side-tabs";
+import { lookSetName, nightBoundIds, nightSlotKeys, setNightBinding, useNightRevision } from "@/lib/night-mode";
 import {
   DEFAULT_STORY_CONTINUE_PROMPT,
   appendStoryCommand,
@@ -466,38 +468,101 @@ function selectedBindingIds(kind: StoryBindingKind, bindings: StoryExtraBindings
   return kind === "worldBooks" ? bindings.worldBookIds : bindings.regexIds;
 }
 
-function bindingValue(kind: StoryBindingKind, bindings: StoryExtraBindings): { text: string; follow: boolean } {
+function bindingValue(kind: StoryBindingKind, bindings: StoryExtraBindings, followText = "跟随剧情"): { text: string; follow: boolean } {
   const ids = selectedBindingIds(kind, bindings);
-  if (!ids) return { text: "跟随剧情", follow: true };
+  if (!ids) return { text: followText, follow: true };
   const options = bindingOptions(kind);
   const names = ids.map((id) => options.find((option) => option.id === id)?.name).filter(Boolean);
   if (kind === "api" || kind === "preset") {
     // 绑的那个被删掉了：生成时会退回剧情的绑定，这里也照实显示
-    return names.length > 0 ? { text: names[0] as string, follow: false } : { text: "跟随剧情", follow: true };
+    return names.length > 0 ? { text: names[0] as string, follow: false } : { text: followText, follow: true };
   }
   return { text: names.length > 0 ? names.join("、") : "不使用", follow: false };
 }
 
-export function StoryExtraBindingsSection({
-  bindings,
+type BindingRowValue = { kind: StoryBindingKind; text: string; follow: boolean };
+
+/** 四项都能按搭配（夜间、自己建的雨天……）另绑一套，各存一格 */
+const NIGHT_BINDING_KEYS: Record<StoryBindingKind, (sessionId: string) => string> = {
+  api: nightSlotKeys.storyApi,
+  preset: nightSlotKeys.storyPreset,
+  worldBooks: nightSlotKeys.storyWorldBooks,
+  regexes: nightSlotKeys.storyRegex,
+};
+
+/** 这套搭配里这个剧情窗口（正篇 / 番外）自己绑的；undefined 就是跟随日间 */
+export function loadStoryNightBindings(sessionId: string, setId: string): StoryExtraBindings {
+  const ids = (kind: StoryBindingKind) => nightBoundIds(NIGHT_BINDING_KEYS[kind](sessionId), setId) ?? undefined;
+  // API、预设绑的那个被删了：生成时退回日间的，这里也当跟随日间
+  const one = (kind: "api" | "preset") => ids(kind)?.find((id) => bindingOptions(kind).some((option) => option.id === id));
+  return { apiConfigId: one("api"), presetId: one("preset"), worldBookIds: ids("worldBooks"), regexIds: ids("regexes") };
+}
+
+export function saveStoryNightBinding(sessionId: string, setId: string, kind: StoryBindingKind, bindings: StoryExtraBindings): void {
+  const ids = selectedBindingIds(kind, bindings);
+  setNightBinding(NIGHT_BINDING_KEYS[kind](sessionId), ids ? { kind: "own", value: JSON.stringify(ids) } : null, setId);
+}
+
+/** 「剧情世界书 · 夜间」 */
+export function storyNightBindingTitle(kind: StoryBindingKind, setId: string, extra: boolean): string {
+  return `${extra ? "番外" : "剧情"}${BINDING_LABELS[kind]} · ${lookSetName(setId)}`;
+}
+
+/** 顶上一条「日间模式 | 某套搭配」，下面四行；切到右边那侧，四行就都是那套搭配自己的 */
+function BindingRows({
+  sessionId,
+  dayValues,
   onOpen,
+  onOpenNight,
 }: {
-  bindings: StoryExtraBindings;
+  sessionId: string;
+  dayValues: BindingRowValue[];
   onOpen: (kind: StoryBindingKind) => void;
+  onOpenNight: (kind: StoryBindingKind, setId: string) => void;
 }) {
+  useNightRevision();
+  const [side, setSide, target, setTarget] = useNightSide();
+  const night = side === "night" ? loadStoryNightBindings(sessionId, target) : null;
   return (
-    <div className="story-drawer-section">
-      <div className="story-drawer-eyebrow">番外绑定</div>
-      {BINDING_KINDS.map((kind) => {
-        const value = bindingValue(kind, bindings);
+    <>
+      <div className="story-look-side">
+        <NightSideSwitch side={side} onChange={setSide} target={target} onTarget={setTarget} />
+      </div>
+      {dayValues.map((day) => {
+        const { kind } = day;
+        const value = night ? bindingValue(kind, night, "跟随日间") : day;
         return (
-          <button key={kind} type="button" className="story-bind-row" onClick={() => onOpen(kind)}>
+          <button key={kind} type="button" className="story-bind-row" onClick={() => (night ? onOpenNight(kind, target) : onOpen(kind))}>
             <span>{BINDING_LABELS[kind]}</span>
             <span data-follow={value.follow ? "true" : undefined}>{value.text}</span>
             <span aria-hidden="true">›</span>
           </button>
         );
       })}
+    </>
+  );
+}
+
+export function StoryExtraBindingsSection({
+  sessionId,
+  bindings,
+  onOpen,
+  onOpenNight,
+}: {
+  sessionId: string;
+  bindings: StoryExtraBindings;
+  onOpen: (kind: StoryBindingKind) => void;
+  onOpenNight: (kind: StoryBindingKind, setId: string) => void;
+}) {
+  return (
+    <div className="story-drawer-section">
+      <div className="story-drawer-eyebrow">番外绑定</div>
+      <BindingRows
+        sessionId={sessionId}
+        dayValues={BINDING_KINDS.map((kind) => ({ kind, ...bindingValue(kind, bindings) }))}
+        onOpen={onOpen}
+        onOpenNight={onOpenNight}
+      />
     </div>
   );
 }
@@ -510,6 +575,7 @@ export function StoryBindingPicker({
   title,
   followLabel = "跟随剧情",
   emptyFollows = false,
+  dayIds,
 }: {
   kind: StoryBindingKind;
   bindings: StoryExtraBindings;
@@ -521,6 +587,8 @@ export function StoryBindingPicker({
   followLabel?: string;
   /** 剧情正篇（设置里那一格）：多选一个都不勾就是继承上一级，不是「不用」 */
   emptyFollows?: boolean;
+  /** 改的是某套搭配那份：日间实际用的几个，多选的还在跟随日间时可以先照抄一份再改 */
+  dayIds?: string[];
 }) {
   // API 那一页：一行左滑出「复制 / 编辑」（和聊天设置里选 API 一样）；复制、编辑完重新读名字
   const rowSwipe = useApiRowSwipe({ flat: true });
@@ -604,6 +672,12 @@ export function StoryBindingPicker({
                 <span>{followLabel}</span>
                 {selected === undefined ? <Check size={15} /> : null}
               </button>
+              {multi && selected === undefined && dayIds?.length ? (
+                <div className="story-drawer-note story-bind-copy">
+                  <span>日间：{optionNames(kind, dayIds).join("、")}</span>
+                  <button type="button" className="night-side-copy" onClick={() => setIds([...dayIds])}>从日间复制</button>
+                </div>
+              ) : null}
               {rootEntries ? rootEntries.map((entry) => (entry.item ? optionRow(entry.item) : entry.folder ? folderRow(entry.folder) : null)) : null}
             </>
           )}
@@ -669,17 +743,30 @@ export function storyMainFollowLabel(characterId: string, kind: StoryBindingKind
   return kind === "api" || kind === "preset" ? "继承默认" : "继承：无";
 }
 
+/** 日间实际用的几个（正篇：单独绑的，没有就是继承的；番外：自己绑的，没有就跟正篇走），删掉的不算 */
+export function storyDayBindingIds(characterId: string, kind: StoryBindingKind, extra?: StoryExtraBindings): string[] {
+  const ids = (extra ? selectedBindingIds(kind, extra) : undefined)
+    ?? selectedBindingIds(kind, loadStoryMainBindings(characterId))
+    ?? slotIds(kind, inheritedCharacterAppSlot(characterId, "story"));
+  const options = bindingOptions(kind);
+  return ids.filter((id) => options.some((option) => option.id === id));
+}
+
 export function StoryMainBindingsSection({
   characterId,
+  sessionId,
   revision,
   onOpen,
+  onOpenNight,
 }: {
   characterId: string;
+  sessionId: string;
   /** 绑定改过就变，让这里重新读 */
   revision: number;
   onOpen: (kind: StoryBindingKind) => void;
+  onOpenNight: (kind: StoryBindingKind, setId: string) => void;
 }) {
-  const values = useMemo(() => {
+  const values = useMemo<BindingRowValue[]>(() => {
     const own = loadStoryMainBindings(characterId);
     return BINDING_KINDS.map((kind) => {
       const names = optionNames(kind, selectedBindingIds(kind, own) ?? []);
@@ -692,13 +779,7 @@ export function StoryMainBindingsSection({
   return (
     <div className="story-drawer-section">
       <div className="story-drawer-eyebrow">剧情绑定</div>
-      {values.map((value) => (
-        <button key={value.kind} type="button" className="story-bind-row" onClick={() => onOpen(value.kind)}>
-          <span>{BINDING_LABELS[value.kind]}</span>
-          <span data-follow={value.follow ? "true" : undefined}>{value.text}</span>
-          <span aria-hidden="true">›</span>
-        </button>
-      ))}
+      <BindingRows sessionId={sessionId} dayValues={values} onOpen={onOpen} onOpenNight={onOpenNight} />
     </div>
   );
 }

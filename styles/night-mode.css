@@ -602,7 +602,7 @@
   background: repeating-linear-gradient(45deg, #f2f3f6 0 4px, #e3e5ea 4px 8px);
 }
 
-/* 剧情侧栏「显示选项」顶上的切换、日历主题面板顶上的切换 */
+/* 剧情侧栏「剧情绑定」「显示选项」顶上的切换、日历主题面板顶上的切换 */
 .story-look-side {
   margin: 2px 0 10px;
 }

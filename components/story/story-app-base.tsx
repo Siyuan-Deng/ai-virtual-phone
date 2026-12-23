@@ -92,10 +92,14 @@ import {
   StoryRecentSection,
   StoryRecoverSheet,
   loadStoryMainBindings,
+  loadStoryNightBindings,
   orderStoryCharacters,
   saveStoryMainBinding,
+  saveStoryNightBinding,
+  storyDayBindingIds,
   storyMainBindingTitle,
   storyMainFollowLabel,
+  storyNightBindingTitle,
   type StoryBindingKind,
 } from "@/components/story/story-extra-ui";
 import { SessionCustomCSS } from "@/components/ui/session-custom-css";
@@ -303,7 +307,7 @@ function storyMemoryMarkers(): Map<string, string> {
   return markers;
 }
 
-type StoryDrawerSheet = { type: "characters" } | { type: "binding"; kind: StoryBindingKind } | { type: "mainBinding"; kind: StoryBindingKind } | { type: "recover" };
+type StoryDrawerSheet = { type: "characters" } | { type: "binding"; kind: StoryBindingKind } | { type: "mainBinding"; kind: StoryBindingKind } | { type: "nightBinding"; kind: StoryBindingKind; setId: string } | { type: "recover" };
 
 function resizeStoryComposerTextarea(el: HTMLTextAreaElement) {
   el.style.height = "auto";
@@ -1499,7 +1503,7 @@ export function StoryApp({ onClose, onNotice }: StoryAppProps) {
     let newRawContent = draft.trim();
     // Apply runOnEdit regex rules (placement=2, isEdit=true) to the edited content.
     try {
-      const { regexes } = getStoryRenderSignature(activeCharacterId, extraBindings);
+      const { regexes } = getStoryRenderSignature(activeCharacterId, extraBindings, currentSession?.id);
       if (regexes.length > 0) {
         const macroEngine = new MacroEngine(currentCharacter?.name ?? "", userIdentity?.name ?? "用户");
         newRawContent = applyEditOutputRegex(newRawContent, regexes, { macroEngine, activeTags: ["story"] });
@@ -1746,8 +1750,10 @@ export function StoryApp({ onClose, onNotice }: StoryAppProps) {
         {isExtra && extraConfig ? (
           <>
             <StoryExtraBindingsSection
+              sessionId={currentSession.id}
               bindings={extraConfig.bindings}
               onOpen={(kind) => setDrawerSheet({ type: "binding", kind })}
+              onOpenNight={(kind, setId) => setDrawerSheet({ type: "nightBinding", kind, setId })}
             />
             <StoryExtraPresetBar
               config={extraConfig}
@@ -1757,8 +1763,10 @@ export function StoryApp({ onClose, onNotice }: StoryAppProps) {
         ) : (
           <StoryMainBindingsSection
             characterId={activeCharacterId}
+            sessionId={currentSession?.id ?? ""}
             revision={bindingRevision}
             onOpen={(kind) => setDrawerSheet({ type: "mainBinding", kind })}
+            onOpenNight={(kind, setId) => setDrawerSheet({ type: "nightBinding", kind, setId })}
           />
         )}
 
@@ -2095,6 +2103,18 @@ export function StoryApp({ onClose, onNotice }: StoryAppProps) {
           onChange={(bindings) => saveStoryMainBinding(activeCharacterId, drawerSheet.kind, bindings)}
           onClose={() => setDrawerSheet(null)}
           emptyFollows
+        />
+      ) : null}
+      {drawerOpen && drawerSheet?.type === "nightBinding" && currentSession ? (
+        <StoryBindingPicker
+          // 某套搭配自己的那份绑定：存完 nightRevision 一变这里就重读
+          kind={drawerSheet.kind}
+          title={storyNightBindingTitle(drawerSheet.kind, drawerSheet.setId, isExtra)}
+          followLabel="跟随日间"
+          dayIds={storyDayBindingIds(activeCharacterId, drawerSheet.kind, extraBindings)}
+          bindings={loadStoryNightBindings(currentSession.id, drawerSheet.setId)}
+          onChange={(bindings) => saveStoryNightBinding(currentSession.id, drawerSheet.setId, drawerSheet.kind, bindings)}
+          onClose={() => setDrawerSheet(null)}
         />
       ) : null}
 
