@@ -497,7 +497,7 @@ function PendantEditor({ initial, isNew, avatar, onClose, onSaved }: {
                             }}
                         />
                         <button type="button" className="ui-btn ui-btn-outline" onClick={() => fileRef.current?.click()}>
-                            <ImagePlus size={16} /> {image || draft.assetId ? "换一张" : "选图片"}
+                            <ImagePlus size={16} /> {image || draft.assetId ? "换一张" : "上传"}
                         </button>
                     </>
                 ) : (
