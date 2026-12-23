@@ -24,6 +24,7 @@ import { describeMixFailure } from "@/lib/mixology/failure";
 import { MixProseView } from "./prose-view";
 import { MixRichText } from "./rich-text";
 import { MixFolderRow } from "./folders";
+import { MIX_LONG_PRESS_MS, MIX_LONG_PRESS_SLOP } from "./use-long-press";
 import { describeMixMemory, MixMemorySheet } from "./memory-sheet";
 import { KindGlyph, MIX_API_SKIN, MixConfirm, MixKindAvatar } from "./mixology-shared";
 import { MixTicketFrame } from "./ticket-frame";
@@ -154,10 +155,6 @@ function AssistantTurn({ turn, frames, filterRules, state, dialogue, opening }: 
 }
 
 type TurnMenuItem = { key: string; label: string; icon: ReactNode; danger?: boolean; onSelect: () => void };
-
-/** 长按多久算长按（毫秒）、手指挪出多远就当是在滑、不算长按（像素） */
-const LONG_PRESS_MS = 460;
-const LONG_PRESS_SLOP = 10;
 
 /**
  * 长按消息弹出的操作菜单：贴着按下的那一点，上方放得下就在手指上方，放不下就在下方。
@@ -340,8 +337,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
     /** 挑材料时点进了哪个文件夹（null = 最外层） */
     const [slotPickFolderId, setSlotPickFolderId] = useState<string | null>(null);
     useEffect(() => { setSlotPickFolderId(null); }, [slotPick]);
-    // 角色卡不分文件夹
-    const slotPickFolders = slotPick && slotPick !== "character" ? loadMixFolders() : [];
+    const slotPickFolders = slotPick ? loadMixFolders(slotPick) : [];
     const slotPickFolder = slotPickFolders.find((f) => f.id === slotPickFolderId) ?? null;
     const slotPickView = slotPick
         ? groupByMixFolder(listMixPickables(slotPick), slotPickFolders, loadMixFolderPlaces(), slotPickFolder?.id ?? null)
@@ -1342,12 +1338,12 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                 timer: window.setTimeout(() => {
                     pressRef.current = null;
                     openTurnMenu(turnId, clientX, clientY);
-                }, LONG_PRESS_MS),
+                }, MIX_LONG_PRESS_MS),
             };
         },
         onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
             const press = pressRef.current;
-            if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > LONG_PRESS_SLOP) cancelPress();
+            if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > MIX_LONG_PRESS_SLOP) cancelPress();
         },
         onPointerUp: cancelPress,
         onPointerCancel: cancelPress,
@@ -2371,7 +2367,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                                         </div>
                                     </div>
                                 ) : null}
-                                {slotPickView.groups.map(({ folder, items }) => {
+                                {slotPickView.groups.filter((group) => group.items.length).map(({ folder, items }) => {
                                     const placed = items.filter((m) => mixSlotEntries(session.recipe.slots, slotPick).some((e) => e.materialId === m.id)).length;
                                     return <MixFolderRow folder={folder} names={items.map((m) => m.name)} badge={placed ? `已放 ${placed}` : undefined} onOpen={() => setSlotPickFolderId(folder.id)} key={folder.id} />;
                                 })}
@@ -2403,7 +2399,7 @@ export function MixologyGame({ sessionId, onBack, onToast }: GameProps) {
                                         ) : null}
                                     </div>
                                 ))}
-                                {!slotPickView.groups.length && !slotPickView.items.length ? (
+                                {!slotPickFolder && !listMixPickables(slotPick).length ? (
                                     <div className="mix-comment-empty">酒柜里还没有{MIX_KIND_LABELS[slotPick]}——点右上角的「+」现场自建一件。</div>
                                 ) : null}
                             </div>
