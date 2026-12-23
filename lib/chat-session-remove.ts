@@ -10,6 +10,7 @@ import { clearTimedWakeSchedule } from "./timed-wake-storage";
 import { saveStatusRegionConfig } from "./chat-status-region";
 import { setSessionKeyboardAutoSendDebounce, setSessionKeyboardAutoSendEnabled } from "./keyboard-auto-send-config";
 import { PENDING_REPLY_PREFIX } from "./friend-request-engine";
+import { removeSessionDecor } from "./chat-decor";
 import { kvRemove } from "./kv-db";
 import { USER_THOUGHT_PEEK_PREFIX } from "./user-thought";
 
@@ -35,6 +36,8 @@ export function removeChatSessionCompletely(sessionId: string): void {
     kvRemove(USER_THOUGHT_PEEK_PREFIX + sessionId);
     kvRemove(PENDING_REPLY_PREFIX + sessionId);
 
+    // 这个聊天单独选的气泡和挂件
+    removeSessionDecor(sessionId);
     // 自定义状态栏：写回默认值即等于删掉该会话的条目
     saveStatusRegionConfig(sessionId, { mode: "native", contract: "", renderHtml: "", previewRaw: "" });
     // 键盘自动发送的按会话配置
