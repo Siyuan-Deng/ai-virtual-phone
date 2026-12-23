@@ -1,7 +1,7 @@
 "use client";
 
 // 「气泡和挂件」：选谁用哪个气泡、戴哪个挂件，以及做新的。
-// 「这个聊天」没选的格子跟随「全部聊天」。
+// 聊天信息里打开的是这个聊天的；聊天主页里打开的是全部聊天共用的。单个聊天没选的格子跟随共用的。
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { ImagePlus, Pencil, Plus } from "lucide-react";
@@ -112,27 +112,19 @@ type Editing =
     | { slot: "bubble"; item: BubbleSkin; isNew: boolean }
     | { slot: "pendant"; item: AvatarPendant; isNew: boolean };
 
-export function ChatDecorPage({ sessionId, people, onBack }: {
-    sessionId: string;
+/** sessionId 不传 = 改全部聊天共用的，people 传 key 为 "char"、"self" 的两个 */
+export function ChatDecorPage({ title = "气泡和挂件", sessionId, people, onBack }: {
+    title?: string;
+    sessionId?: string;
     people: DecorPerson[];
     onBack: () => void;
 }) {
     const decor = useChatDecor();
-    const [scope, setScope] = useState<"session" | "shared">("session");
     const [personKey, setPersonKey] = useState(people[0]?.key ?? "self");
     const [editing, setEditing] = useState<Editing | null>(null);
 
-    // 全部聊天共用的只分 TA / 我
-    const shownPeople = useMemo<DecorPerson[]>(() => {
-        if (scope === "session") return people;
-        const firstOf = (key: SharedDecorKey) => people.find(item => sharedDecorKey(item.key) === key);
-        return [
-            { key: "char", name: "TA", avatar: firstOf("char")?.avatar ?? null },
-            { key: "self", name: "我", avatar: firstOf("self")?.avatar ?? null },
-        ];
-    }, [people, scope]);
-    const person = shownPeople.find(item => item.key === personKey) ?? shownPeople[0];
-    const sharedKey: SharedDecorKey = scope === "shared" ? (person.key as SharedDecorKey) : sharedDecorKey(person.key);
+    const person = people.find(item => item.key === personKey) ?? people[0];
+    const sharedKey = sharedDecorKey(person.key);
     const side = sharedKey === "self" ? "right" : "left";
 
     // TA 和我各有一份，改一边的不会动到另一边
@@ -140,16 +132,12 @@ export function ChatDecorPage({ sessionId, people, onBack }: {
     const pendants = decor.pendants.filter(item => item.owner === sharedKey);
 
     const sharedPick = decor.shared[sharedKey] ?? {};
-    const ownPick = decor.sessions[sessionId]?.[person.key] ?? {};
-    const pickedOf = (slot: DecorSlot): string | undefined => (scope === "session" ? ownPick[slot] : sharedPick[slot] ?? DECOR_NONE);
+    const pickedOf = (slot: DecorSlot): string | undefined => (
+        sessionId ? decor.sessions[sessionId]?.[person.key]?.[slot] : sharedPick[slot] ?? DECOR_NONE
+    );
     const pick = (slot: DecorSlot, value: string | undefined) => {
-        if (scope === "session") setSessionDecor(sessionId, person.key, slot, value);
-        else setSharedDecor(person.key as SharedDecorKey, slot, value);
-    };
-
-    const switchScope = (next: "session" | "shared") => {
-        setPersonKey(next === "shared" ? sharedKey : (people.find(item => sharedDecorKey(item.key) === sharedKey) ?? people[0])?.key);
-        setScope(next);
+        if (sessionId) setSessionDecor(sessionId, person.key, slot, value);
+        else setSharedDecor(sharedKey, slot, value);
     };
 
     if (editing?.slot === "bubble") {
@@ -186,16 +174,11 @@ export function ChatDecorPage({ sessionId, people, onBack }: {
     const sampleText = side === "right" ? "好呀" : "在干嘛";
 
     return (
-        <PageShell title="气泡和挂件" onBack={onBack}>
+        <PageShell title={title} onBack={onBack}>
             <ChatDecorStyles decor={decor} />
             <div className="chat-decor-page">
-                <div className="chat-decor-tabs" role="tablist">
-                    <button type="button" role="tab" aria-selected={scope === "session"} onClick={() => switchScope("session")}>这个聊天</button>
-                    <button type="button" role="tab" aria-selected={scope === "shared"} onClick={() => switchScope("shared")}>全部聊天</button>
-                </div>
-
                 <div className="chat-decor-people hide-scrollbar">
-                    {shownPeople.map(item => (
+                    {people.map(item => (
                         <button
                             key={item.key}
                             type="button"
@@ -211,7 +194,7 @@ export function ChatDecorPage({ sessionId, people, onBack }: {
 
                 <div className="chat-decor-heading">气泡</div>
                 <div className="chat-decor-grid" data-slot="bubble">
-                    {scope === "session" && (
+                    {sessionId && (
                         <Tile label="跟随全部聊天" selected={!bubblePicked} onPick={() => pick("bubble", undefined)}>
                             <DecorBubble skinId={sharedResolved.bubble} side={side}>{sampleText}</DecorBubble>
                         </Tile>
@@ -240,7 +223,7 @@ export function ChatDecorPage({ sessionId, people, onBack }: {
 
                 <div className="chat-decor-heading">头像挂件</div>
                 <div className="chat-decor-grid" data-slot="pendant">
-                    {scope === "session" && (
+                    {sessionId && (
                         <Tile label="跟随全部" selected={!pendantPicked} onPick={() => pick("pendant", undefined)}>
                             <DecorAvatar src={person.avatar} size={44} pendant={decor.pendants.find(item => item.id === sharedResolved.pendant)} />
                         </Tile>
