@@ -72,8 +72,6 @@ import {
 } from "lucide-react";
 import { BINDING_ACCENTS, CONTENT_APP_ACCENTS } from "@/lib/ui-accent-colors";
 
-const SHARED_DECOR_TITLE = "全部聊天的气泡和挂件";
-
 type UserProfilePanelProps = {
     onClose: () => void;
     className?: string;
@@ -290,7 +288,6 @@ export function UserProfilePanel({ onClose, className }: UserProfilePanelProps) 
     if (showDecor) {
         return (
             <ChatDecorPage
-                title={SHARED_DECOR_TITLE}
                 people={[{ key: "char", name: "TA", avatar: null }, { key: "self", name: "我", avatar: identity?.avatarUrl || null }]}
                 onBack={() => { window.dispatchEvent(new CustomEvent("chat-hide-tabbar", { detail: false })); setShowDecor(false); }}
             />
@@ -495,7 +492,10 @@ export function UserProfilePanel({ onClose, className }: UserProfilePanelProps) 
                          style={{ boxShadow: "0 8px 24px rgba(0,0,0,0.025)" }}>
                         <button className="flex items-center gap-3 py-3.5 w-full border-b border-[color-mix(in_srgb,var(--c-card-border)_20%,transparent)]" onClick={() => { window.dispatchEvent(new CustomEvent("chat-hide-tabbar", { detail: true })); setShowDecor(true); }}>
                             <Sparkles size={18} className="text-[var(--c-icon)] opacity-70" strokeWidth={1.25} />
-                            <span className="flex-1 text-left ts-14 font-semibold text-[var(--c-text-title)]">{SHARED_DECOR_TITLE}</span>
+                            <div className="flex flex-col flex-1 text-left gap-0.5">
+                                <span className="ts-14 font-semibold text-[var(--c-text-title)]">气泡和挂件</span>
+                                <span className="ts-11 text-[var(--c-text)] opacity-70">所有聊天共用，单个聊天里可以另外选</span>
+                            </div>
                             <ChevronRight size={16} className="text-[var(--c-icon)] opacity-50" />
                         </button>
                         <button className="flex items-center gap-3 py-3.5 w-full border-b border-[color-mix(in_srgb,var(--c-card-border)_20%,transparent)]" onClick={() => { window.dispatchEvent(new CustomEvent("chat-hide-tabbar", { detail: true })); setShowThoughtPrompts(true); }}>
