@@ -9,15 +9,17 @@ import { exportMixMaterials } from "@/lib/mixology/transfer";
 import { saveMixProfile, type MixProfile } from "@/lib/mixology/storage";
 import { MIX_KIND_LABELS, MIX_SLOT_ORDER, type MixMaterial } from "@/lib/mixology/types";
 
-export function MixExportSheet({ materials, profile, onProfile, onClose, onToast }: {
+export function MixExportSheet({ materials, suggestedName, profile, onProfile, onClose, onToast }: {
     materials: MixMaterial[];
+    /** 默认文件名：导出整个文件夹时是文件夹名，不传就用「第一件 等 N 件」 */
+    suggestedName?: string;
     profile: MixProfile;
     onProfile: (profile: MixProfile) => void;
     onClose: () => void;
     onToast: (text: string) => void;
 }) {
     const [author, setAuthor] = useState(profile.name ?? "");
-    const defaultName = materials.length > 1 ? `${materials[0]?.name ?? "材料"} 等 ${materials.length} 件` : materials[0]?.name ?? "材料";
+    const defaultName = suggestedName || (materials.length > 1 ? `${materials[0]?.name ?? "材料"} 等 ${materials.length} 件` : materials[0]?.name ?? "材料");
     const [fileName, setFileName] = useState(defaultName);
     const [busy, setBusy] = useState(false);
 

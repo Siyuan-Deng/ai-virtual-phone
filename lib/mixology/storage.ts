@@ -6,6 +6,7 @@
 import { kvGet, kvRemove, kvSet, registerKvMigration } from "../kv-db";
 import { loadWorldBooks } from "../settings-storage";
 import { hasMixWorldbookLink, withLiveWorldbook } from "./library-import";
+import { forgetMixFolderItem } from "./folders";
 import type {
     MixConnector,
     MixMaterial,
@@ -251,6 +252,7 @@ export function deleteMixMaterial(id: string): boolean {
     const next = list.filter((m) => m.id !== id);
     if (next.length === list.length) return false;
     writeJson(CABINET_KEY, next);
+    forgetMixFolderItem(id);
     return true;
 }
 
@@ -284,6 +286,7 @@ export function saveMixRecipe(recipe: MixRecipe): void {
 export function deleteMixRecipe(id: string): void {
     const list = readJson<MixRecipe[]>(RECIPES_KEY, []);
     writeJson(RECIPES_KEY, list.filter((r) => r.id !== id));
+    forgetMixFolderItem(id);
 }
 
 /** 同 markMixMaterialSynced：配方云端同步成功后的记账 */
@@ -368,6 +371,7 @@ export function deleteMixSession(id: string): void {
     writeJson(SESSIONS_KEY, list.filter((s) => s.id !== id));
     kvRemove(MIX_SESSION_BG_PREFIX + id);
     kvRemove(MIX_SESSION_MEMORY_PREFIX + id);
+    forgetMixFolderItem(id);
 }
 
 /** 这一局的长期记忆和单独的记忆设置，见 memory.ts */
