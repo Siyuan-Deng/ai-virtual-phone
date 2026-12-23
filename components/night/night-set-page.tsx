@@ -13,7 +13,7 @@ import { NIGHT_THEME_GROUP_LABELS, NIGHT_THEME_GROUPS, type NightThemeGroup } fr
 import { loadChatSessions, type ChatSession } from "@/lib/chat-storage";
 import { loadCharacters } from "@/lib/character-storage";
 import { loadStorySessions, type StorySession } from "@/lib/story-storage";
-import { loadBindingConfig, loadRegexes, resolveBinding } from "@/lib/settings-storage";
+import { loadApiConfigs, loadBindingConfig, loadPresets, loadRegexes, loadWorldBooks, resolveBinding } from "@/lib/settings-storage";
 import { getStatusRegionConfig, STATUS_REGION_SCHEME_TARGET } from "@/lib/chat-status-region";
 import { loadMascotSettings } from "@/lib/mascot-settings";
 import { loadReadingCustomCss } from "@/lib/reading-custom-css";
@@ -69,6 +69,16 @@ function regexNames(ids: string[]): string {
     const all = loadRegexes();
     const names = ids.map((id) => all.find((regex) => regex.id === id)?.name).filter(Boolean);
     return names.length ? names.join("、") : "不用正则";
+}
+
+/** 剧情的 API、预设、世界书那几格：这套绑的是哪个 / 哪几个。none：绑的一个都不剩时怎么写 */
+function boundText(load: () => { id: string; name?: string }[], none: string): (binding: NightBinding) => string {
+    return (binding) => {
+        if (binding.kind !== "own") return "单独一份";
+        const all = load();
+        const names = parseIds(binding.value).map((id) => all.find((item) => item.id === id)?.name).filter(Boolean);
+        return names.length ? names.join("、") : none;
+    };
 }
 
 function parseIds(value: string): string[] {
@@ -153,11 +163,18 @@ function chatRows(session: ChatSession, dayRegexIds: string[]): SlotRow[] {
 }
 
 function storyRows(session: StorySession, main: StorySession | undefined, dayRegexIds: string[]): SlotRow[] {
+    const where = `在剧情侧栏的${session.kind === "extra" ? "番外" : "剧情"}绑定里切到「{name}」改`;
+    // 没起名的 API 照侧栏的写法
+    const apis = () => loadApiConfigs().map((config) => ({ id: config.id, name: config.name || `${config.provider} · ${config.defaultModel}` }));
     return [
         {
             key: nightSlotKeys.story(session.id), label: "CSS", kind: "css", schemeTarget: "story",
             dayValue: () => session.customCSS ?? main?.customCSS ?? "",
         },
+        // API、预设绑的那个删了，生成时退回日间的
+        { key: nightSlotKeys.storyApi(session.id), label: "API", kind: "look", where, valueText: boundText(apis, "跟随日间") },
+        { key: nightSlotKeys.storyPreset(session.id), label: "预设", kind: "look", where, valueText: boundText(loadPresets, "跟随日间") },
+        { key: nightSlotKeys.storyWorldBooks(session.id), label: "世界书", kind: "look", where, valueText: boundText(loadWorldBooks, "不用世界书") },
         { key: nightSlotKeys.storyRegex(session.id), label: "正则", kind: "regex", dayRegexIds },
         { key: nightSlotKeys.storyLook(session.id), label: "显示选项", kind: "look", where: "在剧情侧栏的显示选项里切到「{name}」改" },
     ];

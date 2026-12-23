@@ -2136,6 +2136,26 @@
         .story-app-shell .night-side-menu {
           border-radius: 0;
         }
+        /* 选世界书 / 正则的面板：某套搭配还跟随日间时，「从日间复制」那一行 */
+        .story-bind-copy {
+          display: flex;
+          align-items: baseline;
+          justify-content: space-between;
+          gap: 10px;
+          margin-top: 0;
+          padding: 10px 2px;
+        }
+        .story-bind-copy > span {
+          min-width: 0;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .story-bind-copy .night-side-copy {
+          flex: none;
+          margin-left: 0;
+          color: var(--c-story-heading, #1e293b);
+        }
         .story-template-title {
           font-size: calc(15px*var(--app-text-scale,1));
           font-weight: 600;
