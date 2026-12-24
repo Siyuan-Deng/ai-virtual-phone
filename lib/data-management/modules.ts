@@ -291,6 +291,7 @@ const PRIMARY_DATA_MODULES: DataModuleDefinition[] = [
           "music-recommend-hot-search",
           "music-recommend-toplists",
           "music-user-recent",
+          "music-float-lyrics-v1",
           // 一起听（弹幕记录、角色×歌的情绪记忆、会话、上次选的角色、陪听距离和时长）和 TA 的歌单
           "music-listen-together-v1",
           "music-listen-together-mood-v1",

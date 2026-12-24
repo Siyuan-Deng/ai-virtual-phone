@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMusicPlayer, type PlayMode } from "@/lib/music-context";
 import { scrollElementWithinContainer } from "@/lib/dom-scroll";
 import { kvGet, kvSet } from "@/lib/kv-db";
+import { findActiveLyricIndex, parseLyrics } from "@/lib/lyrics";
 import { extractCoverPalette, DEFAULT_COVER_PALETTE, type CoverPalette } from "@/lib/cover-color";
 import {
     getUserPlaylists, addTracksToPlaylist, removeTracksFromPlaylist, getNeteasePlayInfo,
@@ -268,33 +269,9 @@ export default function MusicPlayer() {
     const lyricsContainerRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
-        const lrc = player.currentTrack?.lyrics || "";
-        plainLyricsRef.current = false;
-        if (!lrc) {
-            parsedLyrics.current = [];
-            return;
-        }
-        const lines: { time: number; text: string }[] = [];
-        for (const line of lrc.split("\n")) {
-            // 一行前面可能挂好几个时间（副歌重复那种 [00:12.00][01:30.00]歌词）
-            const stamps = line.match(/^(\s*\[\d+:\d+(?:\.\d+)?\])+/);
-            if (!stamps) continue;
-            const text = line.slice(stamps[0].length).trim();
-            for (const stamp of stamps[0].matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)) {
-                lines.push({ time: parseInt(stamp[1], 10) * 60 + parseFloat(stamp[2]), text });
-            }
-        }
-        if (lines.length === 0) {
-            // 一个时间都没有：当纯文字整段显示（去掉 [ti:] [ar:] 这种标签行）
-            const plain = lrc.split("\n").map(line => line.trim()).filter(line => !/^\[[a-z]+:.*\]$/i.test(line));
-            while (plain.length > 0 && !plain[0]) plain.shift();
-            while (plain.length > 0 && !plain[plain.length - 1]) plain.pop();
-            plainLyricsRef.current = plain.length > 0;
-            parsedLyrics.current = plain.map(text => ({ time: -1, text }));
-            return;
-        }
-        lines.sort((a, b) => a.time - b.time);
-        parsedLyrics.current = lines;
+        const parsed = parseLyrics(player.currentTrack?.lyrics);
+        parsedLyrics.current = parsed.lines;
+        plainLyricsRef.current = parsed.plain;
     }, [player.currentTrack?.lyrics]);
 
     // 歌词解析存在 ref 里，暂停时没有别的东西触发重渲染：刚改完歌词要自己刷一下
@@ -306,14 +283,7 @@ export default function MusicPlayer() {
     useEffect(() => {
         const lyrics = parsedLyrics.current;
         if (lyrics.length === 0 || plainLyricsRef.current) { setActiveLyricIdx(-1); return; }
-        let idx = -1;
-        for (let i = lyrics.length - 1; i >= 0; i--) {
-            if (player.currentTime >= lyrics[i].time) {
-                idx = i;
-                break;
-            }
-        }
-        setActiveLyricIdx(idx);
+        setActiveLyricIdx(findActiveLyricIndex(lyrics, player.currentTime));
     }, [player.currentTime]);
 
     // Auto-scroll lyrics

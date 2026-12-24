@@ -1138,6 +1138,292 @@
     50% { transform: scale(1.14); opacity: 1; }
 }
 
+/* ── 歌词从球里伸出来 ──
+   条子是真正的玻璃，球只剩图标；底色和字色都用页面自己的变量，跟着日夜和美化走 */
+.music-float-bar {
+    position: absolute;
+    top: 50%;
+    display: flex;
+    align-items: center;
+    min-height: 46px;
+    border-radius: 23px;
+    transform: translateY(-50%);
+}
+
+.music-float[data-side="left"] .music-float-bar {
+    left: 0;
+    flex-direction: row-reverse;
+}
+
+.music-float[data-side="right"] .music-float-bar {
+    right: 0;
+}
+
+.music-float[data-lyrics],
+.music-lyric-card {
+    --mf-ink: var(--c-text-title);
+    --mf-dim: color-mix(in srgb, var(--mf-ink) 62%, transparent);
+    --mf-line: color-mix(in srgb, var(--mf-ink) 9%, transparent);
+    --mf-glass: color-mix(in srgb, var(--c-panel) 68%, transparent);
+    --mf-lyric: var(--mf-ink);
+}
+
+.music-float[data-dark],
+.music-lyric-card[data-dark] {
+    --mf-ink: #f4f6fb;
+    --mf-line: rgba(255, 255, 255, 0.14);
+    --mf-glass: rgba(38, 41, 50, 0.6);
+}
+
+.music-float[data-lyric-color="pink"], .music-lyric-card[data-lyric-color="pink"] { --mf-lyric: #d9708f; }
+.music-float[data-lyric-color="blue"], .music-lyric-card[data-lyric-color="blue"] { --mf-lyric: #5b8fe0; }
+.music-float[data-lyric-color="amber"], .music-lyric-card[data-lyric-color="amber"] { --mf-lyric: #d1922a; }
+
+.music-float[data-lyrics] .music-float-bar,
+.music-float[data-lyrics] .music-float-island,
+.music-float[data-lyrics] .music-float-close,
+.music-lyric-card {
+    color: var(--mf-ink);
+    background: var(--mf-glass);
+    backdrop-filter: blur(22px) saturate(170%);
+    -webkit-backdrop-filter: blur(22px) saturate(170%);
+    border: 0.5px solid var(--mf-line);
+    box-shadow: none;
+}
+
+.music-float[data-lyrics] .music-float-bar {
+    box-sizing: border-box;
+    overflow: hidden; /* 同 orb：修正 backdrop-filter 方角 */
+    transition: transform 0.35s var(--ease-out), opacity 0.35s ease-out, background-color 0.3s, color 0.3s;
+}
+
+.music-float[data-lyrics] .music-float-orb {
+    flex: none;
+    width: 45px;
+    height: 45px;
+    color: inherit;
+    background: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border: 0;
+    box-shadow: none;
+}
+
+/* 有歌词时收进边缘的是整根条子，不是里面的图标 */
+.music-float[data-lyrics][data-tucked] .music-float-orb {
+    transform: none;
+    opacity: 1;
+}
+
+.music-float[data-lyrics][data-tucked][data-side="left"] .music-float-bar {
+    transform: translate(-46%, -50%);
+    opacity: 0.45;
+}
+
+.music-float[data-lyrics][data-tucked][data-side="right"] .music-float-bar {
+    transform: translate(46%, -50%);
+    opacity: 0.45;
+}
+
+.music-float[data-card] {
+    visibility: hidden;
+}
+
+/* 锁定：歌词那段点不到，点按落到下面的页面；球还能点（在面板里解锁） */
+.music-float[data-locked],
+.music-float[data-locked] .music-float-bar {
+    pointer-events: none;
+}
+
+.music-float[data-locked] :is(.music-float-orb, .music-float-island, .music-float-close) {
+    pointer-events: auto;
+}
+
+.music-float-lyric {
+    flex: none;
+    display: flex;
+    overflow: hidden;
+    cursor: pointer;
+    transition: width 0.35s var(--ease-out);
+}
+
+.music-float[data-side="right"] .music-float-lyric {
+    justify-content: flex-end;
+    text-align: right;
+}
+
+.music-float[data-side="left"] .music-float-lyric {
+    text-align: left;
+}
+
+.music-lyric-lines {
+    flex: none;
+    padding: 5px 0;
+}
+
+.music-lyric-now,
+.music-lyric-next {
+    white-space: nowrap;
+    line-height: 1.35;
+}
+
+.music-lyric-now {
+    font-size: calc(14px*var(--app-text-scale,1));
+    font-weight: 600;
+    color: var(--mf-lyric);
+}
+
+.music-lyric-next {
+    font-size: calc(11px*var(--app-text-scale,1));
+    color: var(--mf-dim);
+}
+
+/* 放不下的长句：靠左排，两头淡出 */
+.music-float-lyric :is(.music-lyric-now, .music-lyric-next)[data-long] {
+    padding: 0 12px;
+    overflow: hidden;
+    text-align: left;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 12px, #000 calc(100% - 12px), transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 12px, #000 calc(100% - 12px), transparent);
+}
+
+.music-float[data-lyric-size="1"] .music-lyric-now { font-size: calc(16px*var(--app-text-scale,1)); }
+.music-float[data-lyric-size="1"] .music-lyric-next { font-size: calc(12px*var(--app-text-scale,1)); }
+.music-float[data-lyric-size="2"] .music-lyric-now { font-size: calc(18.5px*var(--app-text-scale,1)); }
+.music-float[data-lyric-size="2"] .music-lyric-next { font-size: calc(13px*var(--app-text-scale,1)); }
+
+.music-lyric-text {
+    position: relative;
+    display: inline-block;
+    transition: transform 0.3s linear;
+    animation: music-lyric-in 0.3s ease-out;
+}
+
+.music-lyric-next > span {
+    display: inline-block;
+}
+
+.music-lyric-text em {
+    font-style: normal;
+    opacity: 0.48;
+}
+
+.music-lyric-text[data-plain] em {
+    opacity: 1;
+}
+
+.music-lyric-text b {
+    position: absolute;
+    inset: 0;
+    font-weight: inherit;
+    transition: clip-path 0.3s linear;
+}
+
+@keyframes music-lyric-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+/* ── 点歌词展开的卡片 ── */
+.music-lyric-card {
+    position: absolute;
+    z-index: 55;
+    left: 14px;
+    right: 14px;
+    box-sizing: border-box;
+    padding: 13px 0 6px;
+    border-radius: 22px;
+    overflow: hidden;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    animation: music-lyric-card-in 0.22s var(--ease-out);
+}
+
+@keyframes music-lyric-card-in {
+    from { opacity: 0; transform: scale(0.96); }
+    to { opacity: 1; transform: none; }
+}
+
+.music-lyric-card-lines {
+    padding: 0 18px 11px;
+    text-align: center;
+}
+
+.music-lyric-card .music-lyric-now,
+.music-lyric-card .music-lyric-next {
+    white-space: normal;
+}
+
+.music-lyric-card .music-lyric-now { font-size: calc(19px*var(--app-text-scale,1)); font-weight: 700; }
+.music-lyric-card .music-lyric-next { margin-top: 2px; font-size: calc(13px*var(--app-text-scale,1)); }
+.music-lyric-card[data-lyric-size="1"] .music-lyric-now { font-size: calc(22px*var(--app-text-scale,1)); }
+.music-lyric-card[data-lyric-size="1"] .music-lyric-next { font-size: calc(14px*var(--app-text-scale,1)); }
+.music-lyric-card[data-lyric-size="2"] .music-lyric-now { font-size: calc(25px*var(--app-text-scale,1)); }
+.music-lyric-card[data-lyric-size="2"] .music-lyric-next { font-size: calc(15px*var(--app-text-scale,1)); }
+
+.music-lyric-card-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0 12px;
+    padding-top: 5px;
+    border-top: 0.5px solid var(--mf-line);
+}
+
+.music-lyric-card-controls button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 34px;
+    height: 38px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    cursor: pointer;
+}
+
+.music-lyric-card-controls button:active {
+    opacity: 0.5;
+}
+
+.music-lyric-card-controls .music-lyric-card-size {
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.music-lyric-card-colors {
+    display: flex;
+}
+
+.music-lyric-card-controls .music-lyric-card-color {
+    min-width: 25px;
+}
+
+.music-lyric-card-color::before {
+    content: "";
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    background: var(--dot, var(--mf-ink));
+}
+
+.music-lyric-card-color[data-lyric-color="pink"] { --dot: #e98aa6; }
+.music-lyric-card-color[data-lyric-color="blue"] { --dot: #5b8fe0; }
+.music-lyric-card-color[data-lyric-color="amber"] { --dot: #e2a63d; }
+
+.music-lyric-card-color[data-active]::before {
+    outline: 1.5px solid var(--mf-ink);
+    outline-offset: 2px;
+}
+
+/* 有歌词时，播放面板里的字跟着换成页面的颜色 */
+.music-float[data-lyrics] .music-float-island-btn { color: inherit; }
+.music-float[data-lyrics] :is(.music-float-island-artist, .music-float-island-time) { color: var(--mf-dim); }
+.music-float[data-lyrics] .music-float-island-cover { color: var(--mf-dim); background: var(--mf-line); }
+.music-float[data-lyrics] .music-float-progress::before { background: color-mix(in srgb, var(--mf-ink) 16%, transparent); }
+.music-float[data-lyrics] :is(.music-float-progress-fill, .music-float-island-wave span) { background: var(--mf-ink); }
+
 /* ── 灵动岛面板 ── */
 
 @keyframes music-wave { to { height:13px; } }
@@ -1346,6 +1632,35 @@
 .music-float-island-btn:active {
     transform: scale(0.85);
     opacity: 0.7;
+}
+
+/* 歌词开关在右边，锁住时左边多一个解锁 */
+.music-float-island-controls {
+    position: relative;
+}
+
+.music-float-island-btn-lyrics,
+.music-float-island-btn-unlock {
+    position: absolute;
+    top: 50%;
+    width: 30px;
+    height: 30px;
+    margin-top: -14px;
+}
+
+.music-float-island-btn-lyrics {
+    right: -4px;
+    font-size: 14px;
+    font-weight: 600;
+    opacity: 0.45;
+}
+
+.music-float-island-btn-lyrics[aria-pressed="true"] {
+    opacity: 1;
+}
+
+.music-float-island-btn-unlock {
+    left: -4px;
 }
 
 /* ── 关闭小胶囊（展开时出现，从球下方往下弹出）── */
