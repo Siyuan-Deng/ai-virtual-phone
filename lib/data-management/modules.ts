@@ -106,7 +106,6 @@ const PRIMARY_DATA_MODULES: DataModuleDefinition[] = [
           "ai_phone_internal_capabilities_v1",
           "weixin_bots_v1",
           "weixin_keepalive_v1",
-          "weixin_keepalive_yield_v1",
           "weixin_cloud_sync_config_v1",
           "ai_phone_agent_computer_cfg_v1",
           "ai_phone_idle_reconnect_rules_v1",

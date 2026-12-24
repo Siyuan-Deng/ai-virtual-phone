@@ -199,18 +199,6 @@
   margin-left: 0;
 }
 
-/* 不打断其他 App 的音乐：左边说明，右边开关 / 重新保活 */
-.keepalive-yield-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.keepalive-yield-row .keepalive-link {
-  flex: 0 0 auto;
-}
-
 /* 标题可以填好几个：一行一个，右边 × 删掉 */
 .keepalive-title-row {
   display: flex;

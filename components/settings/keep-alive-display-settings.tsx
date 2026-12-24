@@ -1,15 +1,12 @@
 "use client";
 
-// 设置 → 后台保活那一格点进来：最上面是「不打断其他 App 的音乐」，再往下是后台保活放静音时，锁屏和灵动岛上显示什么。
-// 一张锁屏预览，下面「自己填 / 跟着角色」。改了马上存，保活开着的话锁屏上马上换。
+// 设置 → 后台保活那一格点进来：后台保活放静音时，锁屏和灵动岛上显示什么。
+// 上面一张锁屏预览，下面「自己填 / 跟着角色」。改了马上存，保活开着的话锁屏上马上换。
 // 封面可以放好几张：一行里叠成一摞，点「管理」从下面弹出来增删；好几个时多久换一次在「随机更换频率」里选。
 
 import { useEffect, useRef, useState } from "react";
 import { ChevronRight, ImagePlus, Pause, Plus, SkipBack, SkipForward, X } from "lucide-react";
 import { BottomSheet } from "@/components/ui/modal";
-import { Toggle } from "@/components/ui/form";
-import { KEEP_ALIVE_YIELDED_CHANGED_EVENT, isKeepAliveYielded, reclaimKeepAlive } from "@/lib/use-weixin-bridge";
-import { loadKeepAliveYield, saveKeepAliveYield } from "@/lib/weixin-storage";
 import {
     EMPTY_KEEP_ALIVE_DISPLAY,
     KEEP_ALIVE_ROTATIONS,
@@ -124,45 +121,6 @@ function TextList({ label, items, firstPlaceholder, manyHint, onChange }: {
     );
 }
 
-/** 让着别的 App 的音乐：开关，和让出去以后手动接回来的那一行 */
-function KeepAliveYieldCard() {
-    const [on, setOn] = useState(loadKeepAliveYield);
-    const [yielded, setYielded] = useState(isKeepAliveYielded);
-    useEffect(() => {
-        const refresh = () => setYielded(isKeepAliveYielded());
-        window.addEventListener(KEEP_ALIVE_YIELDED_CHANGED_EVENT, refresh);
-        return () => window.removeEventListener(KEEP_ALIVE_YIELDED_CHANGED_EVENT, refresh);
-    }, []);
-
-    const handleChange = (next: boolean) => {
-        setOn(next);
-        saveKeepAliveYield(next);
-        if (!next) reclaimKeepAlive();
-        setYielded(isKeepAliveYielded());
-    };
-
-    return (
-        <div className="g-card">
-            <div className="keepalive-yield-row">
-                <span className="flex flex-col gap-1 min-w-0">
-                    <span className="menu-label">不打断其他 App 的音乐</span>
-                    <span className="menu-desc !mt-0 leading-relaxed">其他 App 放歌时保活会停，回到这里也不抢回来。听歌时后台的消息要靠离线推送。</span>
-                </span>
-                <Toggle checked={on} onChange={handleChange} />
-            </div>
-            {yielded ? (
-                <>
-                    <div className="ui-row-divider !mx-0" />
-                    <div className="keepalive-yield-row">
-                        <span className="menu-label">保活已让给其他 App</span>
-                        <button type="button" className="keepalive-link" onClick={reclaimKeepAlive}>重新保活</button>
-                    </div>
-                </>
-            ) : null}
-        </div>
-    );
-}
-
 export function KeepAliveDisplaySettings() {
     const [display, setDisplay] = useState<KeepAliveDisplay | null>(() => loadKeepAliveDisplay());
     const fileRef = useRef<HTMLInputElement | null>(null);
@@ -203,8 +161,6 @@ export function KeepAliveDisplaySettings() {
 
     return (
         <div className="flex flex-col gap-5 pb-6">
-            <KeepAliveYieldCard />
-
             <div className="keepalive-lock" aria-label="锁屏预览">
                 <div className="keepalive-island">
                     <Artwork src={preview?.artwork} size="island" />
