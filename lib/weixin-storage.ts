@@ -75,3 +75,15 @@ export function loadKeepAlive(): boolean {
 export function saveKeepAlive(on: boolean): void {
     try { kvSet(KEEPALIVE_KEY, on ? "1" : "0"); } catch {}
 }
+
+/** 保活让着别的 App 的音乐：被打断后不再抢回来。默认关（回到前台就重新占住） */
+const KEEPALIVE_YIELD_KEY = "weixin_keepalive_yield_v1";
+registerKvMigration(KEEPALIVE_YIELD_KEY);
+
+export function loadKeepAliveYield(): boolean {
+    try { return kvGet(KEEPALIVE_YIELD_KEY) === "1"; } catch { return false; }
+}
+
+export function saveKeepAliveYield(on: boolean): void {
+    try { kvSet(KEEPALIVE_YIELD_KEY, on ? "1" : "0"); } catch {}
+}

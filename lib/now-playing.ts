@@ -64,10 +64,15 @@ export function reapplyNowPlayingPosition(): void {
     if (item?.position) applyPosition(item);
 }
 
+/** Float 自己的音乐 App 开始放歌了（后台保活靠它知道声音又回到 Float 这边） */
+export const OWN_MUSIC_STARTED_EVENT = "own-music-started";
+
 /** 音乐 App：正在放的歌；停了传 null */
 export function setMusicNowPlaying(item: NowPlaying | null): void {
+    const started = !musicItem && !!item;
     musicItem = item;
     apply();
+    if (started && typeof window !== "undefined") window.dispatchEvent(new Event(OWN_MUSIC_STARTED_EVENT));
 }
 
 /** 后台保活：放静音时锁屏显示什么；不显示（没设过、保活关了）传 null */

@@ -2,10 +2,10 @@
 // React hook：管理所有 WeChat Bot 的轮询生命周期 + 后台保活。
 
 import { useEffect, useRef, useState, useCallback } from "react";
-import { loadWeixinBots, loadKeepAlive, type WeixinBotConfig } from "./weixin-storage";
+import { loadWeixinBots, loadKeepAlive, loadKeepAliveYield, type WeixinBotConfig } from "./weixin-storage";
 import { runBotLoop } from "./weixin-bridge";
 import { KEEP_ALIVE_DISPLAY_CHANGED_EVENT, latestChatCharacter, loadKeepAliveDisplay, msUntilNextRotation, resolveKeepAliveNowPlaying } from "./keep-alive-display";
-import { reapplyNowPlayingPosition, setKeepAliveNowPlaying } from "./now-playing";
+import { OWN_MUSIC_STARTED_EVENT, reapplyNowPlayingPosition, setKeepAliveNowPlaying } from "./now-playing";
 import { CHAT_MESSAGE_PUSHED_EVENT } from "./chat-storage";
 
 export type BotRunStatus = {
@@ -35,6 +35,60 @@ let _keepAliveAudio: HTMLAudioElement | null = null;
 
 let _keepAliveWanted = false; // 标记：想要保活但还没获得用户手势
 let _suspendedForCall = false; // 标记：因语音/视频通话临时暂停了保活
+
+// ── 让着别的 App 的音乐（设置 → 后台保活里的开关，默认关）────────
+// iPhone 上「网页在后台活着」和「别的 App 放歌」占的是同一个位置：静音音频一播，别的 App 就停；
+// 能一起放的那种（audioSession 的 ambient）一切到后台就被系统停掉，保不了活。网页也查不到别的 App
+// 是不是在放歌，只知道自己被打断了。所以开关打开时：静音被系统停掉就记下来，之后回到前台、点屏幕
+// 都不再重新播；声音回到 Float 这边（系统让它接着播、在 Float 里放歌、手动点重新保活）才接上。
+/** 「让出去了」要跨刷新记着：让出去的网页在后台很容易被系统收掉，重新打开时不能又去抢。只跟这台设备有关，不进备份 */
+const YIELDED_KEY = "weixin_keepalive_yielded_v1";
+export const KEEP_ALIVE_YIELDED_CHANGED_EVENT = "keep-alive-yielded-changed";
+let _yielded = readYielded();
+let _silentRunning = false; // 静音正在播；自己停的会先改成 false，剩下的就是被系统停的
+
+function readYielded(): boolean {
+    if (typeof window === "undefined") return false;
+    try { return window.localStorage.getItem(YIELDED_KEY) === "1"; } catch { return false; }
+}
+
+function setYielded(yielded: boolean): void {
+    if (_yielded === yielded) return;
+    _yielded = yielded;
+    try {
+        if (yielded) window.localStorage.setItem(YIELDED_KEY, "1");
+        else window.localStorage.removeItem(YIELDED_KEY);
+    } catch {}
+    window.dispatchEvent(new Event(KEEP_ALIVE_YIELDED_CHANGED_EVENT));
+}
+
+/** 保活开着，但现在让给别的 App 了 */
+export function isKeepAliveYielded(): boolean {
+    return _yielded && loadKeepAliveYield() && loadKeepAlive();
+}
+
+/** 在 Float 里看带声音的视频，iPhone 也会把静音停掉，那不算别的 App */
+function isOwnVideoPlaying(): boolean {
+    return Array.from(document.querySelectorAll("video")).some((video) => !video.paused && !video.muted);
+}
+
+/** 静音停了、又不是自己停的：别的 App 开始出声了 */
+function noteSilentPaused(): void {
+    if (!_silentRunning || !_keepAliveAudio?.paused) return;
+    _silentRunning = false;
+    if (loadKeepAliveYield() && !isOwnVideoPlaying()) setYielded(true);
+}
+
+function noteSilentPlaying(): void {
+    _silentRunning = true;
+    setYielded(false);
+}
+
+/** 重新保活：手动点的，或者让歌的开关关掉了 */
+export function reclaimKeepAlive(): void {
+    setYielded(false);
+    if (_keepAliveWanted && !_suspendedForCall) void startKeepAlive();
+}
 
 function ensureAudioCreated() {
     if (_keepAliveAudio) return;
@@ -74,6 +128,8 @@ function ensureAudioCreated() {
     // 每循环一次（还有开始播的时候）Safari 会把锁屏进度拨回静音自己的时间，再把填的设回去
     _keepAliveAudio.addEventListener("seeked", reapplyNowPlayingPosition);
     _keepAliveAudio.addEventListener("playing", reapplyNowPlayingPosition);
+    _keepAliveAudio.addEventListener("playing", noteSilentPlaying);
+    _keepAliveAudio.addEventListener("pause", noteSilentPaused);
 }
 
 /** 锁屏、灵动岛上显示「后台保活」里设的那套。改了设置、切到后台时重新算一次
@@ -120,6 +176,7 @@ function onDisplaySettingsChanged() {
 function listenLockScreen(on: boolean) {
     window.removeEventListener(KEEP_ALIVE_DISPLAY_CHANGED_EVENT, onDisplaySettingsChanged);
     window.removeEventListener(CHAT_MESSAGE_PUSHED_EVENT, onChatMessageForLockScreen);
+    window.removeEventListener(OWN_MUSIC_STARTED_EVENT, onOwnMusicStarted);
     document.removeEventListener("visibilitychange", onVisibilityForLockScreen);
     if (_rotationTimer) clearTimeout(_rotationTimer);
     _rotationTimer = null;
@@ -127,13 +184,20 @@ function listenLockScreen(on: boolean) {
     if (!on) return;
     window.addEventListener(KEEP_ALIVE_DISPLAY_CHANGED_EVENT, onDisplaySettingsChanged);
     window.addEventListener(CHAT_MESSAGE_PUSHED_EVENT, onChatMessageForLockScreen);
+    window.addEventListener(OWN_MUSIC_STARTED_EVENT, onOwnMusicStarted);
     document.addEventListener("visibilitychange", onVisibilityForLockScreen);
     scheduleRotation();
+}
+
+/** 在 Float 里放歌：声音已经在这边了，别的 App 早停了，保活跟着接上 */
+function onOwnMusicStarted() {
+    if (_yielded) reclaimKeepAlive();
 }
 
 /** 用户触摸时尝试播放（浏览器要求音频必须在用户手势中启动） */
 function onUserGesture() {
     if (!_keepAliveWanted || !_keepAliveAudio) return;
+    if (_yielded && loadKeepAliveYield()) return;
     _keepAliveAudio.play().then(() => {
         // 成功了，移除监听
         document.removeEventListener("touchstart", onUserGesture, true);
@@ -157,6 +221,13 @@ async function startKeepAlive() {
     refreshLockScreen();
     listenLockScreen(true);
 
+    if (loadKeepAliveYield()) {
+        // 刚回到前台时，「被停掉了」的事件可能还没轮到，先看一眼
+        noteSilentPaused();
+        // 让出去了不抢；还在播的也不用再播一次
+        if (_yielded || !_keepAliveAudio!.paused) return;
+    }
+
     // 先尝试直接播放（如果之前已有用户手势则可以成功）
     _keepAliveAudio!.play().catch(() => {
         // 失败了：注册监听，等下一次用户触摸时播放
@@ -172,6 +243,7 @@ function stopKeepAlive() {
     setKeepAliveNowPlaying(null);
     _wakeLock?.release().catch(() => {});
     _wakeLock = null;
+    _silentRunning = false;
     if (_keepAliveAudio) {
         _keepAliveAudio.pause();
         _keepAliveAudio.currentTime = 0;
@@ -191,6 +263,7 @@ export function suspendKeepAliveForCall() {
     _suspendedForCall = true;
     _wakeLock?.release().catch(() => {});
     _wakeLock = null;
+    _silentRunning = false;
     if (_keepAliveAudio) {
         try { _keepAliveAudio.pause(); } catch {}
     }
@@ -277,7 +350,7 @@ export function useWeixinBridge() {
         // 监听保活设置变更
         const onCfg = () => {
             const on = loadKeepAlive();
-            if (on) startKeepAlive(); else stopKeepAlive();
+            if (on) startKeepAlive(); else { stopKeepAlive(); setYielded(false); } // 关掉再开就是重新保活
         };
         window.addEventListener("weixin-config-changed", onCfg);
         return () => {
