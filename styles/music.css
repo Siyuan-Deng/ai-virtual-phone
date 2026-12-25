@@ -2260,6 +2260,40 @@
     justify-content: space-between;
 }
 
+.music-settings-row:has(> .music-settings-pick) {
+    gap: 12px;
+}
+
+.music-settings-label-group {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+/* 选一个：名字 + 箭头，宽度跟着名字走，太长就截尾 */
+.music-settings-row > .music-settings-pick {
+    flex: 0 1 auto;
+    min-width: 76px;
+    padding: 0 10px 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+}
+
+.music-settings-pick span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.music-settings-pick svg {
+    flex: none;
+    opacity: 0.6;
+}
+
 .music-settings-toggle {
     position: relative;
     width: 44px;
@@ -5480,3 +5514,37 @@
     font-size: calc(9px*var(--app-text-scale,1));
     color: color-mix(in srgb, var(--c-music-text) 55%, transparent);
 }
+
+/* 音乐里借用的 Float 弹窗（选 API、左滑打开的 API 编辑页）：Float 的颜色变量换成音乐这一套，
+   不在暗色画面上弹出一张白的；音乐的 CSS 改了 --c-music-*，这里一起变 */
+.music-float-skin {
+    --c-page-body-bg: var(--c-music-bg);
+    --c-panel: var(--c-music-panel);
+    --c-panel-border: var(--c-music-surface-solid);
+    --c-card: var(--c-music-surface);
+    --c-card-border: var(--c-music-surface-solid);
+    --c-text-title: var(--c-music-text);
+    --c-text: var(--c-music-accent);
+    --c-text-body: var(--c-music-text);
+    --c-icon: var(--c-music-accent);
+    --c-icon-active: var(--c-music-primary);
+    --c-input: var(--c-music-surface);
+    --c-input-border: var(--c-music-surface-solid);
+    --c-border: var(--c-music-surface-solid);
+    --c-overlay: var(--c-music-overlay);
+    --c-success: var(--c-music-primary);
+}
+
+.music-float-skin .binding-picker-dialog {
+    border: 1px solid var(--c-music-surface-solid);
+    box-shadow: none;
+}
+
+.music-float-skin .binding-sheet-option[data-selected="true"],
+.music-float-skin .binding-sheet-option[data-selected="true"] .binding-sheet-check {
+    background: var(--c-music-primary-dim);
+}
+
+/* 左滑出来的「复制 / 编辑」：Float 原来的蓝、绿换成音乐自己的灰和强调色 */
+.music-float-skin .api-row-swipe .ui-swipe-action[data-variant="api-copy"] { background: var(--c-music-surface-solid); color: var(--c-music-text); }
+.music-float-skin .api-row-swipe .ui-swipe-action[data-variant="api-edit"] { background: var(--c-music-primary); color: var(--c-music-white); }

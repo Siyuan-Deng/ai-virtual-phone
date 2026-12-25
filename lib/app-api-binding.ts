@@ -3,7 +3,7 @@
 // 某个角色在某个应用里单独绑的 API（设置 → 绑定 → 角色 → 应用 → API 那一项）。
 // 剧情侧栏、聊天设置里直接改的也是这一份，所以两边永远一致。
 
-import type { BindingSlot } from "./settings-types";
+import type { ApiConfig, BindingConfig, BindingSlot } from "./settings-types";
 import {
     getCharacterBinding,
     loadApiConfigs,
@@ -46,6 +46,36 @@ export function inheritedCharacterAppApiName(characterId: string, appId: string)
 export function inheritedCharacterAppApiLabel(characterId: string, appId: string): string {
     const name = inheritedCharacterAppApiName(characterId, appId);
     return name ? `继承：${name}` : "继承默认";
+}
+
+// ── 音乐 API：音乐 App 里所有角色共用的一格（appDefaults.music）。
+//    设置 → 绑定 → 辅助 API 和音乐自己的设置里改的是同一个值 ──
+
+export const MUSIC_API_LABEL = "音乐 API";
+export const MUSIC_API_DESC = "用于一起听和歌单";
+export const MUSIC_API_INHERIT_LABEL = "跟随聊天 App";
+
+export function withMusicAppApiId(config: BindingConfig, apiConfigId: string | undefined): BindingConfig {
+    const music = { ...config.appDefaults?.music, apiConfigId: apiConfigId || undefined };
+    return { ...config, appDefaults: { ...config.appDefaults, music } };
+}
+
+/** 没选（或选的已经删了）就是 undefined，跟着聊天走 */
+export function loadMusicAppApiId(): string | undefined {
+    const id = loadBindingConfig().appDefaults?.music?.apiConfigId;
+    return id && loadApiConfigs().some(config => config.id === id) ? id : undefined;
+}
+
+export function saveMusicAppApiId(apiConfigId: string | undefined): void {
+    saveBindingConfig(withMusicAppApiId(loadBindingConfig(), apiConfigId));
+}
+
+/** 某个角色在音乐里用哪个：角色单独给音乐绑的 → 音乐 API → 这个角色聊天用的 */
+export function resolveMusicApiConfig(characterId: string): ApiConfig | null {
+    const id = loadCharacterAppApiId(characterId, "music")
+        ?? loadMusicAppApiId()
+        ?? resolveBinding(loadBindingConfig(), characterId, "chat").apiConfigId;
+    return id ? loadApiConfigs().find(config => config.id === id) ?? null : null;
 }
 
 // ── 同一格里的其它几项（预设、世界书、正则）：剧情侧栏改的也是设置 → 绑定 → 角色 → 应用 里那一格 ──

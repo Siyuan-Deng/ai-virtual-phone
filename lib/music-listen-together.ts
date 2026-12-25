@@ -15,7 +15,8 @@ import { loadCharacterTaste, tasteToPromptBlock } from "./character-music-taste"
 import { kvGet, kvSet } from "./kv-db";
 import type { Character } from "./character-types";
 import type { MusicTrack } from "./music-storage";
-import { loadApiConfigs, loadBindingConfig, resolveBinding, resolveUserIdentity } from "./settings-storage";
+import { resolveMusicApiConfig } from "./app-api-binding";
+import { resolveUserIdentity } from "./settings-storage";
 import { renderUserNameMacro } from "./user-macro";
 
 // ── 存储键 ─────────────────────────────────────────────
@@ -206,12 +207,10 @@ export function formatListenDuration(seconds: number): string {
 }
 
 // ── API 配置解析 ───────────────────────────────────────
-// 只取角色聊天绑定解析出来的 API 配置（不取预设 / 正则 / 世界书）。
+// 只取 API 配置（不取预设 / 正则 / 世界书）；谁优先见 resolveMusicApiConfig。
 
 export function resolveCharacterApiConfig(characterId: string) {
-    const slot = resolveBinding(loadBindingConfig(), characterId, "music");
-    if (!slot.apiConfigId) return null;
-    return loadApiConfigs().find(config => config.id === slot.apiConfigId) ?? null;
+    return resolveMusicApiConfig(characterId);
 }
 
 /** 解析「身边这个人」的称呼：只来自用户身份设置，取不到就返回空串由上层兜底。 */

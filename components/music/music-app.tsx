@@ -13,6 +13,9 @@ import TrackEditSheet from "./track-edit-sheet";
 import { SessionCustomCSS } from "@/components/ui/session-custom-css";
 import { NightSideTabs, useNightDraft } from "@/components/ui/night-side-tabs";
 import { nightSlotKeys } from "@/lib/night-mode";
+import { AppApiPickerDialog } from "@/components/settings/app-api-picker-dialog";
+import { loadMusicAppApiId, MUSIC_API_DESC, MUSIC_API_INHERIT_LABEL, MUSIC_API_LABEL, saveMusicAppApiId } from "@/lib/app-api-binding";
+import { loadApiConfigs } from "@/lib/settings-storage";
 import {
     isNeteaseConfigured, loadMusicApiConfig, saveMusicApiConfig,
     searchNetease, getNeteasePlayInfo, getNeteaseLyrics, getNeteaseSongDetail,
@@ -44,6 +47,7 @@ export default function MusicApp({ onClose }: Props) {
     const [tab, setTab] = useState<TabId>("local");
     const [hasNetease, setHasNetease] = useState(false);
     const [showSettings, setShowSettings] = useState(false);
+    const [showApiPicker, setShowApiPicker] = useState(false);
     const [showCssEditor, setShowCssEditor] = useState(false);
     const [customCss, setCustomCss] = useState("");
     const [activePlaylist, setActivePlaylist] = useState<NeteasePlaylist | null>(null);
@@ -485,9 +489,20 @@ export default function MusicApp({ onClose }: Props) {
                             onBack={() => setShowSettings(false)}
                             onSaved={onSettingsSaved}
                             onOpenCssEditor={() => { setShowSettings(false); setShowCssEditor(true); }}
+                            onOpenApiPicker={() => setShowApiPicker(true)}
                         />
                     </div>
                 </div>
+            )}
+
+            {/* 选音乐 API：放在设置弹窗外面，不然会被它裁掉，点遮罩也会连设置一起关 */}
+            {showApiPicker && (
+                <AppApiPickerDialog
+                    title={`选择${MUSIC_API_LABEL}`}
+                    skin={{ className: "music-float-skin", host: ".music-app" }}
+                    custom={{ selected: loadMusicAppApiId(), inheritLabel: MUSIC_API_INHERIT_LABEL, onPick: saveMusicAppApiId }}
+                    onClose={() => setShowApiPicker(false)}
+                />
             )}
 
             {/* CSS Editor Modal */}
@@ -1506,7 +1521,7 @@ function PlaylistsTab({ player, formatTime, onPlayNetease, onPlayAll, activePlay
 }
 
 // ── Settings Tab ──
-function MusicSettingsTab({ onBack, onSaved, onOpenCssEditor }: { onBack: () => void; onSaved: () => void; onOpenCssEditor: () => void }) {
+function MusicSettingsTab({ onBack, onSaved, onOpenCssEditor, onOpenApiPicker }: { onBack: () => void; onSaved: () => void; onOpenCssEditor: () => void; onOpenApiPicker: () => void }) {
     const [config, setConfig] = useState<MusicApiConfig>(() => loadMusicApiConfig());
     const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
     const [testing, setTesting] = useState(false);
@@ -1665,6 +1680,10 @@ function MusicSettingsTab({ onBack, onSaved, onOpenCssEditor }: { onBack: () => 
         onSaved();
     };
 
+    // 每次画都现读：选完、或在弹窗里左滑改了名字，关掉弹窗这里就是新的
+    const musicApiId = loadMusicAppApiId();
+    const musicApi = musicApiId ? loadApiConfigs().find(item => item.id === musicApiId) : undefined;
+
     return (
         <div className="music-settings">
             <div className="music-settings-header">
@@ -1747,8 +1766,18 @@ function MusicSettingsTab({ onBack, onSaved, onOpenCssEditor }: { onBack: () => 
                     </div>
                 )}
 
-                {/* 整个音乐 App 的样式编辑器，入口只有这一处；放在背景上面，不用滑就能看到 */}
+                {/* 音乐 API 和设置 → 绑定里的是同一格；样式编辑器的入口只有这一处。两行放在背景上面，不用滑就能看到 */}
                 <div className="music-settings-section music-qr-section">
+                    <div className="music-settings-row">
+                        <span className="music-settings-label-group">
+                            <span className="music-settings-label">{MUSIC_API_LABEL}</span>
+                            <span className="music-settings-hint">{MUSIC_API_DESC}</span>
+                        </span>
+                        <button className="music-settings-btn music-settings-pick" onClick={onOpenApiPicker}>
+                            <span>{musicApi ? musicApi.name || musicApi.provider : MUSIC_API_INHERIT_LABEL}</span>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 6 15 12 9 18" /></svg>
+                        </button>
+                    </div>
                     <div className="music-settings-row">
                         <span className="music-settings-label">自定义样式</span>
                         <button className="music-settings-btn" style={{ flex: "0 0 76px" }} onClick={onOpenCssEditor}>编辑</button>
