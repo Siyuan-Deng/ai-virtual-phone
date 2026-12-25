@@ -392,32 +392,19 @@ export default function MusicApp({ onClose }: Props) {
                 <OnlineSearchTab player={player} formatTime={formatTime} onPlayNetease={handlePlayNetease} />
             )}
 
-            {/* Floating buttons */}
+            {/* Floating button */}
             {tab === "local" && (
-                <>
-                    <button
-                        className="music-fab-add"
-                        onClick={() => setShowCssEditor(true)}
-                        title="自定义样式"
-                        style={{ bottom: player.currentTrack ? "calc(202px + env(safe-area-inset-bottom, 0px))" : "calc(146px + env(safe-area-inset-bottom, 0px))" }}
-                    >
-                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M12 3l1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5z" />
-                            <path d="M19 15l.75 2.25L22 18l-2.25.75L19 21l-.75-2.25L16 18l2.25-.75z" />
-                        </svg>
-                    </button>
-                    <button
-                        className="music-fab-add"
-                        onClick={() => fileInputRef.current?.click()}
-                        title="添加本地音乐"
-                        style={{ bottom: player.currentTrack ? "calc(146px + env(safe-area-inset-bottom, 0px))" : "calc(90px + env(safe-area-inset-bottom, 0px))" }}
-                    >
-                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                            <line x1="12" y1="5" x2="12" y2="19" />
-                            <line x1="5" y1="12" x2="19" y2="12" />
-                        </svg>
-                    </button>
-                </>
+                <button
+                    className="music-fab-add"
+                    onClick={() => fileInputRef.current?.click()}
+                    title="添加本地音乐"
+                    style={{ bottom: player.currentTrack ? "calc(146px + env(safe-area-inset-bottom, 0px))" : "calc(90px + env(safe-area-inset-bottom, 0px))" }}
+                >
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                        <line x1="12" y1="5" x2="12" y2="19" />
+                        <line x1="5" y1="12" x2="19" y2="12" />
+                    </svg>
+                </button>
             )}
 
             {/* Bottom dock: mini player + tab bar share one glass slab */}
@@ -494,7 +481,11 @@ export default function MusicApp({ onClose }: Props) {
             {showSettings && (
                 <div className="music-settings-modal-overlay" onClick={() => setShowSettings(false)}>
                     <div className="music-settings-modal-dialog" onClick={(e) => e.stopPropagation()}>
-                        <MusicSettingsTab onBack={() => setShowSettings(false)} onSaved={onSettingsSaved} />
+                        <MusicSettingsTab
+                            onBack={() => setShowSettings(false)}
+                            onSaved={onSettingsSaved}
+                            onOpenCssEditor={() => { setShowSettings(false); setShowCssEditor(true); }}
+                        />
                     </div>
                 </div>
             )}
@@ -1515,7 +1506,7 @@ function PlaylistsTab({ player, formatTime, onPlayNetease, onPlayAll, activePlay
 }
 
 // ── Settings Tab ──
-function MusicSettingsTab({ onBack, onSaved }: { onBack: () => void; onSaved: () => void }) {
+function MusicSettingsTab({ onBack, onSaved, onOpenCssEditor }: { onBack: () => void; onSaved: () => void; onOpenCssEditor: () => void }) {
     const [config, setConfig] = useState<MusicApiConfig>(() => loadMusicApiConfig());
     const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
     const [testing, setTesting] = useState(false);
@@ -1755,6 +1746,14 @@ function MusicSettingsTab({ onBack, onSaved }: { onBack: () => void; onSaved: ()
                         </button>
                     </div>
                 )}
+
+                {/* 整个音乐 App 的样式编辑器，入口只有这一处；放在背景上面，不用滑就能看到 */}
+                <div className="music-settings-section music-qr-section">
+                    <div className="music-settings-row">
+                        <span className="music-settings-label">自定义样式</span>
+                        <button className="music-settings-btn" style={{ flex: "0 0 76px" }} onClick={onOpenCssEditor}>编辑</button>
+                    </div>
+                </div>
 
                 {/* Custom backgrounds: app pages + player page */}
                 <div className="music-settings-section music-qr-section">
