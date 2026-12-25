@@ -2,10 +2,11 @@
 // 「一起听」核心：上下文组装、LLM 短评与切歌决策、弹幕历史、情绪记忆、出口清洗、会话持久化。
 //
 // 改这个文件之前先读这三条铁律（全是踩过的坑）：
-// 1. 一律走 simpleLLMCall + 角色自身绑定的 API 配置，绝不走聊天引擎的预设系统组装。
-//    角色扮演预设里的输出格式规则会把「一句话短评」带成聊天腔 / 长段落 / 括号动作。
+// 1. 自己冒的短评和切歌一律走 simpleLLMCall + 角色自身绑定的 API 配置，不带预设、记忆和聊天记录：
+//    隔几十秒就来一次，全带太费 token，预设里的输出格式规则也会把「一句话短评」带成长段落。
+//    我说了话、点星星要的回复不在这里，见 music-listen-reply.ts，那边和聊天 App 带的一样。
 // 2. 称呼零硬编码：任何 prompt 位置都不许出现「主人」这类具体称呼——
-//    称呼只能来自用户身份设置（resolveUserIdentity），否则换个身份就穿帮。
+//    称呼只能来自用户身份设置（resolveMusicUserIdentities），否则换个身份就穿帮。
 // 3. prompt 里的约束挡不住模型，格式和长度必须在代码层兜底：
 //    出口一律过 sanitizeListenText，防复读一律过 isListenDuplicate。
 
@@ -16,9 +17,10 @@ import { loadCharacterTaste, tasteToPromptBlock } from "./character-music-taste"
 import { kvGet, kvSet } from "./kv-db";
 import type { Character } from "./character-types";
 import type { MusicTrack } from "./music-storage";
-import { resolveMusicApiConfig } from "./app-api-binding";
-import { resolveUserIdentity } from "./settings-storage";
-import { renderUserNameMacro } from "./user-macro";
+import { resolveMusicApiConfig, resolveMusicUserIdentities } from "./app-api-binding";
+import { buildMultiUserPersonaText, buildUserPersonaText } from "./llm-prompt-assembler";
+import { joinUserIdentityNames } from "./settings-storage";
+import { MacroEngine } from "./macro-engine";
 
 // ── 存储键 ─────────────────────────────────────────────
 // 全部走 kv-db（IndexedDB AiPhoneKvDB / entries，in-line key，value 是 JSON 字符串）。
@@ -42,11 +44,9 @@ export const BUBBLE_MAX_CHARS = 80;       // 单条弹幕上限（出口截断�
 const HISTORY_MAX_TRACKS = 30;            // 历史最多记 30 首歌
 const HISTORY_PER_TRACK = 50;             // 每首最多 50 条弹幕
 const MOOD_MAX_ENTRIES = 300;             // 情绪记忆全局 300 条
-const PERSONA_BUDGET = 1200;              // persona 注入预算（字）
 const LYRICS_BUDGET = 240;                // 歌词注入预算（字）
 const RECENT_BUBBLE_LIMIT = 6;            // 接话上下文：最近几条
-const REPLY_CONTEXT_LINES = 20;           // 回话时带上前面聊过的几条
-const REPLY_TIMEOUT_MS = 120_000;         // 一次请求最多等多久：接口卡住时不会一直停在「对方正在回」
+const COMMENT_TIMEOUT_MS = 120_000;       // 一次请求最多等多久：接口卡住时不会一直不说话
 const RETRY_ON_DUPLICATE = true;          // 复读后是否重试一次
 
 // ── 类型 ───────────────────────────────────────────────
@@ -61,6 +61,8 @@ export type ListenBubble = {
     kind: "comment" | "skip" | "user";
     /** TA 这句回的是哪几条 user 消息，自己冒的是空；以前存的没有这一项 */
     replyTo?: string[];
+    /** 同一次回复里的几条是同一个，「重试以下」整次重来 */
+    replyId?: string;
 };
 
 type ListenHistoryStore = Record<string, { bubbles: ListenBubble[]; updatedAt: number }>;
@@ -220,7 +222,7 @@ export function resolveCharacterApiConfig(characterId: string) {
 
 /** 解析「身边这个人」的称呼：只来自用户身份设置，取不到就返回空串由上层兜底。 */
 export function resolveUserLabel(characterId: string): string {
-    return resolveUserIdentity(characterId, "music")?.name?.trim() || "";
+    return joinUserIdentityNames(resolveMusicUserIdentities(characterId), "");
 }
 
 // ── 文本工具 ───────────────────────────────────────────
@@ -238,39 +240,6 @@ export function stripLrcTimestamps(lyrics: string): string {
         .map(line => line.replace(/\[\d{1,2}:\d{1,2}(?:[.:]\d{1,3})?\]/g, "").trim())
         .filter(line => line.length > 0)
         .join("\n");
-}
-
-/**
- * persona 裁剪：优先保留「说话风格」类小节，其余按顺序填满预算。
- * persona 全量注入会让短评任务的 prompt 膨胀到几千 token，且角色会被设定里
- * 的场景/剧情描述带跑，所以这里做预算裁剪。
- */
-export function trimPersona(persona: string, budget = PERSONA_BUDGET): string {
-    const text = (persona || "").trim();
-    if (!text) return "";
-    if (text.length <= budget) return text;
-
-    const sections = text.split(/\n(?=\s*(?:#|【|■|◆|-{2,}|[一二三四五六七八九十]+、|\d+[.、]))/);
-    const styleRe = /(说话|语言|口吻|语气|措辞|风格|口癖|习惯用|交流方式)/;
-    const kept: string[] = [];
-    let used = 0;
-    // 第一轮：必保的说话风格小节
-    for (const section of sections) {
-        if (!styleRe.test(section.slice(0, 40))) continue;
-        if (used + section.length > budget) continue;
-        kept.push(section);
-        used += section.length;
-    }
-    // 第二轮：按原顺序填充剩余预算
-    for (const section of sections) {
-        if (kept.includes(section)) continue;
-        if (used + section.length > budget) continue;
-        kept.push(section);
-        used += section.length;
-    }
-    const merged = sections.filter(section => kept.includes(section)).join("\n").trim();
-    // 极端情况：切完还是超（没有小节结构），直接硬截
-    return merged.length > budget ? `${merged.slice(0, budget)}…` : merged;
 }
 
 const MOOD_WORDS = [
@@ -555,7 +524,7 @@ export function markSkipDenied(characterId: string, trackId: string): void {
  * 情绪记忆块：首次听某首歌不注入（省 token，也没内容可注）。
  * 被拒过的角色要明确提示「别再主动提」——否则用户拒一次它还会继续提。
  */
-export function buildMoodBlock(characterId: string, trackId: string): string {
+export function buildMoodBlock(characterId: string, trackId: string, withLines = true): string {
     const mood = getMood(characterId, trackId);
     if (!mood) return "";
     const isFirstTime = mood.plays <= 1 && mood.lastLines.length === 0
@@ -563,7 +532,7 @@ export function buildMoodBlock(characterId: string, trackId: string): string {
     if (isFirstTime) return "";
     const lines: string[] = [];
     if (mood.plays > 1) lines.push(`这首歌你已经陪着听过 ${mood.plays} 次了。`);
-    if (mood.lastLines.length > 0) {
+    if (withLines && mood.lastLines.length > 0) {
         lines.push(`你前几轮说过：${mood.lastLines.map(line => `「${line}」`).join("")}。别重复这些说法。`);
     }
     if (mood.skipWanted > 0) lines.push(`你之前主动提过 ${mood.skipWanted} 次想换歌。`);
@@ -589,20 +558,21 @@ export type ListenContextInput = {
 function buildSharedContext(input: ListenContextInput, recentTexts: string[]): string[] {
     const { character, track, userLabel } = input;
     const lines: string[] = [];
+    const macros = new MacroEngine(character.name || "这个角色", userLabel || "用户");
 
     const relations = formatCharacterRelationsForPrompt(character.id);
     if (relations.trim()) {
-        lines.push("【世界观与人物关系】", renderUserNameMacro(relations, userLabel), "");
+        lines.push("【世界观与人物关系】", macros.expand(relations), "");
     }
 
-    const persona = trimPersona(character.persona || "");
+    const persona = (character.persona || "").trim();
     if (persona) {
-        lines.push("【你的人设】", renderUserNameMacro(persona, userLabel), "");
+        lines.push("【你的人设】", macros.expand(persona), "");
     }
 
     const personality = (character.personality || "").trim();
     if (personality) {
-        lines.push("【你的性格】", renderUserNameMacro(personality, userLabel), "");
+        lines.push("【你的性格】", macros.expand(personality), "");
     }
 
     if (userLabel) {
@@ -610,24 +580,12 @@ function buildSharedContext(input: ListenContextInput, recentTexts: string[]): s
     } else {
         lines.push("【身边这个人】对方就是正在听歌的这个人。你说话的对象是这个人，称呼照平时的习惯来。", "");
     }
-
-    const brief: string[] = [`歌名：《${track.title || "未知曲目"}》`];
-    if (track.artist) brief.push(`歌手：${track.artist}`);
-    if (track.album) brief.push(`专辑：${track.album}`);
-    const plainLyrics = stripLrcTimestamps(track.lyrics || "");
-    if (plainLyrics) {
-        const snippet = plainLyrics.slice(0, LYRICS_BUDGET);
-        brief.push(`歌词片段：${snippet}${plainLyrics.length > LYRICS_BUDGET ? "…" : ""}`);
-    }
-    lines.push("【正在听的歌】", brief.join("\n"), "");
-
-    const moodWords = analyzeLyricMood(track.lyrics || "");
-    if (moodWords) {
-        lines.push(`【歌词气质】歌词里反复出现的情绪词：${moodWords}。可以顺着这个气质说话，但别把词直接念出来。`, "");
+    const identities = resolveMusicUserIdentities(character.id);
+    if (identities.length > 0) {
+        lines.push("【对方的人设】", macros.expand(identities.length > 1 ? buildMultiUserPersonaText(identities) : buildUserPersonaText(identities[0], userLabel)), "");
     }
 
-    const tasteBlock = tasteToPromptBlock(loadCharacterTaste(character.id));
-    if (tasteBlock) lines.push("【你自己的音乐口味】", tasteBlock, "点评时可以带上自己的偏好，但别每句都提。", "");
+    lines.push(...buildSongContext(character, track));
 
     const moodBlock = buildMoodBlock(character.id, track.id);
     if (moodBlock) lines.push("【听歌记忆】", moodBlock, "");
@@ -647,6 +605,30 @@ function buildSharedContext(input: ListenContextInput, recentTexts: string[]): s
     return lines;
 }
 
+/** 正在听的歌：简报、歌词气质、TA 自己的口味 */
+export function buildSongContext(character: Character, track: MusicTrack): string[] {
+    const lines: string[] = [];
+    const brief: string[] = [`歌名：《${track.title || "未知曲目"}》`];
+    if (track.artist) brief.push(`歌手：${track.artist}`);
+    if (track.album) brief.push(`专辑：${track.album}`);
+    const plainLyrics = stripLrcTimestamps(track.lyrics || "");
+    if (plainLyrics) {
+        const snippet = plainLyrics.slice(0, LYRICS_BUDGET);
+        brief.push(`歌词片段：${snippet}${plainLyrics.length > LYRICS_BUDGET ? "…" : ""}`);
+    }
+    lines.push("【正在听的歌】", brief.join("\n"), "");
+
+    const moodWords = analyzeLyricMood(track.lyrics || "");
+    if (moodWords) {
+        lines.push(`【歌词气质】歌词里反复出现的情绪词：${moodWords}。可以顺着这个气质说话，但别把词直接念出来。`, "");
+    }
+
+    const tasteBlock = tasteToPromptBlock(loadCharacterTaste(character.id));
+    if (tasteBlock) lines.push("【你自己的音乐口味】", tasteBlock, "点评时可以带上自己的偏好，但别每句都提。", "");
+
+    return lines;
+}
+
 const COMMENT_RULES = [
     "【输出要求】",
     "1. 只输出一句口语化的短评，10~40 字，最多不超过 80 字。",
@@ -658,19 +640,15 @@ const COMMENT_RULES = [
 
 async function callListenModel(config: ApiConfig, messages: SimpleLLMMessage[], options: SimpleLLMCallOptions) {
     const controller = new AbortController();
-    const stop = () => controller.abort();
     let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; stop(); }, REPLY_TIMEOUT_MS);
-    if (options.signal?.aborted) stop();
-    options.signal?.addEventListener("abort", stop);
+    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, COMMENT_TIMEOUT_MS);
     try {
         const result = await simpleLLMCall(config, messages, { ...options, signal: controller.signal });
         return timedOut && !result.content
-            ? { ...result, error: `等了 ${REPLY_TIMEOUT_MS / 60_000} 分钟还没有回，先停下了。` }
+            ? { ...result, error: `等了 ${COMMENT_TIMEOUT_MS / 60_000} 分钟还没有回，先停下了。` }
             : result;
     } finally {
         clearTimeout(timer);
-        options.signal?.removeEventListener("abort", stop);
     }
 }
 
@@ -679,7 +657,6 @@ async function callListenModel(config: ApiConfig, messages: SimpleLLMMessage[], 
 export type GenerateCommentParams = ListenContextInput & {
     /** 最近几条弹幕（接话 + 防复读）；不传则内部读历史 */
     recentTexts?: string[];
-    signal?: AbortSignal;
 };
 
 /**
@@ -713,7 +690,7 @@ export async function generateListenComment(params: GenerateCommentParams): Prom
                 { role: "system", content: systemPrompt },
                 { role: "user", content: nudge ? `现在轮到你开口了。${nudge}只说一句话。` : "现在轮到你开口了。只说一句话。" },
             ],
-            { temperature: 0.9, max_tokens: 2048, signal: params.signal },
+            { temperature: 0.9, max_tokens: 2048 },
         );
         if (result.error || !result.content) return null;
         return result.content;
@@ -724,7 +701,7 @@ export async function generateListenComment(params: GenerateCommentParams): Prom
 
     let cleaned = sanitizeListenText(first);
     let duplicate = isListenDuplicate(cleaned, recentTexts);
-    if (duplicate && RETRY_ON_DUPLICATE && !params.signal?.aborted) {
+    if (duplicate && RETRY_ON_DUPLICATE) {
         const retry = await runOnce("刚才那句话和之前说过的太像了，必须换一个完全不同的角度。");
         if (retry !== null) {
             const retryCleaned = sanitizeListenText(retry);
@@ -801,45 +778,6 @@ export async function decideListenSkip(params: DecideSkipParams): Promise<Listen
     return { skip, reason };
 }
 
-// ── 回复用户（1v1 对话）────────────────────────────────
-
-export type ReplyToUserParams = ListenContextInput & {
-    /** 还没回的那几条，旧 → 新 */
-    userTexts: string[];
-    /** 这几条之前聊过的（旧 → 新），带着谁说的 */
-    earlier: ListenBubble[];
-    signal?: AbortSignal;
-};
-
-export async function generateListenReply(params: ReplyToUserParams): Promise<ListenCommentResult> {
-    const { character, track, userLabel } = params;
-    const said = params.userTexts.map(text => text.trim()).filter(Boolean);
-    if (said.length === 0) return { text: null, error: "没有说话内容。" };
-    if (!character.persona?.trim() && !character.personality?.trim()) {
-        return { text: null, error: `角色「${character.name || "未命名"}」还没有人设。` };
-    }
-    const apiConfig = resolveCharacterApiConfig(character.id);
-    if (!apiConfig) return { text: null, error: "这个角色还没有绑定 API 配置。" };
-    const earlier = params.earlier.slice(-REPLY_CONTEXT_LINES)
-        .map(bubble => `${bubble.kind === "user" ? userLabel || "对方" : bubble.characterName}：${bubble.text}`);
-    const systemPrompt = [
-        `你正在和一个人一起听歌。你是「${character.name || "这个角色"}」。`,
-        "对方会在听歌时随口跟你说话，请像平时一样接话，不要像客服答疑。",
-        "",
-        ...buildSharedContext({ character, track, userLabel }, []),
-        ...(earlier.length > 0 ? ["【刚才聊的】", ...earlier, "接着往下聊，你自己说过的话别再说一遍。", ""] : []),
-        "【输出要求】只回一句 10~50 字的话，最多 80 字；不写动作、神态、括号、角色名前缀或表情符号；直接输出回复本身。",
-    ].join("\n");
-    const result = await callListenModel(apiConfig, [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: said.length === 1 ? `对方刚说：${said[0]}` : `对方刚连着说了几句：\n${said.join("\n")}` },
-    ], { temperature: 0.9, max_tokens: 2048, signal: params.signal });
-    if (result.error || !result.content) return { text: null, error: result.error || "模型没有返回内容。" };
-    const cleaned = sanitizeListenText(result.content);
-    if (!cleaned) return { text: null, error: "模型没有给出可用回复。" };
-    return { text: cleaned };
-}
-
 // ── 组装一条弹幕（新行为的样板）────────────────────────
 // 加新的角色行为时照这个形状写：上下文组装 + simpleLLMCall + 出口清洗 + 写回历史。
 
@@ -848,6 +786,7 @@ export function createBubble(
     text: string,
     kind: ListenBubble["kind"] = "comment",
     replyTo: string[] = [],
+    replyId?: string,
 ): ListenBubble {
     return {
         id: `lt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -857,5 +796,6 @@ export function createBubble(
         at: Date.now(),
         kind,
         replyTo,
+        ...(replyId ? { replyId } : {}),
     };
 }

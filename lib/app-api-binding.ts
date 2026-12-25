@@ -3,6 +3,7 @@
 // 某个角色在某个应用里单独绑的 API（设置 → 绑定 → 角色 → 应用 → API 那一项）。
 // 剧情侧栏、聊天设置里直接改的也是这一份，所以两边永远一致。
 
+import type { UserIdentity } from "@/components/settings/user-identity";
 import type { ApiConfig, BindingSlot } from "./settings-types";
 import {
     getCharacterBinding,
@@ -10,6 +11,7 @@ import {
     loadBindingConfig,
     loadWorldBooks,
     resolveBinding,
+    resolveUserIdentities,
     saveBindingConfig,
     setCharacterBinding,
 } from "./settings-storage";
@@ -42,7 +44,7 @@ export function inheritedCharacterAppApiName(characterId: string, appId: string)
     return api ? api.name || api.provider : undefined;
 }
 
-/** 音乐里没单独选 API 时跟着聊天走（见 resolveMusicApiConfig），不是继承上级 */
+/** 音乐里没单独绑的都跟着聊天走（见 resolveMusicBinding），不是继承上级 */
 export const FOLLOW_CHAT_API_LABEL = "跟随聊天 App";
 
 /** 「继承：xx」；什么都没绑就是「继承默认」；音乐是「跟随聊天 App」 */
@@ -57,6 +59,18 @@ export function resolveMusicApiConfig(characterId: string): ApiConfig | null {
     const id = loadCharacterAppApiId(characterId, "music")
         ?? resolveBinding(loadBindingConfig(), characterId, "chat").apiConfigId;
     return id ? loadApiConfigs().find(config => config.id === id) ?? null : null;
+}
+
+/** 音乐：预设、世界书、正则、身份也一样，单独绑了就用自己的，没绑的那几项用这个角色聊天用的 */
+export function resolveMusicBinding(characterId: string): BindingSlot {
+    const own = Object.entries(loadCharacterAppSlot(characterId, "music"))
+        .filter(([, value]) => Array.isArray(value) ? value.length > 0 : Boolean(value));
+    return { ...resolveBinding(loadBindingConfig(), characterId, "chat"), ...Object.fromEntries(own) };
+}
+
+/** 音乐里我用的身份（绑了好几个就是好几个） */
+export function resolveMusicUserIdentities(characterId: string): UserIdentity[] {
+    return resolveUserIdentities(characterId, loadCharacterAppSlot(characterId, "music").userIdentityId ? "music" : "chat");
 }
 
 // ── 同一格里的其它几项（预设、世界书、正则）：剧情侧栏改的也是设置 → 绑定 → 角色 → 应用 里那一格 ──

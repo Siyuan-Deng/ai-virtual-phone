@@ -563,11 +563,11 @@ export function BindingManager() {
         return { text: selected.hint ? `${selected.name}（${selected.hint}）` : selected.name, isEmpty: false };
     };
 
-    /** 音乐的 API 没单独选时跟的是聊天，不是上级 */
-    const followsChatApi = (field: BindingField): boolean => level === "app" && selectedAppId === "music" && field === "apiConfigId";
+    /** 音乐里没单独绑的跟的是聊天，不是上级（语音音乐里用不到，照旧） */
+    const followsChat = (field: BindingField): boolean => level === "app" && selectedAppId === "music" && field !== "voiceConfigId";
 
     const getInheritedFieldLabel = (field: BindingField, fallback: string): string => {
-        if (followsChatApi(field)) return FOLLOW_CHAT_API_LABEL;
+        if (followsChat(field)) return FOLLOW_CHAT_API_LABEL;
         const inherited = getSlotFieldValueDisplay(inheritedSlot, field);
         return inherited.isEmpty ? fallback : `继承：${inherited.text}`;
     };
@@ -575,7 +575,7 @@ export function BindingManager() {
     const getSlotFieldDisplay = (slot: BindingSlot, field: BindingField, emptyText: string): { text: string; isEmpty: boolean; isInherited: boolean } => {
         const current = getSlotFieldValueDisplay(slot, field);
         if (!current.isEmpty) return { ...current, isInherited: false };
-        if (followsChatApi(field)) return { text: FOLLOW_CHAT_API_LABEL, isEmpty: false, isInherited: true };
+        if (followsChat(field)) return { text: FOLLOW_CHAT_API_LABEL, isEmpty: false, isInherited: true };
         const inherited = getSlotFieldValueDisplay(inheritedSlot, field);
         if (!inherited.isEmpty) return { text: `继承：${inherited.text}`, isEmpty: false, isInherited: true };
         return { text: emptyText, isEmpty: true, isInherited: false };

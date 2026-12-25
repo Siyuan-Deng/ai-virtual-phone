@@ -18,7 +18,6 @@ import {
     createBubble,
     decideListenSkip,
     generateListenComment,
-    generateListenReply,
     getRecentBubbleTexts,
     getListenHistory,
     loadListenSession,
@@ -32,6 +31,7 @@ import {
     type ListenBubble,
     type ListenSession,
 } from "@/lib/music-listen-together";
+import { generateListenReply } from "@/lib/music-listen-reply";
 
 // ── 节奏常量 ───────────────────────────────────────────
 const MAX_BUBBLES = 50;               // 屏幕上最多留几条，和每首歌的历史一样多
@@ -190,16 +190,15 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
 
     // ── 让某个角色说一句（写历史 + 记情绪）──
     // idle：TA 自己冒出来的短评。正在等 TA 回话时不说出来，不然会被当成回复
-    const speak = useCallback(async (character: Character, idle = false, signal?: AbortSignal): Promise<ListenBubble | null> => {
+    const speak = useCallback(async (character: Character, idle = false): Promise<ListenBubble | null> => {
         const current = trackRef.current;
         const result = await generateListenComment({
             character,
             track: current,
             userLabel: resolveUserLabel(character.id),
             recentTexts: getRecentBubbleTexts(current.id),
-            signal,
         });
-        if (signal?.aborted || (idle && replyingRef.current)) return null;
+        if (idle && replyingRef.current) return null;
         if (!result.text) {
             reportFailure(result.error, idle);
             return null;
@@ -248,29 +247,27 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
         setReplying(true);
         clearFailure();
         try {
-            // 没有等着回的，就是让 TA 接着说一句
-            if (asked.length === 0) {
-                await speak(target, false, abort.signal);
-                return;
-            }
+            // 没有等着回的，就是让 TA 接着说
             const result = await generateListenReply({
                 character: target,
                 track: current,
-                userLabel: resolveUserLabel(target.id),
-                userTexts: asked.map(bubble => bubble.text),
+                asked,
                 earlier: bubblesRef.current.filter(bubble => !askedIds.has(bubble.id)),
                 signal: abort.signal,
             });
             if (abort.signal.aborted) return;
-            if (!result.text) {
+            if (result.lines.length === 0) {
                 reportFailure(result.error);
                 return;
             }
-            const reply = createBubble(target, result.text, "comment", [...askedIds]);
-            appendListenHistory(current.id, reply);
-            markCommentLine(target.id, current.id, result.text);
             clearFailure();
-            if (mountedRef.current) pushBubble(reply);
+            const replyId = `lt_r_${Date.now()}`;
+            for (const line of result.lines) {
+                const bubble = createBubble(target, line, "comment", [...askedIds], replyId);
+                appendListenHistory(current.id, bubble);
+                markCommentLine(target.id, current.id, line);
+                if (mountedRef.current) pushBubble(bubble);
+            }
         } finally {
             // 等的时候又点了「重试以下」：后来那次还在等
             if (replyAbortRef.current === abort) {
@@ -311,9 +308,10 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
         setBubbles(prev => prev.filter(bubble => !ids.has(bubble.id)));
     };
     const fromHereDown = (bubble: ListenBubble) => bubblesRef.current.slice(bubblesRef.current.findIndex(item => item.id === bubble.id));
-    /** 「重试以下」：这条和下面的删掉，还是 TA 重新说 */
+    /** 「重试以下」：这条和下面的删掉，还是 TA 重新说。一次回了几条的，从这次的第一条算起 */
     const retryFrom = (bubble: ListenBubble, speaker: Character) => {
-        removeBubbles(fromHereDown(bubble));
+        const first = bubble.replyId ? bubblesRef.current.find(item => item.replyId === bubble.replyId) : undefined;
+        removeBubbles(fromHereDown(first ?? bubble));
         void requestReply(speaker);
     };
     const startPress = (event: React.PointerEvent, bubble: ListenBubble) => {
@@ -534,10 +532,11 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
                     atBottomRef.current = list.scrollHeight - list.scrollTop - list.clientHeight < STICK_BOTTOM_PX;
                 }}
             >
-                {bubbles.map(bubble => {
+                {bubbles.map((bubble, index) => {
                     const character = roster.find(item => item.id === bubble.characterId);
                     const isSoft = bubble.id === softSkipId && bubble.kind === "skip";
                     const isUser = bubble.kind === "user";
+                    const goesOn = Boolean(bubble.replyId) && bubbles[index - 1]?.replyId === bubble.replyId; // 连着发的，名字只写在第一条
                     return (
                         <div key={bubble.id} className="lt-bubble" {...(isUser ? { "data-user": "" } : {})}>
                             {!isUser && (
@@ -558,7 +557,7 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
                                 onPointerLeave={cancelPress}
                                 onContextMenu={event => { event.preventDefault(); openMenu(bubble, event.clientX, event.clientY); }}
                             >
-                                <div className="lt-bubble-name">{bubble.characterName}</div>
+                                {!goesOn && <div className="lt-bubble-name">{bubble.characterName}</div>}
                                 <div className="lt-bubble-text">{bubble.text}</div>
                                 {isSoft && (
                                     <button className="lt-bubble-skip" onClick={acceptSkip}>切歌</button>
