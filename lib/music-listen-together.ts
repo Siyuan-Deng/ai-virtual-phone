@@ -9,7 +9,8 @@
 // 3. prompt 里的约束挡不住模型，格式和长度必须在代码层兜底：
 //    出口一律过 sanitizeListenText，防复读一律过 isListenDuplicate。
 
-import { simpleLLMCall } from "./api-helpers";
+import { simpleLLMCall, type SimpleLLMCallOptions, type SimpleLLMMessage } from "./api-helpers";
+import type { ApiConfig } from "./settings-types";
 import { formatCharacterRelationsForPrompt } from "./character-world-storage";
 import { loadCharacterTaste, tasteToPromptBlock } from "./character-music-taste";
 import { kvGet, kvSet } from "./kv-db";
@@ -44,6 +45,7 @@ const MOOD_MAX_ENTRIES = 300;             // 情绪记忆全局 300 条
 const PERSONA_BUDGET = 1200;              // persona 注入预算（字）
 const LYRICS_BUDGET = 240;                // 歌词注入预算（字）
 const RECENT_BUBBLE_LIMIT = 6;            // 接话上下文：最近几条
+const REPLY_TIMEOUT_MS = 120_000;         // 一次请求最多等多久：接口卡住时不会一直停在「对方正在回」
 const RETRY_ON_DUPLICATE = true;          // 复读后是否重试一次
 
 // ── 类型 ───────────────────────────────────────────────
@@ -619,6 +621,19 @@ const COMMENT_RULES = [
     "5. 直接给出那句话本身，不要任何前后缀。",
 ].join("\n");
 
+async function callListenModel(config: ApiConfig, messages: SimpleLLMMessage[], options: SimpleLLMCallOptions) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REPLY_TIMEOUT_MS);
+    try {
+        const result = await simpleLLMCall(config, messages, { ...options, signal: controller.signal });
+        return controller.signal.aborted && !result.content
+            ? { ...result, error: `等了 ${REPLY_TIMEOUT_MS / 60_000} 分钟还没有回，先停下了。` }
+            : result;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 // ── 短评 ───────────────────────────────────────────────
 
 export type GenerateCommentParams = ListenContextInput & {
@@ -651,7 +666,7 @@ export async function generateListenComment(params: GenerateCommentParams): Prom
     ].join("\n");
 
     const runOnce = async (nudge: string | null): Promise<string | null> => {
-        const result = await simpleLLMCall(
+        const result = await callListenModel(
             apiConfig,
             [
                 { role: "system", content: systemPrompt },
@@ -722,7 +737,7 @@ export async function decideListenSkip(params: DecideSkipParams): Promise<Listen
         `{"skip": true 或 false, "reason": "一句话理由，20 字以内，说不换就给空字符串"}`,
     ].filter(Boolean).join("\n");
 
-    const result = await simpleLLMCall(
+    const result = await callListenModel(
         apiConfig,
         [
             { role: "system", content: systemPrompt },
@@ -769,7 +784,7 @@ export async function generateListenReply(params: ReplyToUserParams): Promise<Li
         ...buildSharedContext({ character, track, userLabel }, recentTexts),
         "【输出要求】只回一句 10~50 字的话，最多 80 字；不写动作、神态、括号、角色名前缀或表情符号；直接输出回复本身。",
     ].join("\n");
-    const result = await simpleLLMCall(apiConfig, [
+    const result = await callListenModel(apiConfig, [
         { role: "system", content: systemPrompt },
         { role: "user", content: `对方刚说：${said}` },
     ], { temperature: 0.9, max_tokens: 2048 });

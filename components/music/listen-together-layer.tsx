@@ -4,11 +4,11 @@
 // 三条硬约束（改动时别破）：
 // 1. 层整体 pointer-events: none，只有控制条 / 按钮 / 弹窗局部恢复 auto，
 //    否则会把播放器整片区域的点击全吃掉。
-// 2. 弹幕最多同时 5 条，右下角堆叠；每条 TTL 7 秒。
+// 2. 这里是聊天室：说过的话一直留着，能往上翻，最多留 50 条；换歌也不清，正聊着的话不会没了。
 // 3. 切歌的打扰程度由「阈值 + 冷却 + 概率」三者共同控制，别只把概率调高就完事。
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { loadCharacters } from "@/lib/character-storage";
 import type { Character } from "@/lib/character-types";
 import type { MusicTrack } from "@/lib/music-storage";
@@ -32,8 +32,8 @@ import {
 } from "@/lib/music-listen-together";
 
 // ── 节奏常量 ───────────────────────────────────────────
-const BUBBLE_TTL = 7000;              // 单条弹幕停留
-const MAX_BUBBLES = 5;                // 同时最多几条
+const MAX_BUBBLES = 50;               // 屏幕上最多留几条，和每首歌的历史一样多
+const STICK_BOTTOM_PX = 60;           // 离底部这么近就算在看最新的，来新消息跟着往下
 const SKIP_PROBABILITY = 0.22;        // 每次调度 tick 转去评估切歌的概率
 const MIN_EVAL_PLAYED = 60;           // 至少播放 60 秒才评估（秒）
 const AUTO_EVAL_GAP_MS = 45_000;      // 两次评估最小间隔
@@ -71,9 +71,11 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
     const [replying, setReplying] = useState(false);
 
     // ── refs：调度器一律读 ref，避免闭包拿到旧值 ──
-    const bubbleTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+    const listRef = useRef<HTMLDivElement>(null);
+    const atBottomRef = useRef(true);
     const softSkipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const speakingRef = useRef(false);
+    const replyingRef = useRef(false);
     const mountedRef = useRef(true);
     const lastEvalAtRef = useRef(0);
     const denyCountRef = useRef(0);
@@ -114,41 +116,23 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
         return () => { mountedRef.current = false; };
     }, []);
 
-    // ── 弹幕淡出 ──
     const pushBubble = useCallback((bubble: ListenBubble) => {
-        setBubbles(prev => {
-            const next = [...prev, bubble];
-            const overflow = next.length - MAX_BUBBLES;
-            if (overflow > 0) {
-                next.splice(0, overflow).forEach(dropped => {
-                    const timer = bubbleTimersRef.current.get(dropped.id);
-                    if (timer) clearTimeout(timer);
-                    bubbleTimersRef.current.delete(dropped.id);
-                });
-            }
-            return next;
-        });
-        const timer = setTimeout(() => {
-            setBubbles(prev => prev.filter(item => item.id !== bubble.id));
-            bubbleTimersRef.current.delete(bubble.id);
-        }, BUBBLE_TTL);
-        bubbleTimersRef.current.set(bubble.id, timer);
+        if (bubble.kind === "user") atBottomRef.current = true; // 自己发的一定要看得到
+        setBubbles(prev => [...prev, bubble].slice(-MAX_BUBBLES));
     }, []);
 
-    useEffect(() => {
-        const timers = bubbleTimersRef.current;
-        return () => {
-            timers.forEach(timer => clearTimeout(timer));
-            timers.clear();
-            if (softSkipTimerRef.current) clearTimeout(softSkipTimerRef.current);
-        };
+    // 有新消息就滚到底；正往上翻着看就不动
+    useLayoutEffect(() => {
+        const list = listRef.current;
+        if (list && atBottomRef.current) list.scrollTop = list.scrollHeight;
+    }, [bubbles]);
+
+    useEffect(() => () => {
+        if (softSkipTimerRef.current) clearTimeout(softSkipTimerRef.current);
     }, []);
 
-    // ── 换歌：清空弹幕、重置冷却、记「陪听过一次」──
+    // ── 换歌：重置冷却、记「陪听过一次」──
     useEffect(() => {
-        setBubbles(getListenHistory(track.id));
-        bubbleTimersRef.current.forEach(timer => clearTimeout(timer));
-        bubbleTimersRef.current.clear();
         setPendingSkip(null);
         setSoftSkipId(null);
         lastEvalAtRef.current = 0;
@@ -161,7 +145,8 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
     }, [track.id]);
 
     // ── 让某个角色说一句（写历史 + 记情绪）──
-    const speak = useCallback(async (character: Character): Promise<ListenBubble | null> => {
+    // idle：TA 自己冒出来的短评。正在等 TA 回话时不说出来，不然会被当成回复
+    const speak = useCallback(async (character: Character, idle = false): Promise<ListenBubble | null> => {
         const current = trackRef.current;
         const result = await generateListenComment({
             character,
@@ -169,6 +154,7 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
             userLabel: resolveUserLabel(character.id),
             recentTexts: getRecentBubbleTexts(current.id),
         });
+        if (idle && replyingRef.current) return null;
         if (!result.text) {
             reportFailure(result.error);
             return null;
@@ -183,10 +169,11 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
 
     const sendMessage = useCallback(async () => {
         const text = draft.trim();
-        if (!text || replying || roster.length === 0) return;
+        if (!text || replyingRef.current || roster.length === 0) return;
         const target = roster.find(character => character.id === talkTo)
             ?? roster[Math.floor(Math.random() * roster.length)];
         setDraft("");
+        replyingRef.current = true;
         setReplying(true);
         const current = trackRef.current;
         const userBubble: ListenBubble = {
@@ -211,9 +198,10 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
             clearFailure();
             if (mountedRef.current) pushBubble(reply);
         } finally {
+            replyingRef.current = false;
             if (mountedRef.current) setReplying(false);
         }
-    }, [clearFailure, draft, pushBubble, replying, reportFailure, roster, talkTo]);
+    }, [clearFailure, draft, pushBubble, reportFailure, roster, talkTo]);
 
     // ── 手动「一起评」：串行触发全部角色，后面的能看到前面的（顺带验证接话）──
     const runAll = useCallback(async () => {
@@ -283,7 +271,7 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
     // ── 一次调度 tick ──
     const tickRef = useRef<() => Promise<void>>(async () => {});
     tickRef.current = async () => {
-        if (!mountedRef.current || speakingRef.current) return;
+        if (!mountedRef.current || speakingRef.current || replyingRef.current) return;
         const people = rosterRef.current;
         if (people.length === 0) return;
 
@@ -306,6 +294,7 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
                     playedSeconds: currentTimeRef.current,
                     recentTexts: getRecentBubbleTexts(trackRef.current.id),
                 });
+                if (replyingRef.current) return;
                 if (decision.error) reportFailure(decision.error, "TA 暂时没有接上这句话");
                 if (decision.skip && mountedRef.current && !pendingSkipRef.current) {
                     requestSkip({
@@ -317,7 +306,7 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
                 return;
             }
             const character = people[Math.floor(Math.random() * people.length)];
-            await speak(character);
+            await speak(character, true);
         } finally {
             speakingRef.current = false;
         }
@@ -379,7 +368,7 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
                 <span className="lt-live-dot" />
                 <div className="lt-room-title"><b>一起听</b><span>{roster.map(character => character.name || "角色").join("、")}</span></div>
                 <div className="lt-live-actions">
-                    <button className="lt-live-btn" onClick={() => void runAll()} disabled={busy}>
+                    <button className="lt-live-btn" onClick={() => void runAll()} disabled={busy || replying}>
                         {busy ? "说话中" : "一起评"}
                     </button>
                     <button className="lt-live-btn" onClick={exit}>结束</button>
@@ -398,8 +387,15 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
                 </div>
             )}
 
-            {/* 弹幕堆叠 */}
-            <div className="lt-bubbles">
+            {/* 聊天记录 */}
+            <div
+                ref={listRef}
+                className="lt-bubbles"
+                onScroll={event => {
+                    const list = event.currentTarget;
+                    atBottomRef.current = list.scrollHeight - list.scrollTop - list.clientHeight < STICK_BOTTOM_PX;
+                }}
+            >
                 {bubbles.map(bubble => {
                     const character = roster.find(item => item.id === bubble.characterId);
                     const isSoft = bubble.id === softSkipId && bubble.kind === "skip";
