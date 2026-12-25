@@ -45,6 +45,7 @@ const MOOD_MAX_ENTRIES = 300;             // 情绪记忆全局 300 条
 const PERSONA_BUDGET = 1200;              // persona 注入预算（字）
 const LYRICS_BUDGET = 240;                // 歌词注入预算（字）
 const RECENT_BUBBLE_LIMIT = 6;            // 接话上下文：最近几条
+const REPLY_CONTEXT_LINES = 20;           // 回话时带上前面聊过的几条
 const REPLY_TIMEOUT_MS = 120_000;         // 一次请求最多等多久：接口卡住时不会一直停在「对方正在回」
 const RETRY_ON_DUPLICATE = true;          // 复读后是否重试一次
 
@@ -434,6 +435,22 @@ export function appendListenHistory(trackId: string, bubble: ListenBubble): void
     saveHistoryStore(store);
 }
 
+/** 改一条说过的话：历史和「前几轮说过」里那句一起换，之后 TA 看到的就是改过的 */
+export function updateListenBubbleText(bubbleId: string, text: string): void {
+    const store = loadHistoryStore();
+    for (const [trackId, entry] of Object.entries(store)) {
+        const target = entry.bubbles.find(bubble => bubble.id === bubbleId);
+        if (!target) continue;
+        const before = target.text;
+        store[trackId] = { ...entry, bubbles: entry.bubbles.map(bubble => bubble.id === bubbleId ? { ...bubble, text } : bubble) };
+        saveHistoryStore(store);
+        if (target.kind !== "user" && getMood(target.characterId, trackId)?.lastLines.includes(before)) {
+            upsertMood(target.characterId, trackId, mood => ({ ...mood, lastLines: mood.lastLines.map(line => line === before ? text : line) }));
+        }
+        return;
+    }
+}
+
 /** 最近几条弹幕文本，给接话和防复读用 */
 export function getRecentBubbleTexts(trackId: string, limit = RECENT_BUBBLE_LIMIT): string[] {
     return getListenHistory(trackId).slice(-limit).map(bubble => bubble.text);
@@ -623,14 +640,19 @@ const COMMENT_RULES = [
 
 async function callListenModel(config: ApiConfig, messages: SimpleLLMMessage[], options: SimpleLLMCallOptions) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), REPLY_TIMEOUT_MS);
+    const stop = () => controller.abort();
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; stop(); }, REPLY_TIMEOUT_MS);
+    if (options.signal?.aborted) stop();
+    options.signal?.addEventListener("abort", stop);
     try {
         const result = await simpleLLMCall(config, messages, { ...options, signal: controller.signal });
-        return controller.signal.aborted && !result.content
+        return timedOut && !result.content
             ? { ...result, error: `等了 ${REPLY_TIMEOUT_MS / 60_000} 分钟还没有回，先停下了。` }
             : result;
     } finally {
         clearTimeout(timer);
+        options.signal?.removeEventListener("abort", stop);
     }
 }
 
@@ -639,6 +661,7 @@ async function callListenModel(config: ApiConfig, messages: SimpleLLMMessage[], 
 export type GenerateCommentParams = ListenContextInput & {
     /** 最近几条弹幕（接话 + 防复读）；不传则内部读历史 */
     recentTexts?: string[];
+    signal?: AbortSignal;
 };
 
 /**
@@ -672,7 +695,7 @@ export async function generateListenComment(params: GenerateCommentParams): Prom
                 { role: "system", content: systemPrompt },
                 { role: "user", content: nudge ? `现在轮到你开口了。${nudge}只说一句话。` : "现在轮到你开口了。只说一句话。" },
             ],
-            { temperature: 0.9, max_tokens: 2048 },
+            { temperature: 0.9, max_tokens: 2048, signal: params.signal },
         );
         if (result.error || !result.content) return null;
         return result.content;
@@ -683,7 +706,7 @@ export async function generateListenComment(params: GenerateCommentParams): Prom
 
     let cleaned = sanitizeListenText(first);
     let duplicate = isListenDuplicate(cleaned, recentTexts);
-    if (duplicate && RETRY_ON_DUPLICATE) {
+    if (duplicate && RETRY_ON_DUPLICATE && !params.signal?.aborted) {
         const retry = await runOnce("刚才那句话和之前说过的太像了，必须换一个完全不同的角度。");
         if (retry !== null) {
             const retryCleaned = sanitizeListenText(retry);
@@ -763,31 +786,36 @@ export async function decideListenSkip(params: DecideSkipParams): Promise<Listen
 // ── 回复用户（1v1 对话）────────────────────────────────
 
 export type ReplyToUserParams = ListenContextInput & {
-    userText: string;
-    recentTexts?: string[];
+    /** 还没回的那几条，旧 → 新 */
+    userTexts: string[];
+    /** 这几条之前聊过的（旧 → 新），带着谁说的 */
+    earlier: ListenBubble[];
+    signal?: AbortSignal;
 };
 
 export async function generateListenReply(params: ReplyToUserParams): Promise<ListenCommentResult> {
-    const { character, track, userLabel, userText } = params;
-    const said = userText.trim();
-    if (!said) return { text: null, error: "没有说话内容。" };
+    const { character, track, userLabel } = params;
+    const said = params.userTexts.map(text => text.trim()).filter(Boolean);
+    if (said.length === 0) return { text: null, error: "没有说话内容。" };
     if (!character.persona?.trim() && !character.personality?.trim()) {
         return { text: null, error: `角色「${character.name || "未命名"}」还没有人设。` };
     }
     const apiConfig = resolveCharacterApiConfig(character.id);
     if (!apiConfig) return { text: null, error: "这个角色还没有绑定 API 配置。" };
-    const recentTexts = params.recentTexts ?? getRecentBubbleTexts(track.id);
+    const earlier = params.earlier.slice(-REPLY_CONTEXT_LINES)
+        .map(bubble => `${bubble.kind === "user" ? userLabel || "对方" : bubble.characterName}：${bubble.text}`);
     const systemPrompt = [
         `你正在和一个人一起听歌。你是「${character.name || "这个角色"}」。`,
         "对方会在听歌时随口跟你说话，请像平时一样接话，不要像客服答疑。",
         "",
-        ...buildSharedContext({ character, track, userLabel }, recentTexts),
+        ...buildSharedContext({ character, track, userLabel }, []),
+        ...(earlier.length > 0 ? ["【刚才聊的】", ...earlier, "接着往下聊，你自己说过的话别再说一遍。", ""] : []),
         "【输出要求】只回一句 10~50 字的话，最多 80 字；不写动作、神态、括号、角色名前缀或表情符号；直接输出回复本身。",
     ].join("\n");
     const result = await callListenModel(apiConfig, [
         { role: "system", content: systemPrompt },
-        { role: "user", content: `对方刚说：${said}` },
-    ], { temperature: 0.9, max_tokens: 2048 });
+        { role: "user", content: said.length === 1 ? `对方刚说：${said[0]}` : `对方刚连着说了几句：\n${said.join("\n")}` },
+    ], { temperature: 0.9, max_tokens: 2048, signal: params.signal });
     if (result.error || !result.content) return { text: null, error: result.error || "模型没有返回内容。" };
     const cleaned = sanitizeListenText(result.content);
     if (!cleaned) return { text: null, error: "模型没有给出可用回复。" };

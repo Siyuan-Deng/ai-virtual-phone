@@ -27,12 +27,17 @@ import {
     markSkipWanted,
     markTrackListened,
     resolveUserLabel,
+    updateListenBubbleText,
     type ListenBubble,
     type ListenSession,
 } from "@/lib/music-listen-together";
 
 // ── 节奏常量 ───────────────────────────────────────────
 const MAX_BUBBLES = 50;               // 屏幕上最多留几条，和每首歌的历史一样多
+const LONG_PRESS_MS = 500;            // 长按编辑
+const LONG_PRESS_MOVE = 10;           // 手指挪开这么多就是在滑，不算长按
+const RETAP_GUARD_MS = 400;           // 刚点完发送，按钮就变成「获取回复」，连点的第二下不算
+const HOLD_COMMENT_MS = 60_000;       // 刚发完还没要回复，这段时间 TA 不自己冒短评
 const STICK_BOTTOM_PX = 60;           // 离底部这么近就算在看最新的，来新消息跟着往下
 const SKIP_PROBABILITY = 0.22;        // 每次调度 tick 转去评估切歌的概率
 const MIN_EVAL_PLAYED = 60;           // 至少播放 60 秒才评估（秒）
@@ -50,6 +55,12 @@ type Props = {
 };
 
 type SkipVote = { characterId: string; characterName: string; reason: string };
+
+/** 已经回过的 user 消息：后面还有 TA 的话就算 */
+function answeredUserIds(bubbles: ListenBubble[]): Set<string> {
+    const lastReply = bubbles.map(bubble => bubble.kind !== "user").lastIndexOf(true);
+    return new Set(bubbles.slice(0, lastReply + 1).filter(bubble => bubble.kind === "user").map(bubble => bubble.id));
+}
 
 function formatFailureDetail(value: unknown): string {
     const detail = value instanceof Error ? value.message : typeof value === "string" ? value : "";
@@ -69,6 +80,7 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
     const [talkTo, setTalkTo] = useState<string | null>(null);
     const [draft, setDraft] = useState("");
     const [replying, setReplying] = useState(false);
+    const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
 
     // ── refs：调度器一律读 ref，避免闭包拿到旧值 ──
     const listRef = useRef<HTMLDivElement>(null);
@@ -76,20 +88,32 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
     const softSkipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const speakingRef = useRef(false);
     const replyingRef = useRef(false);
+    const replyAbortRef = useRef<AbortController | null>(null);
+    const bubblesRef = useRef(bubbles);
+    const answeredRef = useRef<Set<string> | null>(null);
+    answeredRef.current ??= answeredUserIds(bubbles);
+    const draftRef = useRef("");
+    const lastSentAtRef = useRef(0);
+    const errorClosedRef = useRef(false);
+    const pressRef = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
+    bubblesRef.current = bubbles;
+    draftRef.current = draft;
     const mountedRef = useRef(true);
     const lastEvalAtRef = useRef(0);
     const denyCountRef = useRef(0);
     const denyCooldownUntilRef = useRef(0);
 
-    const reportFailure = useCallback((detail: string | undefined, summary = "TA 暂时没有接上这句话") => {
-        if (!mountedRef.current) return;
-        setError(summary);
+    // idle：TA 自己冒短评失败的。关掉报错以后这种就不再弹，等下一次说成功了再说
+    const reportFailure = useCallback((detail: string | undefined, idle = false) => {
+        if (!mountedRef.current || (idle && errorClosedRef.current)) return;
+        setError("TA 暂时没有接上这句话");
         setErrorDetail(detail || "模型没有返回可用内容。");
         setShowErrorDetail(false);
     }, []);
 
     const clearFailure = useCallback(() => {
         if (!mountedRef.current) return;
+        errorClosedRef.current = false;
         setError(null);
         setErrorDetail(null);
         setShowErrorDetail(false);
@@ -125,10 +149,11 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
     useLayoutEffect(() => {
         const list = listRef.current;
         if (list && atBottomRef.current) list.scrollTop = list.scrollHeight;
-    }, [bubbles]);
+    }, [bubbles, error, showErrorDetail]); // 报错条会把列表压矮，也要跟着滚
 
     useEffect(() => () => {
         if (softSkipTimerRef.current) clearTimeout(softSkipTimerRef.current);
+        if (pressRef.current) clearTimeout(pressRef.current.timer);
     }, []);
 
     // ── 换歌：重置冷却、记「陪听过一次」──
@@ -146,17 +171,18 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
 
     // ── 让某个角色说一句（写历史 + 记情绪）──
     // idle：TA 自己冒出来的短评。正在等 TA 回话时不说出来，不然会被当成回复
-    const speak = useCallback(async (character: Character, idle = false): Promise<ListenBubble | null> => {
+    const speak = useCallback(async (character: Character, idle = false, signal?: AbortSignal): Promise<ListenBubble | null> => {
         const current = trackRef.current;
         const result = await generateListenComment({
             character,
             track: current,
             userLabel: resolveUserLabel(character.id),
             recentTexts: getRecentBubbleTexts(current.id),
+            signal,
         });
-        if (idle && replyingRef.current) return null;
+        if (signal?.aborted || (idle && replyingRef.current)) return null;
         if (!result.text) {
-            reportFailure(result.error);
+            reportFailure(result.error, idle);
             return null;
         }
         clearFailure();
@@ -167,15 +193,13 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
         return bubble;
     }, [clearFailure, pushBubble, reportFailure]);
 
-    const sendMessage = useCallback(async () => {
+    /** 还没回过的 user 消息；回复失败或停掉的话它们还在这里，再点一次「获取回复」就行 */
+    const unanswered = () => bubblesRef.current.filter(bubble => bubble.kind === "user" && !answeredRef.current?.has(bubble.id));
+
+    // 发送只管发，可以连着发几条；要 TA 回，输入框空着时点「获取回复」
+    const sendMessage = () => {
         const text = draft.trim();
-        if (!text || replyingRef.current || roster.length === 0) return;
-        const target = roster.find(character => character.id === talkTo)
-            ?? roster[Math.floor(Math.random() * roster.length)];
-        setDraft("");
-        replyingRef.current = true;
-        setReplying(true);
-        const current = trackRef.current;
+        if (!text) return;
         const userBubble: ListenBubble = {
             id: `lt_u_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
             characterId: "__user__",
@@ -184,14 +208,45 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
             at: Date.now(),
             kind: "user",
         };
-        appendListenHistory(current.id, userBubble);
+        setDraft("");
+        lastSentAtRef.current = Date.now();
+        appendListenHistory(trackRef.current.id, userBubble);
         pushBubble(userBubble);
+    };
+
+    const getReply = async () => {
+        if (replyingRef.current || roster.length === 0 || Date.now() - lastSentAtRef.current < RETAP_GUARD_MS) return;
+        const target = roster.find(character => character.id === talkTo)
+            ?? roster[Math.floor(Math.random() * roster.length)];
+        const current = trackRef.current;
+        const asked = unanswered();
+        const askedIds = new Set(asked.map(bubble => bubble.id));
+        const abort = new AbortController();
+        replyAbortRef.current = abort;
+        replyingRef.current = true;
+        atBottomRef.current = true;
+        setReplying(true);
+        clearFailure();
         try {
-            const result = await generateListenReply({ character: target, track: current, userLabel: resolveUserLabel(target.id), userText: text, recentTexts: getRecentBubbleTexts(current.id) });
+            // 没有等着回的，就是让 TA 接着说一句
+            if (asked.length === 0) {
+                await speak(target, false, abort.signal);
+                return;
+            }
+            const result = await generateListenReply({
+                character: target,
+                track: current,
+                userLabel: resolveUserLabel(target.id),
+                userTexts: asked.map(bubble => bubble.text),
+                earlier: bubblesRef.current.filter(bubble => !askedIds.has(bubble.id)),
+                signal: abort.signal,
+            });
+            if (abort.signal.aborted) return;
             if (!result.text) {
                 reportFailure(result.error);
                 return;
             }
+            askedIds.forEach(id => answeredRef.current?.add(id));
             const reply = createBubble(target, result.text, "comment");
             appendListenHistory(current.id, reply);
             markCommentLine(target.id, current.id, result.text);
@@ -201,7 +256,34 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
             replyingRef.current = false;
             if (mountedRef.current) setReplying(false);
         }
-    }, [clearFailure, draft, pushBubble, reportFailure, roster, talkTo]);
+    };
+
+    // ── 长按一条消息：编辑（TA 说的和我说的都行）──
+    const cancelPress = () => {
+        if (pressRef.current) clearTimeout(pressRef.current.timer);
+        pressRef.current = null;
+    };
+    const openEditor = (bubble: ListenBubble) => {
+        cancelPress();
+        setEditing({ id: bubble.id, text: bubble.text });
+    };
+    const startPress = (event: React.PointerEvent, bubble: ListenBubble) => {
+        cancelPress();
+        if (event.pointerType === "mouse" && event.button !== 0) return;
+        if ((event.target as Element).closest("button")) return;
+        pressRef.current = { x: event.clientX, y: event.clientY, timer: setTimeout(() => openEditor(bubble), LONG_PRESS_MS) };
+    };
+    const movePress = (event: React.PointerEvent) => {
+        const press = pressRef.current;
+        if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > LONG_PRESS_MOVE) cancelPress();
+    };
+    const saveEdit = () => {
+        const text = editing?.text.trim();
+        if (!editing || !text) return;
+        updateListenBubbleText(editing.id, text);
+        setBubbles(prev => prev.map(bubble => bubble.id === editing.id ? { ...bubble, text } : bubble));
+        setEditing(null);
+    };
 
     // ── 手动「一起评」：串行触发全部角色，后面的能看到前面的（顺带验证接话）──
     const runAll = useCallback(async () => {
@@ -272,6 +354,9 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
     const tickRef = useRef<() => Promise<void>>(async () => {});
     tickRef.current = async () => {
         if (!mountedRef.current || speakingRef.current || replyingRef.current) return;
+        // 正在打字，或刚发完还没点「获取回复」：等我说完
+        if (draftRef.current.trim()) return;
+        if (Date.now() - lastSentAtRef.current < HOLD_COMMENT_MS && unanswered().length > 0) return;
         const people = rosterRef.current;
         if (people.length === 0) return;
 
@@ -295,7 +380,7 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
                     recentTexts: getRecentBubbleTexts(trackRef.current.id),
                 });
                 if (replyingRef.current) return;
-                if (decision.error) reportFailure(decision.error, "TA 暂时没有接上这句话");
+                if (decision.error) reportFailure(decision.error, true);
                 if (decision.skip && mountedRef.current && !pendingSkipRef.current) {
                     requestSkip({
                         characterId: character.id,
@@ -383,6 +468,9 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
                             {showErrorDetail ? "收起原因" : "查看原因"}
                         </button>
                     )}
+                    <button className="lt-error-close" onClick={() => { clearFailure(); errorClosedRef.current = true; }} aria-label="关掉这条报错">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                    </button>
                     {showErrorDetail && errorDetail && <div className="lt-error-detail">{formatFailureDetail(errorDetail)}</div>}
                 </div>
             )}
@@ -411,7 +499,15 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
                                     )}
                                 </span>
                             )}
-                            <div className="lt-bubble-body">
+                            <div
+                                className="lt-bubble-body"
+                                onPointerDown={event => startPress(event, bubble)}
+                                onPointerMove={movePress}
+                                onPointerUp={cancelPress}
+                                onPointerCancel={cancelPress}
+                                onPointerLeave={cancelPress}
+                                onContextMenu={event => { event.preventDefault(); openEditor(bubble); }}
+                            >
                                 <div className="lt-bubble-name">{bubble.characterName}</div>
                                 <div className="lt-bubble-text">{bubble.text}</div>
                                 {isSoft && (
@@ -434,9 +530,37 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
                         ))}
                     </div>
                 )}
-                <input className="lt-chat-input" value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); void sendMessage(); } }} placeholder={replying ? "对方正在回…" : "说点什么…"} disabled={replying} />
-                <button className="lt-chat-send" onClick={() => void sendMessage()} disabled={replying || !draft.trim()}>发送</button>
+                <input className="lt-chat-input" value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); sendMessage(); } }} placeholder={replying ? "对方正在回…" : "说点什么…"} />
+                {draft.trim() ? (
+                    <button className="lt-chat-send" onClick={sendMessage}>发送</button>
+                ) : replying ? (
+                    <button className="lt-chat-send" onClick={() => replyAbortRef.current?.abort()} aria-label="停止" title="停止">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><rect x="9" y="9" width="6" height="6" rx="1" /></svg>
+                    </button>
+                ) : (
+                    // 图标和聊天 App 的「触发回复」、「停止」一样
+                    <button className="lt-chat-send" onClick={() => void getReply()} disabled={busy} aria-label="获取回复" title="获取回复">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.582a.5.5 0 0 1 0 .963L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
+                            <path d="M20 3v4" /><path d="M22 5h-4" />
+                        </svg>
+                    </button>
+                )}
             </div>
+
+            {/* 编辑一条消息：点外面不关，免得改到一半没了 */}
+            {editing && (
+                <div className="lt-skip-modal lt-edit-modal">
+                    <div className="lt-skip-card" role="dialog" aria-modal="true" aria-label="编辑消息">
+                        <div className="lt-skip-title">编辑消息</div>
+                        <textarea className="lt-edit-input" value={editing.text} onChange={event => setEditing({ ...editing, text: event.target.value })} />
+                        <div className="lt-skip-actions">
+                            <button className="lt-panel-btn" onClick={() => setEditing(null)}>取消</button>
+                            <button className="lt-panel-btn lt-panel-btn-primary" onClick={saveEdit} disabled={!editing.text.trim()}>保存</button>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* 多人切歌弹窗 */}
             {pendingSkip && (
