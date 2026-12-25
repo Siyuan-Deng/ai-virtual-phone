@@ -13,7 +13,6 @@ import {
     Layers,
     Martini,
     Mic,
-    Music,
     RotateCcw,
     User,
     UserPlus,
@@ -64,7 +63,7 @@ import { hydrateKvDb } from "@/lib/kv-db";
 import { loadWorldBookFolders, loadWorldBookRootOrder, type WorldBookFolder } from "@/lib/worldbook-folders";
 import { loadApiConfigFolders, loadApiConfigRootOrder, type ApiConfigFolder } from "@/lib/api-config-folders";
 import { loadUserIdentityFolders, type UserIdentityFolder } from "@/lib/user-identity-folders";
-import { MUSIC_API_DESC, MUSIC_API_INHERIT_LABEL, MUSIC_API_LABEL, withMusicAppApiId } from "@/lib/app-api-binding";
+import { FOLLOW_CHAT_API_LABEL } from "@/lib/app-api-binding";
 import { BindingSheetFolderOptions } from "./folder-picker-options";
 import type { UserIdentity } from "@/components/settings/user-identity";
 import { userIdentityLabelParts } from "@/lib/user-identity-label";
@@ -75,8 +74,7 @@ type Level = "global" | "character" | "app";
 type SingleBindingField = "apiConfigId" | "voiceConfigId" | "presetId" | "userIdentityId";
 type MultiBindingField = "worldBookIds" | "regexIds";
 type BindingField = SingleBindingField | MultiBindingField;
-/** musicAppApi 不是 BindingConfig 的字段：它是 appDefaults.music.apiConfigId，见 lib/app-api-binding */
-type AuxBindingField = "memorySummaryApiConfigId" | "embeddingApiConfigId" | "mascotApiConfigId" | "reasoningTranslateApiConfigId" | "qaApiConfigId" | "mixologyApiConfigId" | "musicAppApi";
+type AuxBindingField = "memorySummaryApiConfigId" | "embeddingApiConfigId" | "mascotApiConfigId" | "reasoningTranslateApiConfigId" | "qaApiConfigId" | "mixologyApiConfigId";
 
 const BINDING_FIELD_VISUALS: Record<BindingField, { icon: LucideIcon; color: string }> = {
     apiConfigId: { icon: Code2, color: BINDING_ACCENTS.api },
@@ -94,7 +92,6 @@ const AUX_FIELD_VISUALS: Record<AuxBindingField, { icon: LucideIcon; color: stri
     reasoningTranslateApiConfigId: { icon: Languages, color: BINDING_ACCENTS.voice },
     qaApiConfigId: { icon: Wrench, color: BINDING_ACCENTS.api },
     mixologyApiConfigId: { icon: Martini, color: BINDING_ACCENTS.preset },
-    musicAppApi: { icon: Music, color: CONTENT_APP_ACCENTS.music },
 };
 
 const APP_OVERRIDE_COLORS = CONTENT_APP_ACCENTS;
@@ -388,18 +385,13 @@ export function BindingManager() {
         mergeSlotInto(inherited, binding.defaults);
         if (level === "app" && selectedAppId) {
             mergeSlotInto(inherited, config.appDefaults?.[selectedAppId]);
-            // 音乐没选「音乐 API」时跟的是这个角色聊天用的 API
-            if (selectedAppId === "music" && !config.appDefaults?.music?.apiConfigId) {
-                const chatApiId = binding.appOverrides.chat?.apiConfigId || config.appDefaults?.chat?.apiConfigId;
-                if (chatApiId) inherited.apiConfigId = chatApiId;
-            }
         }
         return inherited;
     };
 
     const getAppSpecificSlot = (appId: string): BindingSlot => {
         const binding = getCharacterBinding(config, selectedCharId);
-        // 音乐 API 那一格是所有角色共用的，不算这个角色自己绑的，角标不数它
+        // 应用默认只有自定义应用在用，别的应用里留着的旧值不算
         const slot = mergeSlotInto({}, isCustomAppBindingId(appId) ? config.appDefaults?.[appId] : undefined);
         return mergeSlotInto(slot, binding.appOverrides[appId]);
     };
@@ -509,7 +501,6 @@ export function BindingManager() {
             case "reasoningTranslateApiConfigId": return "用于翻译思考过程（思维链）内容";
             case "qaApiConfigId": return "用于工坊答疑、诊断与内容开发";
             case "mixologyApiConfigId": return "用于独家特调对局";
-            case "musicAppApi": return MUSIC_API_DESC;
         }
     };
 
@@ -521,7 +512,6 @@ export function BindingManager() {
             case "reasoningTranslateApiConfigId": return "思维链翻译 API";
             case "qaApiConfigId": return "工坊 API";
             case "mixologyApiConfigId": return "独家特调 API";
-            case "musicAppApi": return MUSIC_API_LABEL;
         }
     };
 
@@ -573,7 +563,11 @@ export function BindingManager() {
         return { text: selected.hint ? `${selected.name}（${selected.hint}）` : selected.name, isEmpty: false };
     };
 
+    /** 音乐的 API 没单独选时跟的是聊天，不是上级 */
+    const followsChatApi = (field: BindingField): boolean => level === "app" && selectedAppId === "music" && field === "apiConfigId";
+
     const getInheritedFieldLabel = (field: BindingField, fallback: string): string => {
+        if (followsChatApi(field)) return FOLLOW_CHAT_API_LABEL;
         const inherited = getSlotFieldValueDisplay(inheritedSlot, field);
         return inherited.isEmpty ? fallback : `继承：${inherited.text}`;
     };
@@ -581,6 +575,7 @@ export function BindingManager() {
     const getSlotFieldDisplay = (slot: BindingSlot, field: BindingField, emptyText: string): { text: string; isEmpty: boolean; isInherited: boolean } => {
         const current = getSlotFieldValueDisplay(slot, field);
         if (!current.isEmpty) return { ...current, isInherited: false };
+        if (followsChatApi(field)) return { text: FOLLOW_CHAT_API_LABEL, isEmpty: false, isInherited: true };
         const inherited = getSlotFieldValueDisplay(inheritedSlot, field);
         if (!inherited.isEmpty) return { text: `继承：${inherited.text}`, isEmpty: false, isInherited: true };
         return { text: emptyText, isEmpty: true, isInherited: false };
@@ -606,19 +601,7 @@ export function BindingManager() {
         );
     };
 
-    const getAuxValue = (field: AuxBindingField): string | undefined => (
-        field === "musicAppApi" ? config.appDefaults?.music?.apiConfigId : config[field]
-    );
-
-    const getAuxInheritLabel = (field: AuxBindingField): string => (
-        field === "musicAppApi" ? MUSIC_API_INHERIT_LABEL : "继承全局"
-    );
-
     const updateAuxField = (field: AuxBindingField, value: string | undefined) => {
-        if (field === "musicAppApi") {
-            persist(withMusicAppApiId(config, value));
-            return;
-        }
         persist({ ...config, [field]: value || undefined });
     };
 
@@ -626,10 +609,10 @@ export function BindingManager() {
         field: AuxBindingField,
         label: string,
     ) => {
-        const currentValue = getAuxValue(field);
+        const currentValue = config[field];
         const options = apiConfigs.map(c => ({ id: c.id, name: c.name || c.provider }));
         const selectedOption = options.find(o => o.id === currentValue);
-        const displayValue = selectedOption ? selectedOption.name : getAuxInheritLabel(field);
+        const displayValue = selectedOption ? selectedOption.name : "继承全局";
 
         return (
             <div key={field} className="binding-aux-select">
@@ -1061,7 +1044,7 @@ export function BindingManager() {
         if (!activeAuxSheetField) return null;
         const field = activeAuxSheetField;
         const label = getAuxFieldLabel(field);
-        const selectedValue = getAuxValue(field);
+        const selectedValue = config[field];
 
         return (
             <div className="modal-overlay" data-ui="modal" onClick={() => setActiveAuxSheetField(null)}>
@@ -1103,7 +1086,7 @@ export function BindingManager() {
                                     }}
                                 >
                                     <span className="binding-sheet-check">{!selectedValue && <Check size={15} />}</span>
-                                    <span className="binding-sheet-option-text">{getAuxInheritLabel(field)}</span>
+                                    <span className="binding-sheet-option-text">继承全局</span>
                                 </button>,
                                 <div className="binding-sheet-empty">暂无可选 API 配置，请先在 API 设置页面创建。</div>,
                             )}
@@ -1187,7 +1170,6 @@ export function BindingManager() {
                             {renderAuxSelect("memorySummaryApiConfigId", "记忆总结 API")}
                             {renderAuxSelect("embeddingApiConfigId", "向量召回 API")}
                             {renderAuxSelect("mixologyApiConfigId", "独家特调 API")}
-                            {renderAuxSelect("musicAppApi", MUSIC_API_LABEL)}
                             {renderAuxSelect("mascotApiConfigId", "小卷助手 API")}
                             {renderAuxSelect("qaApiConfigId", "工坊 API")}
                             {renderAuxSelect("reasoningTranslateApiConfigId", "思维链翻译 API")}
