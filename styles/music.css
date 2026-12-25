@@ -1374,7 +1374,8 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    min-width: 34px;
+    flex: 0 1 34px;
+    min-width: 24px; /* 窄屏一起往里收，不把最后的关闭挤出去 */
     height: 38px;
     padding: 0;
     border: 0;
@@ -1394,10 +1395,13 @@
 
 .music-lyric-card-colors {
     display: flex;
+    flex: 0 1 115px;
+    min-width: 95px;
 }
 
 .music-lyric-card-controls .music-lyric-card-color {
-    min-width: 25px;
+    flex: 0 1 23px;
+    min-width: 19px;
 }
 
 .music-lyric-card-color::before {
@@ -1411,6 +1415,35 @@
 .music-lyric-card-color[data-lyric-color="pink"] { --dot: #e98aa6; }
 .music-lyric-card-color[data-lyric-color="blue"] { --dot: #5b8fe0; }
 .music-lyric-card-color[data-lyric-color="amber"] { --dot: #e2a63d; }
+
+/* 自选颜色：没选过是整颗彩色，选过以后留一圈彩色，中间是选好的颜色 */
+.music-lyric-card-color[data-lyric-color="custom"] {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 38px;
+}
+
+.music-lyric-card-color[data-lyric-color="custom"]::before {
+    box-sizing: border-box;
+    border: 2px solid transparent;
+    background:
+        linear-gradient(var(--dot, transparent), var(--dot, transparent)) padding-box,
+        conic-gradient(#e98aa6, #e2a63d, #7fb98c, #5b8fe0, #a88be0, #e98aa6) border-box;
+}
+
+.music-lyric-card-color input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    cursor: pointer;
+}
 
 .music-lyric-card-color[data-active]::before {
     outline: 1.5px solid var(--mf-ink);

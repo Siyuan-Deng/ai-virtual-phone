@@ -11,7 +11,7 @@ import { hydrateKvDb } from "@/lib/kv-db";
 import { estimateLyricProgress, findActiveLyricIndex, parseLyrics, toFloatLyricLines } from "@/lib/lyrics";
 import {
     DEFAULT_FLOAT_LYRIC_SETTINGS, FLOAT_LYRIC_COLORS, loadFloatLyricSettings, saveFloatLyricSettings,
-    type FloatLyricColor, type FloatLyricSettings, type FloatLyricSize,
+    type FloatLyricPreset, type FloatLyricSettings, type FloatLyricSize,
 } from "@/lib/float-lyrics";
 
 const DRAG_START_THRESHOLD = 6;
@@ -25,8 +25,15 @@ const LYRIC_FADE = 12;
 /** 切歌的空档也算没在放，等一下再收，不然每换一首都收一次 */
 const FOLD_DELAY = 700;
 
-const COLOR_LABELS: Record<FloatLyricColor, string> = { auto: "跟随页面", pink: "粉色", blue: "蓝色", amber: "琥珀色" };
+const COLOR_LABELS: Record<FloatLyricPreset, string> = { auto: "跟随页面", pink: "粉色", blue: "蓝色", amber: "琥珀色" };
 const SIZE_LABELS = ["小", "中", "大"];
+/** 还没自己选过时，取色器从这个颜色开始 */
+const FIRST_CUSTOM_COLOR = "#a88be0";
+
+/** 自己选的颜色直接写在元素上，盖过 music.css 里那几个固定的 */
+function customLyricStyle(settings: FloatLyricSettings): React.CSSProperties | undefined {
+    return settings.on && settings.color === "custom" ? { "--mf-lyric": settings.customColor } as React.CSSProperties : undefined;
+}
 
 /** 眼下要显示的两行。progress：第一行唱了多少，null = 不分唱没唱（歌名） */
 type LyricView = { key: string; text: string; sub: string; progress: number | null };
@@ -148,7 +155,7 @@ function LyricCard({ player, view, settings, dark, anchorY, onChange, onClose }:
             {...(dark ? { "data-dark": "" } : {})}
             data-lyric-color={settings.color}
             data-lyric-size={settings.size}
-            style={{ top: top ?? anchorY, visibility: top === null ? "hidden" : undefined }}
+            style={{ ...customLyricStyle(settings), top: top ?? anchorY, visibility: top === null ? "hidden" : undefined }}
         >
             <div className="music-lyric-card-lines" onClick={onClose}>
                 <div className="music-lyric-now"><SungLine view={view} /></div>
@@ -187,6 +194,21 @@ function LyricCard({ player, view, settings, dark, anchorY, onChange, onClose }:
                             onClick={() => onChange({ color })}
                         />
                     ))}
+                    {/* 自选颜色。取色器透明地盖在圆点上：iPhone 上只能手指直接点到它才会弹出来，用代码 click() 打不开 */}
+                    <span
+                        className="music-lyric-card-color"
+                        data-lyric-color="custom"
+                        {...(settings.color === "custom" ? { "data-active": "" } : {})}
+                        style={settings.customColor ? { "--dot": settings.customColor } as React.CSSProperties : undefined}
+                    >
+                        <input
+                            type="color"
+                            aria-label="自选颜色"
+                            value={settings.customColor ?? FIRST_CUSTOM_COLOR}
+                            onClick={() => { if (settings.customColor) onChange({ color: "custom" }); }}
+                            onChange={event => onChange({ color: "custom", customColor: event.target.value })}
+                        />
+                    </span>
                 </span>
                 <button type="button" aria-label="锁定歌词" onClick={() => { onChange({ locked: true }); onClose(); }}>
                     <LockIcon />
@@ -558,7 +580,7 @@ export default function MusicFloat({ hidden }: { hidden?: boolean }) {
             {...(lyrics.on && dark ? { "data-dark": "" } : {})}
             {...(lyrics.locked ? { "data-locked": "" } : {})}
             {...(cardOpen ? { "data-card": "" } : {})}
-            style={{ left: pos.x, top: pos.y }}
+            style={{ ...customLyricStyle(lyrics), left: pos.x, top: pos.y }}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={finishPointer}

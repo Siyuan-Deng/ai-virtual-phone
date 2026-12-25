@@ -4,7 +4,9 @@ import { kvGet, kvSet } from "./kv-db";
 const STORAGE_KEY = "music-float-lyrics-v1";
 
 export const FLOAT_LYRIC_COLORS = ["auto", "pink", "blue", "amber"] as const;
-export type FloatLyricColor = typeof FLOAT_LYRIC_COLORS[number];
+export type FloatLyricPreset = typeof FLOAT_LYRIC_COLORS[number];
+/** custom：取色器里自己选的，颜色在 customColor */
+export type FloatLyricColor = FloatLyricPreset | "custom";
 export type FloatLyricSize = 0 | 1 | 2;
 
 export type FloatLyricSettings = {
@@ -13,6 +15,8 @@ export type FloatLyricSettings = {
     locked: boolean;
     size: FloatLyricSize;
     color: FloatLyricColor;
+    /** 上次自己选的颜色（#rrggbb）；换回别的圆点也留着 */
+    customColor?: string;
     /** 上次停的位置 */
     side?: "left" | "right";
     y?: number;
@@ -25,11 +29,14 @@ export function loadFloatLyricSettings(): FloatLyricSettings {
         const raw = kvGet(STORAGE_KEY);
         if (!raw) return DEFAULT_FLOAT_LYRIC_SETTINGS;
         const saved = JSON.parse(raw) as Partial<FloatLyricSettings>;
+        const customColor = /^#[0-9a-f]{6}$/i.test(saved.customColor ?? "") ? saved.customColor : undefined;
+        const known = saved.color === "custom" ? !!customColor : FLOAT_LYRIC_COLORS.includes(saved.color as FloatLyricPreset);
         return {
             on: saved.on !== false,
             locked: saved.locked === true,
             size: saved.size === 1 || saved.size === 2 ? saved.size : 0,
-            color: FLOAT_LYRIC_COLORS.includes(saved.color as FloatLyricColor) ? saved.color as FloatLyricColor : "auto",
+            color: known ? saved.color as FloatLyricColor : "auto",
+            customColor,
             side: saved.side === "left" || saved.side === "right" ? saved.side : undefined,
             y: typeof saved.y === "number" && Number.isFinite(saved.y) ? saved.y : undefined,
         };
