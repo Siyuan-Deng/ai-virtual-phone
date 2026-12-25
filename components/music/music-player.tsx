@@ -365,13 +365,11 @@ export default function MusicPlayer() {
     }, []);
 
     // ── 一起听：开始 / 结束（会话落 kv，换页不丢）──
-    const startListenTogether = useCallback((characterIds: string[], intervalMin: number, intervalMax: number) => {
+    const startListenTogether = useCallback((characterIds: string[]) => {
         saveListenSession({
             ...loadListenSession(),
             active: true,
             characterIds,
-            intervalMin,
-            intervalMax,
             startedAt: Date.now(),
         });
         setListenActive(true);

@@ -18,7 +18,7 @@ import {
 } from "@/lib/music-listen-together";
 
 type Props = {
-    onStart: (characterIds: string[], intervalMin: number, intervalMax: number) => void;
+    onStart: (characterIds: string[]) => void;
     onClose: () => void;
 };
 type SortMode = "chat" | "recent";
@@ -36,15 +36,6 @@ export default function ListenTogetherPanel({ onStart, onClose }: Props) {
         return id ? getListenRelation(id).distanceKm : null;
     });
     const [distanceDraft, setDistanceDraft] = useState("");
-    const [intervalMin, setIntervalMin] = useState(() => loadListenSession().intervalMin);
-    const [intervalMax, setIntervalMax] = useState(() => loadListenSession().intervalMax);
-    const [intervalPreset, setIntervalPreset] = useState<"quiet" | "normal" | "active" | "custom">(() => {
-        const { intervalMin, intervalMax } = loadListenSession();
-        if (intervalMin === 90 && intervalMax === 180) return "quiet";
-        if (intervalMin === 10 && intervalMax === 30) return "active";
-        if (intervalMin === 25 && intervalMax === 60) return "normal";
-        return "custom";
-    });
     const [userAvatar, setUserAvatar] = useState<string | undefined>();
 
     const ready = useMemo(
@@ -101,34 +92,18 @@ export default function ListenTogetherPanel({ onStart, onClose }: Props) {
         setDistanceDraft(next === null ? "" : String(next));
     };
 
-    const applyIntervalPreset = (preset: "quiet" | "normal" | "active") => {
-        const values = {
-            quiet: [90, 180],
-            normal: [25, 60],
-            active: [10, 30],
-        } as const;
-        const [min, max] = values[preset];
-        setIntervalPreset(preset);
-        setIntervalMin(min);
-        setIntervalMax(max);
-    };
-
     const start = () => {
         if (!activeId) return;
-        const min = Math.max(5, Math.min(300, intervalMin));
-        const max = Math.max(min, Math.min(600, intervalMax));
         saveSelectedCharacterIds([activeId]);
         // 这里只保存下次打开面板的偏好；真正开始由播放器回调统一激活会话。
         saveListenSession({
             ...loadListenSession(),
             active: false,
             characterIds: [activeId],
-            intervalMin: min,
-            intervalMax: max,
             startedAt: 0,
         });
         markListenStarted([activeId]);
-        onStart([activeId], min, max);
+        onStart([activeId]);
     };
 
     return (
@@ -198,19 +173,6 @@ export default function ListenTogetherPanel({ onStart, onClose }: Props) {
                         </label>
                     </div>
                 </div>
-
-                    <div className="lt-panel-section lt-interval-section">
-                        <div className="lt-section-title"><b>自动发言间隔</b><span>{intervalMin}s – {intervalMax}s</span></div>
-                        <div className="lt-interval-presets" aria-label="主动发言频率">
-                            <button data-on={intervalPreset === "quiet" ? "" : undefined} onClick={() => applyIntervalPreset("quiet")}>安静</button>
-                            <button data-on={intervalPreset === "normal" ? "" : undefined} onClick={() => applyIntervalPreset("normal")}>正常</button>
-                            <button data-on={intervalPreset === "active" ? "" : undefined} onClick={() => applyIntervalPreset("active")}>活跃</button>
-                            <button data-on={intervalPreset === "custom" ? "" : undefined} onClick={() => setIntervalPreset("custom")}>自定义</button>
-                        </div>
-                        {/* 两个滑块互相推：最短拖过最长就把最长一起带上去，反过来也一样，不会出现「110s – 60s」 */}
-                        <div className="lt-range-row"><span>最短</span><input type="range" min={5} max={300} step={5} value={intervalMin} onChange={event => { const value = Number(event.target.value); setIntervalPreset("custom"); setIntervalMin(value); if (value > intervalMax) setIntervalMax(value); }} /></div>
-                        <div className="lt-range-row"><span>最长</span><input type="range" min={10} max={600} step={5} value={intervalMax} onChange={event => { const value = Number(event.target.value); setIntervalPreset("custom"); setIntervalMax(value); if (value < intervalMin) setIntervalMin(value); }} /></div>
-                    </div>
                     </div>
                 </div>
 

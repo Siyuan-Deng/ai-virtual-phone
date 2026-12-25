@@ -63,6 +63,8 @@ export type ListenBubble = {
     replyTo?: string[];
     /** 同一次回复里的几条是同一个，「重试以下」整次重来 */
     replyId?: string;
+    /** 同步到聊天 App 的那一条（见 music-listen-chat） */
+    chatMessageId?: string;
 };
 
 type ListenHistoryStore = Record<string, { bubbles: ListenBubble[]; updatedAt: number }>;
@@ -84,9 +86,13 @@ export type ListenMoodEntry = {
 export type ListenSession = {
     active: boolean;
     characterIds: string[];
-    /** 自动发言间隔（秒） */
+    /** TA 会不会自己开口（短评、提议切歌）；关掉就只回我点星星要的 */
+    autoTalk: boolean;
+    /** 上一句说完，隔几秒到几秒之间随机再开口 */
     intervalMin: number;
     intervalMax: number;
+    /** 说的话也存到聊天 App 里 */
+    syncToChat: boolean;
     startedAt: number;
 };
 
@@ -98,10 +104,15 @@ export type ListenSkipDecision = { skip: boolean; reason: string; error?: string
 const DEFAULT_SESSION: ListenSession = {
     active: false,
     characterIds: [],
+    autoTalk: true,
     intervalMin: 25,
     intervalMax: 60,
+    syncToChat: false,
     startedAt: 0,
 };
+
+/** 间隔最短、最长能设到多少秒 */
+export const LISTEN_INTERVAL_LIMITS = { min: 5, max: 3600 };
 
 export function loadListenSession(): ListenSession {
     try {
@@ -117,8 +128,10 @@ export function loadListenSession(): ListenSession {
         const session = {
             active,
             characterIds,
-            intervalMin: clampNumber(parsed.intervalMin, 5, 300, DEFAULT_SESSION.intervalMin),
-            intervalMax: clampNumber(parsed.intervalMax, 5, 600, DEFAULT_SESSION.intervalMax),
+            autoTalk: parsed.autoTalk !== false,
+            intervalMin: clampNumber(parsed.intervalMin, LISTEN_INTERVAL_LIMITS.min, LISTEN_INTERVAL_LIMITS.max, DEFAULT_SESSION.intervalMin),
+            intervalMax: clampNumber(parsed.intervalMax, LISTEN_INTERVAL_LIMITS.min, LISTEN_INTERVAL_LIMITS.max, DEFAULT_SESSION.intervalMax),
+            syncToChat: parsed.syncToChat === true,
             startedAt,
         };
         if (parsed.active === true && !active) kvSet(SESSION_KEY, JSON.stringify(session));

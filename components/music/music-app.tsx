@@ -15,6 +15,8 @@ import { NightSideTabs, useNightDraft } from "@/components/ui/night-side-tabs";
 import { nightSlotKeys } from "@/lib/night-mode";
 import { FOLLOW_CHAT_API_LABEL, loadCharacterAppApiId } from "@/lib/app-api-binding";
 import { loadCharacters } from "@/lib/character-storage";
+import { LISTEN_INTERVAL_LIMITS, loadListenSession, saveListenSession, type ListenSession } from "@/lib/music-listen-together";
+import { Toggle } from "@/components/ui/form";
 import MusicApiDialog from "./music-api-dialog";
 import {
     isNeteaseConfigured, loadMusicApiConfig, saveMusicApiConfig,
@@ -1781,6 +1783,8 @@ function MusicSettingsTab({ onBack, onSaved, onOpenCssEditor, apiPickerOpen, onO
                     </div>
                 </div>
 
+                <ListenSettingsSection />
+
                 {/* Custom backgrounds: app pages + player page */}
                 <div className="music-settings-section music-qr-section">
                     <div className="music-settings-label">App 页面背景</div>
@@ -1886,6 +1890,72 @@ function MusicSettingsTab({ onBack, onSaved, onOpenCssEditor, apiPickerOpen, onO
                     )}
                     {bgMsg && <div className="music-qr-status">{bgMsg}</div>}
                 </div>
+            </div>
+        </div>
+    );
+}
+
+// ── 设置里的「一起听」 ──
+function ListenSettingsSection() {
+    const [listen, setListen] = useState(() => loadListenSession());
+    // 正在打字的那个数字框，离开时才改成合适的数
+    const [draft, setDraft] = useState<{ side: "intervalMin" | "intervalMax"; text: string } | null>(null);
+
+    const save = (patch: Partial<ListenSession>) => {
+        saveListenSession({ ...loadListenSession(), ...patch });
+        setListen(loadListenSession());
+    };
+    const typeSeconds = (side: "intervalMin" | "intervalMax", text: string) => {
+        setDraft({ side, text });
+        // 数字合适就先存上，没离开输入框直接关掉设置也算数
+        const next = { ...listen, [side]: Number(text) };
+        if (next.intervalMin >= LISTEN_INTERVAL_LIMITS.min && next.intervalMax <= LISTEN_INTERVAL_LIMITS.max && next.intervalMin <= next.intervalMax) {
+            save({ [side]: next[side] });
+        }
+    };
+    const settleSeconds = () => {
+        if (!draft) return;
+        const typed = Math.round(Number(draft.text));
+        if (typed > 0) {
+            // 最短比最长还大时，另一头跟着走
+            const seconds = Math.max(LISTEN_INTERVAL_LIMITS.min, Math.min(LISTEN_INTERVAL_LIMITS.max, typed));
+            if (draft.side === "intervalMin") save({ intervalMin: seconds, intervalMax: Math.max(seconds, listen.intervalMax) });
+            else save({ intervalMin: Math.min(seconds, listen.intervalMin), intervalMax: seconds });
+        }
+        setDraft(null);
+    };
+    const secondsInput = (side: "intervalMin" | "intervalMax", label: string) => (
+        <input
+            className="music-settings-input"
+            inputMode="numeric"
+            aria-label={label}
+            value={draft?.side === side ? draft.text : String(listen[side])}
+            onChange={event => typeSeconds(side, event.target.value.replace(/\D/g, "").slice(0, 4))}
+            onBlur={settleSeconds}
+            onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
+        />
+    );
+
+    return (
+        <div className="music-settings-section music-qr-section">
+            <div className="music-settings-row">
+                <span className="music-settings-label">一起听时 TA 主动发消息</span>
+                <Toggle ariaLabel="一起听时 TA 主动发消息" checked={listen.autoTalk} onChange={autoTalk => save({ autoTalk })} />
+            </div>
+            {listen.autoTalk && (
+                <div className="music-settings-row">
+                    <span className="music-settings-label">随机隔多久发一次</span>
+                    <span className="music-settings-seconds">
+                        {secondsInput("intervalMin", "最短多少秒")}
+                        <span className="music-settings-label">–</span>
+                        {secondsInput("intervalMax", "最长多少秒")}
+                        <span className="music-settings-label">秒</span>
+                    </span>
+                </div>
+            )}
+            <div className="music-settings-row">
+                <span className="music-settings-label">一起听的消息同步到聊天 App</span>
+                <Toggle ariaLabel="一起听的消息同步到聊天 App" checked={listen.syncToChat} onChange={syncToChat => save({ syncToChat })} />
             </div>
         </div>
     );

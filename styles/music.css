@@ -2327,6 +2327,24 @@
     opacity: 0.6;
 }
 
+/* 几秒到几秒：两个小数字框 */
+.music-settings-seconds {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.music-settings-seconds .music-settings-input {
+    width: 56px;
+    padding: 0 6px;
+    text-align: center;
+}
+
+.music-settings .ui-toggle:not([data-checked]) {
+    background: var(--c-music-accent-dim);
+}
+
 .music-settings-toggle {
     position: relative;
     width: 44px;

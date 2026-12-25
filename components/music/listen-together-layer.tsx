@@ -31,6 +31,7 @@ import {
     type ListenBubble,
     type ListenSession,
 } from "@/lib/music-listen-together";
+import { editMirroredBubble, mirrorListenBubble, mirrorListenEnd, removeMirroredBubbles } from "@/lib/music-listen-chat";
 import { generateListenReply } from "@/lib/music-listen-reply";
 
 // ── 节奏常量 ───────────────────────────────────────────
@@ -164,6 +165,14 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
         setBubbles(prev => [...prev, bubble].slice(-MAX_BUBBLES));
     }, []);
 
+    /** 说了一条：开了同步先存进聊天，再写历史、放上屏幕。chatWith：存到谁的私聊 */
+    const record = useCallback((said: ListenBubble, current: MusicTrack, chatWith: string) => {
+        const chatMessageId = mirrorListenBubble(said, current, chatWith);
+        const bubble = chatMessageId ? { ...said, chatMessageId } : said;
+        appendListenHistory(current.id, bubble);
+        if (mountedRef.current) pushBubble(bubble);
+    }, [pushBubble]);
+
     // 有新消息就滚到底；正往上翻着看就不动
     useLayoutEffect(() => {
         const list = listRef.current;
@@ -205,11 +214,10 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
         }
         clearFailure();
         const bubble = createBubble(character, result.text, "comment");
-        appendListenHistory(current.id, bubble);
+        record(bubble, current, character.id);
         markCommentLine(character.id, current.id, result.text);
-        if (mountedRef.current) pushBubble(bubble);
         return bubble;
-    }, [clearFailure, pushBubble, reportFailure]);
+    }, [clearFailure, record, reportFailure]);
 
     // 发送只管发，可以连着发几条；要 TA 回，输入框空着时点「获取回复」
     const sendMessage = () => {
@@ -225,8 +233,7 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
         };
         setDraft("");
         lastSentAtRef.current = Date.now();
-        appendListenHistory(trackRef.current.id, userBubble);
-        pushBubble(userBubble);
+        record(userBubble, trackRef.current, talkTo ?? roster[0].id);
     };
 
     const getReply = () => {
@@ -263,10 +270,8 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
             clearFailure();
             const replyId = `lt_r_${Date.now()}`;
             for (const line of result.lines) {
-                const bubble = createBubble(target, line, "comment", [...askedIds], replyId);
-                appendListenHistory(current.id, bubble);
+                record(createBubble(target, line, "comment", [...askedIds], replyId), current, target.id);
                 markCommentLine(target.id, current.id, line);
-                if (mountedRef.current) pushBubble(bubble);
             }
         } finally {
             // 等的时候又点了「重试以下」：后来那次还在等
@@ -304,6 +309,7 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
     const removeBubbles = (removed: ListenBubble[]) => {
         const ids = new Set(removed.map(bubble => bubble.id));
         removeListenBubbles([...ids]);
+        removeMirroredBubbles(removed);
         bubblesRef.current = bubblesRef.current.filter(bubble => !ids.has(bubble.id));
         setBubbles(prev => prev.filter(bubble => !ids.has(bubble.id)));
     };
@@ -328,6 +334,8 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
         const text = editing?.text.trim();
         if (!editing || !text) return;
         updateListenBubbleText(editing.id, text);
+        const edited = bubblesRef.current.find(bubble => bubble.id === editing.id);
+        if (edited) editMirroredBubble(edited, text);
         setBubbles(prev => prev.map(bubble => bubble.id === editing.id ? { ...bubble, text } : bubble));
         setEditing(null);
     };
@@ -384,8 +392,7 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
                 vote.reason || "这首听得有点腻了，换一首？",
                 "skip",
             );
-            appendListenHistory(current.id, bubble);
-            pushBubble(bubble);
+            record(bubble, current, vote.characterId);
             setSoftSkipId(bubble.id);
             if (softSkipTimerRef.current) clearTimeout(softSkipTimerRef.current);
             softSkipTimerRef.current = setTimeout(() => {
@@ -395,7 +402,7 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
         }
         // 多人：凑够票就弹窗
         setPendingSkip(vote);
-    }, [pushBubble, reachesConsensus]);
+    }, [reachesConsensus, record]);
 
     // ── 一次调度 tick ──
     const tickRef = useRef<() => Promise<void>>(async () => {});
@@ -453,7 +460,7 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
     }, [session.active, roster.length, isPlaying]);
 
     useEffect(() => {
-        if (!session.active || roster.length === 0 || !isPlaying) return;
+        if (!session.active || !session.autoTalk || roster.length === 0 || !isPlaying) return;
         let cancelled = false;
         let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -479,10 +486,11 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
             cancelled = true;
             if (timer) clearTimeout(timer);
         };
-    }, [session.active, session.intervalMin, session.intervalMax, roster.length, isPlaying]);
+    }, [session.active, session.autoTalk, session.intervalMin, session.intervalMax, roster.length, isPlaying]);
 
     const exit = useCallback(() => {
         setSession(prev => ({ ...prev, active: false }));
+        mirrorListenEnd(rosterRef.current.map(character => character.id));
         onExit();
     }, [onExit]);
 

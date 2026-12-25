@@ -14,6 +14,7 @@ import { MacroEngine } from "./macro-engine";
 import { formatCoreMemories, formatLongTermMemories } from "./memory-injector";
 import { retrieveCoreMemoriesForPrompt, retrieveMemoriesForPrompt } from "./memory-service";
 import { loadMemoryConfig } from "./memory-storage";
+import { withoutMirroredBubbles } from "./music-listen-chat";
 import { buildMoodBlock, buildSongContext, type ListenBubble } from "./music-listen-together";
 import type { MusicTrack } from "./music-storage";
 import { formatPromptTimestamp, getPromptTimestampOptionsForTimeContext, resolvePromptTimeAware } from "./prompt-time";
@@ -111,6 +112,9 @@ async function buildListenReplyMessages(params: ListenReplyParams) {
         budgetAppId: "chat",
     });
     const room = [...earlier, ...asked];
+    // 开了同步的话，屏幕上这几条在聊天记录里也有一份，去掉
+    const history = withoutMirroredBubbles(recent.truncatedHistory, room);
+    const historyIndex = new Map(history.map((message, index) => [message.id, index]));
     const activation = [recent.wbActivationContext, track.title, track.artist, ...room.slice(-10).map(bubble => bubble.text)]
         .filter(Boolean).join("\n");
     const [memories, coreMemories] = await Promise.all([
@@ -120,7 +124,7 @@ async function buildListenReplyMessages(params: ListenReplyParams) {
 
     const messages = assemblePromptPayload({
         character,
-        history: recent.truncatedHistory,
+        history,
         preset,
         worldBooks,
         regexes,
@@ -133,8 +137,12 @@ async function buildListenReplyMessages(params: ListenReplyParams) {
         coreMemories: coreMemories ? formatCoreMemories(coreMemories) : "",
         longTermMemories: memories ? formatLongTermMemories(memories) : "",
         worldBookActivationContext: activation,
-        recentBlocks: recent.recentBlocks,
-        unifiedRecentItems: recent.unifiedRecentItems,
+        recentBlocks: history.length > 0 ? recent.recentBlocks : recent.recentBlocks.filter(block => block.content),
+        unifiedRecentItems: recent.unifiedRecentItems.flatMap(item => {
+            if (item.kind !== "history") return item;
+            const index = historyIndex.get(recent.truncatedHistory[item.historyIndex].id);
+            return index === undefined ? [] : { ...item, historyIndex: index };
+        }),
         timeContext,
         promptTimestampOptions,
         timeAware,

@@ -223,25 +223,6 @@
     font-size: 11px;
 }
 
-.lt-interval-section {
-    padding-top: 16px;
-    border-top: 1px solid color-mix(in srgb, var(--c-music-text) 9%, transparent);
-}
-
-.lt-range-row {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    margin-top: 7px;
-    color: color-mix(in srgb, var(--c-music-text) 48%, transparent);
-    font-size: 9px;
-}
-
-.lt-range-row input { flex: 1; accent-color: var(--c-music-accent); }
-.lt-interval-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; margin: 10px 0 12px; }
-.lt-interval-presets button { min-width: 0; min-height: 32px; border: 1px solid var(--c-music-surface-solid); border-radius: 8px; background: var(--c-music-surface); color: var(--c-music-text); font-size: 10px; cursor: pointer; }
-.lt-interval-presets button[data-on] { border-color: color-mix(in srgb, var(--c-music-accent) 48%, transparent); color: var(--c-music-accent); background: color-mix(in srgb, var(--c-music-accent) 9%, transparent); }
-
 .lt-start-button {
     width: 100%;
     min-height: 42px;
