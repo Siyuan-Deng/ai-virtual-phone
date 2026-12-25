@@ -7,6 +7,7 @@ import { loadCharacters } from "@/lib/character-storage";
 import { Character } from "@/lib/character-types";
 import { loadUserIdentities, resolveUserIdentity } from "@/lib/settings-storage";
 import { getGroupUserIdentities, groupUserAvatarKey } from "@/lib/group-user-identities";
+import { GROUP_AVATAR_KEY } from "@/lib/group-profile";
 import type { UserIdentity } from "@/components/settings/user-identity";
 import { PENDING_REPLY_PREFIX } from "@/lib/friend-request-engine";
 import { clearRequestsForCharacter, dispatchFriendRequestUpdated } from "@/lib/friend-request-storage";
@@ -796,7 +797,11 @@ function SessionItem({ session, onSelect, isPinned }: { session: ChatSession, on
             className={`minimal-list-item${isPinned ? ' chat-pinned' : ''}`}
             onClick={onSelect}
         >
-            {isGroup ? (
+            {isGroup && avatarUrls[GROUP_AVATAR_KEY] ? (
+                <div className="minimal-avatar-wrapper" data-group-avatar="">
+                    <img src={avatarUrls[GROUP_AVATAR_KEY]} className="w-full h-full object-cover pointer-events-none rounded-full" alt="" />
+                </div>
+            ) : isGroup ? (
                 <div className="minimal-avatar-wrapper grid grid-cols-2 grid-rows-2 gap-[1px] p-[2px] bg-[var(--c-card-border)] rounded-full overflow-hidden">
                     {groupAvatarItems.map((c) => (
                         <div key={c.id} className="overflow-hidden rounded-[3px] bg-[var(--c-page-body-bg)]">

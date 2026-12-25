@@ -49,7 +49,7 @@ export type ChatSession = {
     alias?: string;
     /**
      * 只在这个聊天里用的头像（和备注一样只管这个聊天）："self" 是用户，其余是角色 id。
-     * 值是聊天图片库的 id（chat-asset-storage），没有就用档案 / 身份里的头像。
+     * 群聊里 "group" 是群头像。值是聊天图片库的 id（chat-asset-storage），没有就用档案 / 身份里的头像。
      */
     avatarOverrides?: Record<string, string>;
     videoBackground?: string;
@@ -90,6 +90,10 @@ export type ChatSession = {
     isGroup?: boolean;
     groupName?: string;
     participantIds?: string[]; // characterId array
+    /** 角色在这个群里的昵称（角色 id → 昵称）；我的昵称是 userNickname / userIdentityNicknames */
+    groupNicknames?: Record<string, string>;
+    /** 这个群单独选的 API（整个群一起用一个）；空 = 全局默认 */
+    groupApiConfigId?: string;
     groupVideoBackgrounds?: Record<string, string>; // characterId|"self" → image ID
     // Group admin fields ("self" = the user)
     groupOwnerId?: string; // "self" | characterId; legacy groups default to "self", spectator groups to first member
@@ -176,6 +180,7 @@ export type ChatMessage = {
         quoteMessageId?: string;  // 引用消息 ID
         quotePreview?: string;    // 引用消息预览文本
         quoteRole?: ChatMessageRole; // 引用消息的 role
+        quoteCharacterId?: string; // 群聊：引用的是哪个角色的消息（原消息删了也知道是谁）
         stickerUrl?: string;      // 表情包图片路径
         diceFace?: number;        // 骰子点数（1-6），气泡翻滚后定格并与全屏动效一致
         pokeSender?: string;      // 拍一拍发起人名字
@@ -445,7 +450,8 @@ export function getChatMessagePreview(msg: ChatMessage): string {
 
     if (msg.mediaType === "avatar_change") {
         const sess = _sessionsCache.find(s => s.id === msg.sessionId);
-        const who = msg.mediaData?.avatarBy || msg.senderName || (!sess?.isGroup
+        const nickname = sess?.isGroup && msg.senderCharacterId ? sess.groupNicknames?.[msg.senderCharacterId] : "";
+        const who = nickname || msg.mediaData?.avatarBy || msg.senderName || (!sess?.isGroup
             ? loadCharacters().find(c => c.id === sess?.contactId)?.name
             : undefined) || "对方";
         return `${who}更换了头像`;
@@ -453,7 +459,8 @@ export function getChatMessagePreview(msg: ChatMessage): string {
     if (msg.mediaType === "reaction" && msg.mediaData?.reactionEmoji) {
         if (isUserReactionNotice(msg)) return `你回应了${msg.mediaData.recipientName || "对方"}的消息：${msg.mediaData.reactionEmoji}`;
         const sess = _sessionsCache.find(s => s.id === msg.sessionId);
-        const reactor = msg.mediaData.reactionBy || msg.senderName || (!sess?.isGroup
+        const nickname = sess?.isGroup && msg.senderCharacterId ? sess.groupNicknames?.[msg.senderCharacterId] : "";
+        const reactor = nickname || msg.mediaData.reactionBy || msg.senderName || (!sess?.isGroup
             ? loadCharacters().find(c => c.id === sess?.contactId)?.name
             : undefined) || "对方";
         return `${reactor}回应了你的消息：${msg.mediaData.reactionEmoji}`;

@@ -42,6 +42,9 @@ interface MessageBubbleProps {
     userName?: string;
     /** 这个聊天里我的网名（没填就是空）；和 charDisplayName 一样只给引用里的「@名字」用 */
     userDisplayName?: string;
+    /** 群聊：引用的是谁（外面按原消息认好的）；name 为空就不显示名字 */
+    quotedRole?: ChatMessage["role"];
+    quotedName?: string;
     onSystemMessage?: (text: string) => void;
     groupSize?: number;
     onShowDetail?: (msg: ChatMessage) => void;
@@ -99,7 +102,7 @@ function PluginKindBubble({ msg, kind }: { msg: ChatMessage; kind: string }) {
  * Renders a message bubble based on its mediaType.
  * Falls back to ReactMarkdown for plain text messages.
  */
-export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charName, charDisplayName, userName, userDisplayName, onSystemMessage, groupSize, onShowDetail, characterId, onMusicPlay, onActionSelect, displayContent, defaultTranslationExpanded = false, onVoiceTap, voicePlayNonce, onVoicePlayingChange }: MessageBubbleProps) {
+export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charName, charDisplayName, userName, userDisplayName, quotedRole, quotedName, onSystemMessage, groupSize, onShowDetail, characterId, onMusicPlay, onActionSelect, displayContent, defaultTranslationExpanded = false, onVoiceTap, voicePlayNonce, onVoicePlayingChange }: MessageBubbleProps) {
     switch (msg.mediaType) {
         case "red_packet":
             return <RedPacketBubble msg={msg} charName={charName} userName={userName} groupSize={groupSize} onShowDetail={onShowDetail} />;
@@ -110,7 +113,7 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
         case "contact_card":
             return <ContactCardBubble msg={msg} characterId={characterId} />;
         case "payment_request":
-            return <PaymentRequestBubble msg={msg} charName={charName} userName={userName} onShowDetail={onShowDetail} />;
+            return <PaymentRequestBubble msg={msg} charName={charName} senderDisplayName={charDisplayName} userName={userName} onShowDetail={onShowDetail} />;
         case "app_card":
             return <AppCardBubble msg={msg} characterId={characterId} characterName={msg.senderName || charName} />;
         case "image":
@@ -124,7 +127,7 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
         case "dice":
             return <DiceBubble msg={msg} />;
         case "quote":
-            return <QuoteBubble msg={msg} displayContent={displayContent} defaultTranslationExpanded={defaultTranslationExpanded} charName={charDisplayName || charName} userName={userDisplayName || userName} />;
+            return <QuoteBubble msg={msg} displayContent={displayContent} defaultTranslationExpanded={defaultTranslationExpanded} charName={charDisplayName || charName} userName={userDisplayName || userName} quotedRole={quotedRole} quotedName={quotedName} />;
         case "music_share":
             return <MusicShareBubble msg={msg} onPlay={onMusicPlay} />;
         case "media_file":
@@ -172,6 +175,8 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
     if (prev.charDisplayName !== next.charDisplayName) return false;
     if (prev.userName !== next.userName) return false;
     if (prev.userDisplayName !== next.userDisplayName) return false;
+    if (prev.quotedRole !== next.quotedRole) return false;
+    if (prev.quotedName !== next.quotedName) return false;
     if (prev.groupSize !== next.groupSize) return false;
     if (prev.characterId !== next.characterId) return false;
     if (prev.displayContent !== next.displayContent) return false;
@@ -765,15 +770,15 @@ function TransferBubble({ msg, charName, userName, onShowDetail }: {
 
 // ── Payment Request ─────────────────────────────
 
-function PaymentRequestBubble({ msg, charName, userName, onShowDetail }: {
-    msg: ChatMessage; charName?: string; userName?: string;
+function PaymentRequestBubble({ msg, charName, senderDisplayName, userName, onShowDetail }: {
+    msg: ChatMessage; charName?: string; senderDisplayName?: string; userName?: string;
     onShowDetail?: (msg: ChatMessage) => void;
 }) {
     const d = msg.mediaData;
     const status = d?.status;
     const isPaid = status === "paid";
     const isDeclined = status === "declined";
-    const requester = msg.role === "user" ? (userName || "你") : (msg.senderName || charName || "对方");
+    const requester = msg.role === "user" ? (userName || "你") : ((msg.senderName && senderDisplayName) || msg.senderName || charName || "对方");
     const amount = typeof d?.amount === "number" ? d.amount.toFixed(2) : d?.paymentRequestAmountLabel || "0.00";
     const itemsText = d?.paymentRequestItemsText || (d?.paymentRequestItems || [])
         .map(item => `${item.title}/${item.detail}/${item.priceLabel}/${item.quantityLabel}`)
@@ -1628,11 +1633,11 @@ function StickerBubble({ msg, characterId }: { msg: ChatMessage; characterId?: s
 
 // ── Quote ─────────────────────────────
 
-function QuoteBubble({ msg, displayContent, defaultTranslationExpanded = false, charName, userName }: { msg: ChatMessage; displayContent?: string; defaultTranslationExpanded?: boolean; charName?: string; userName?: string }) {
+function QuoteBubble({ msg, displayContent, defaultTranslationExpanded = false, charName, userName, quotedRole: knownRole, quotedName: knownName }: { msg: ChatMessage; displayContent?: string; defaultTranslationExpanded?: boolean; charName?: string; userName?: string; quotedRole?: ChatMessage["role"]; quotedName?: string }) {
     const d = msg.mediaData;
-    // 被引用的是谁：我点的引用会记下原消息的 role；角色写的 [引用:…] 没记，几乎都是在引用我
-    const quotedRole = d?.quoteRole ?? (msg.role === "user" ? "assistant" : "user");
-    const quotedName = quotedRole === "user" ? (userName || "你") : quotedRole === "assistant" ? (charName || "TA") : "";
+    // 被引用的是谁：群聊由外面认好传进来；单聊里我点的引用会记下原消息的 role，角色写的 [引用:…] 没记，几乎都是在引用我
+    const quotedRole = knownRole ?? d?.quoteRole ?? (msg.role === "user" ? "assistant" : "user");
+    const quotedName = knownName !== undefined ? knownName : quotedRole === "user" ? (userName || "你") : quotedRole === "assistant" ? (charName || "TA") : "";
     return (
         <div className="chat-quote-message max-w-full">
             {d?.quotePreview && (
@@ -1653,6 +1658,8 @@ function QuoteBubble({ msg, displayContent, defaultTranslationExpanded = false, 
 interface MediaDetailModalProps {
     msg: ChatMessage;
     userName: string;
+    /** 名字怎么显示（群昵称）；存进消息的还是大名 */
+    displayNameOf?: (name: string) => string;
     groupSize?: number;
     /** 聊天番外里的红包、转账、代付只是故事：领取、退还、代付照常改状态，不动钱包 */
     walletless?: boolean;
@@ -1660,7 +1667,7 @@ interface MediaDetailModalProps {
     onClose: () => void;
 }
 
-export function MediaDetailModal({ msg, userName, groupSize, walletless, onAccept, onClose }: MediaDetailModalProps) {
+export function MediaDetailModal({ msg, userName, displayNameOf = name => name, groupSize, walletless, onAccept, onClose }: MediaDetailModalProps) {
     const d = msg.mediaData;
     const isRedPacket = msg.mediaType === "red_packet";
     const isTransfer = msg.mediaType === "transfer";
@@ -1829,7 +1836,7 @@ export function MediaDetailModal({ msg, userName, groupSize, walletless, onAccep
                     <div className="media-modal-label">
                         {isRedPacket ? (d?.label || "恭喜发财，大吉大利") : isTransfer ? (d?.label || "转账") : "代付请求"}
                     </div>
-                    <div className="media-modal-sub">来自 {senderDisplay}</div>
+                    <div className="media-modal-sub">来自 {displayNameOf(senderDisplay)}</div>
                     {isTransfer && d?.recipientName && (
                         <div className="media-modal-sub">转给 {d.recipientName}</div>
                     )}
@@ -1854,7 +1861,7 @@ export function MediaDetailModal({ msg, userName, groupSize, walletless, onAccep
                         <div className="media-modal-list">
                             {claimedBy.map((name) => (
                                 <div key={name} className="media-modal-list-row">
-                                    <span>{name}</span>
+                                    <span>{displayNameOf(name)}</span>
                                     <span className="media-modal-list-amt">¥{(claimedAmounts[name] ?? 0).toFixed(2)}</span>
                                 </div>
                             ))}

@@ -49,6 +49,7 @@ import { addChatMoment, type MomentChatLineDraft } from "@/lib/moment-storage";
 import { deleteWeixinCloudMessagesFromCloud, emitWeixinSyncToast, syncAllWeixinBotRuntimesToCloud } from "@/lib/weixin-cloud-sync";
 import { loadBindingConfig, loadPresets, loadRegexes, resolveBinding, resolveUserIdentity } from "@/lib/settings-storage";
 import { getActiveGroupUserIdentity, getGroupUserIdentities, getGroupUserNickname, groupUserAvatarKey } from "@/lib/group-user-identities";
+import { getGroupCharNickname, GROUP_AVATAR_KEY, groupCharDisplayName, groupNicknameByName, groupSpeakerNameMap, resolveGroupQuotes } from "@/lib/group-profile";
 import { generateGroupChatCompletion, generateGroupOfflineChatCompletion, parseGroupChatResponse, buildEditableGroupRoundText } from "@/lib/group-chat-engine";
 import { chatFanwaiSessionId, formatChatFanwaiEpisode, isChatFanwaiInstruction, loadChatFanwaiTemplate, parseChatFanwaiOutput, saveChatFanwaiTemplate, type ChatFanwaiItem, type ChatFanwaiTemplate } from "@/lib/chat-fanwai";
 import { ChatFanwaiTemplateSheet } from "./chat-fanwai-template-sheet";
@@ -681,6 +682,8 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     fanwaiMode: boolean;
     enterToSendEnabled: boolean;
     quotingMessage: ChatMessage | null;
+    /** 引用的是谁（群聊里按说话的人） */
+    quotingName: string;
     showEmojiPanel: boolean;
     showStickerPanel: boolean;
     showPlusMenu: boolean;
@@ -714,6 +717,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     fanwaiMode,
     enterToSendEnabled,
     quotingMessage,
+    quotingName,
     showEmojiPanel,
     showStickerPanel,
     showPlusMenu,
@@ -856,7 +860,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
             {quotingMessage && (
                 <div className="chat-quote-bar">
                     <div className="flex-1 ts-12 text-[var(--c-icon)] overflow-hidden text-ellipsis whitespace-nowrap">
-                        引用 {quotingMessage.role === "user" ? "你" : characterName}: {quotingMessage.content.slice(0, 40)}
+                        引用 {quotingName}: {quotingMessage.content.slice(0, 40)}
                     </div>
                     <button onClick={onClearQuote} className="ui-bare-btn text-[var(--c-icon)] ts-16 leading-none p-[2px]">✕</button>
                 </div>
@@ -2042,6 +2046,41 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     const groupCharacters = useMemo(() => [...groupCharMap.values()], [groupCharMap]);
     const groupCharacterNames = useMemo(() => groupCharacters.map(item => item.name).filter(Boolean).join("、"), [groupCharacters]);
 
+    // 群里显示的名字：角色设了群昵称就用昵称（存的消息还是大名）
+    const groupSenderName = (msg: Pick<ChatMessage, "senderCharacterId" | "senderName">, fallback = ""): string => groupCharDisplayName(
+        session,
+        msg.senderCharacterId,
+        msg.senderName || (msg.senderCharacterId ? groupCharMap.get(msg.senderCharacterId)?.name : "") || fallback,
+    );
+    const groupNicknames = groupNicknameByName(session, groupCharacters);
+    // 群聊的引用：引的是谁，按原消息认
+    const groupQuotes = useMemo(() => (session.isGroup ? resolveGroupQuotes(messages) : null), [session.isGroup, messages]);
+    const groupQuotedPerson = (msg: ChatMessage, storedId: string): { role: ChatMessage["role"]; name: string } | null => {
+        if (!groupQuotes || msg.mediaType !== "quote") return null;
+        const target = groupQuotes.get(storedId);
+        const role = target?.role ?? msg.mediaData?.quoteRole ?? (msg.role === "user" ? "assistant" : "user");
+        if (role === "user") {
+            const identity = target && groupUserIdentities.length > 0
+                ? groupUserIdentities.find(item => item.id === target.senderIdentityId) || groupUserIdentities[0]
+                : userIdentity;
+            const name = identity && groupUserIdentities.length > 0 ? groupUserDisplayName(identity) : (session.userNickname?.trim() || identity?.name || "你");
+            return { role, name: session.isSpectator ? "" : name };
+        }
+        const senderCharacterId = target?.senderCharacterId || msg.mediaData?.quoteCharacterId;
+        // 原消息找不到、又没记是谁的老引用：不写名字，比写个「TA」清楚
+        return { role, name: groupSenderName({ senderCharacterId, senderName: target?.senderName }) };
+    };
+    /** 双 user 群的灰字提示：身份的大名换成它在群里的昵称 */
+    const identityLabel = (name: string): string => {
+        const identity = groupUserIdentities.find(item => item.name === name);
+        return identity ? groupUserDisplayName(identity) : name;
+    };
+    const quotingNameOf = (msg: ChatMessage): string => {
+        if (msg.role !== "user") return session.isGroup ? groupSenderName(msg, "群成员") : character?.name || "对方";
+        const identity = isMultiUser ? groupUserIdentities.find(item => item.id === msg.senderIdentityId) || groupUserIdentities[0] : null;
+        return identity ? groupUserDisplayName(identity) : "你";
+    };
+
     const activeRegexes = useMemo<RegexConfig[]>(() => {
         const bindings = loadBindingConfig();
         const activeSlot = resolveBinding(bindings, session.isGroup ? undefined : session.contactId, session.isGroup ? "group_chat" : "chat");
@@ -3086,7 +3125,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     dispatchChatMessageNotice({
                         sessionId: session.id,
                         senderName: session.groupName || "群聊",
-                        body: `${pokeSender}: ${msg.content}`.slice(0, 80),
+                        body: `${sysNoticeCharName(pokeSender)}: ${msg.content}`.slice(0, 80),
+                        avatar: avatarUrls[GROUP_AVATAR_KEY] || null,
                         isGroup: true,
                     });
                     continue;
@@ -3127,7 +3167,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 dispatchChatMessageNotice({
                     sessionId: session.id,
                     senderName: session.groupName || "群聊",
-                    body: `${r.characterName}: ${body}`.slice(0, 80),
+                    body: `${groupCharDisplayName(session, r.characterId, r.characterName)}: ${body}`.slice(0, 80),
+                    avatar: avatarUrls[GROUP_AVATAR_KEY] || null,
                     isGroup: true,
                 });
             }
@@ -3780,7 +3821,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     // UI: XX向群聊发起了视频通话 / 你向XX发起了语音通话 / XX向你发起了语音通话
     // 聊天信息里开了「系统提示显示备注」：灰色提示里对方的大名换成备注（只改显示）
     const sysNoticeAlias = !session.isGroup && session.sysNoticeUseAlias ? session.alias?.trim() || "" : "";
-    const sysNoticeCharName = (name: string) => (sysNoticeAlias && name === character?.name ? sysNoticeAlias : name);
+    const sysNoticeCharName = (name: string) => groupNicknames.get(name) ?? (sysNoticeAlias && name === character?.name ? sysNoticeAlias : name);
     const formatSysMsgForUI = (content: string, msg?: ChatMessage): string => {
         // 屏幕速聊那行：不换成「你」，写「我的网名」（没设就是人设名字）
         if (msg && isScreenChatNotice(msg)) {
@@ -3813,9 +3854,14 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         // General user name → "你"，开了备注显示时对方的大名 → 备注。
         // 两个名字一起换、长的先配：一个名字是另一个的一部分时不会被拆坏
         const nameSwaps = new Map<string, string>();
-        // 双 user 群：「你」分不清是哪个身份，名字照写
-        if (userN && !isMultiUser) nameSwaps.set(userN, "你");
+        // 双 user 群：「你」分不清是哪个身份，写身份名（设了群昵称就是昵称）
+        if (isMultiUser) groupUserIdentities.forEach(identity => nameSwaps.set(identity.name, groupUserDisplayName(identity)));
+        else if (userN) nameSwaps.set(userN, "你");
         if (sysNoticeAlias && character?.name && !nameSwaps.has(character.name)) nameSwaps.set(character.name, sysNoticeAlias);
+        // 群聊：设了群昵称的换成昵称。大名是别人名字一部分的也放进来占位，长的先配才不会拆坏
+        if (groupNicknames.size > 0) for (const member of groupCharacters) {
+            if (!nameSwaps.has(member.name)) nameSwaps.set(member.name, groupNicknames.get(member.name) ?? member.name);
+        }
         if (nameSwaps.size > 0) {
             const pattern = [...nameSwaps.keys()].sort((a, b) => b.length - a.length).map(escapeRegExp).join("|");
             text = text.replace(new RegExp(pattern, "g"), hit => nameSwaps.get(hit) ?? hit);
@@ -3876,7 +3922,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             streamParseFrameRef.current = window.requestAnimationFrame(() => {
                                 streamParseFrameRef.current = 0;
                                 if (!isCurrentGeneration()) return;
-                                const nameToId = new Map(groupCharacters.map(item => [item.name, item.id]));
+                                const nameToId = groupSpeakerNameMap(session, groupCharacters);
                                 const rawParts = parseGroupChatResponse(streamAccumRef.current, nameToId);
                                 const parts = rawParts
                                     .filter(item => item.responseText.trim())
@@ -4227,7 +4273,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         streamParseFrameRef.current = window.requestAnimationFrame(() => {
                             streamParseFrameRef.current = 0;
                             if (!isCurrentGeneration()) return;
-                            const nameToId = new Map(groupCharacters.map(item => [item.name, item.id]));
+                            const nameToId = groupSpeakerNameMap(session, groupCharacters);
                             const rawParts = parseGroupChatResponse(streamAccumRef.current, nameToId);
                             const parts = rawParts
                                 .filter(item => item.responseText.trim())
@@ -4352,7 +4398,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     },
                     onNativeToolAssistantTurn: async ({ content, rawContent, reasoning, openRouterReasoningDetails, toolCalls }) => {
                         if (!isCurrentGeneration()) return;
-                        const nameToId = new Map(groupCharacters.map(item => [item.name, item.id]));
+                        const nameToId = groupSpeakerNameMap(session, groupCharacters);
                         const visibleResults = parseGroupChatResponse(content, nameToId)
                             .filter(item => item.responseText.trim());
                         if (visibleResults.length > 0) {
@@ -4623,9 +4669,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         // If quoting a message, send as quote type
         const isQuoting = !!quotingMessage;
         const quoteData = quotingMessage ? {
-            quoteMessageId: quotingMessage.id,
+            quoteMessageId: getStoredActionMessageId(quotingMessage),
             quotePreview: quotingMessage.content.slice(0, 50),
             quoteRole: quotingMessage.role,
+            ...(session.isGroup && quotingMessage.senderCharacterId ? { quoteCharacterId: quotingMessage.senderCharacterId } : {}),
         } : undefined;
         setQuotingMessage(null);
 
@@ -5507,10 +5554,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             const firstRoundIndex = storedMessages.findIndex(msg => msg.id === roundMessages[0].id);
             const stateCutoff = storedMessages[firstRoundIndex];
 
-            const nameToId = new Map<string, string>();
-            groupCharacters.forEach((groupCharacter) => {
-                nameToId.set(groupCharacter.name, groupCharacter.id);
-            });
+            const nameToId = groupSpeakerNameMap(session, groupCharacters);
             if (!hasKnownGroupSenderPrefix(editedResponseContent)) {
                 showChatToast("群聊编辑内容需要保留 [角色名]: 前缀");
                 return;
@@ -5980,7 +6024,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         const canOpen = !!msg.retractOpen;
         const who = msg.role === "user"
             ? "你"
-            : (session.isGroup ? msg.senderName : sysNoticeAlias) || character?.name || "对方";
+            : (session.isGroup ? groupSenderName(msg) : sysNoticeAlias) || character?.name || "对方";
         const toggle = () => {
             // 长按松手那一下不算点（菜单已经打开了）
             if (!canOpen || isMultiSelectMode || activeMessageIdRef.current) return;
@@ -6995,7 +7039,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                                 <div key={gMsg.id} className={`flex ${gMsg.role === "user" ? "justify-end" : "justify-start"}`}>
                                                     <div className="flex flex-col min-w-0 max-w-[75%]">
                                                         {session.isGroup && gMsg.role !== "user" && (
-                                                            <span className="chat-group-sender-name">{gMsg.senderName || ""}{renderGroupRoleBadge(gMsg.senderCharacterId)}</span>
+                                                            <span className="chat-group-sender-name">{groupSenderName(gMsg)}{renderGroupRoleBadge(gMsg.senderCharacterId)}</span>
                                                         )}
                                                         <div
                                                             onPointerDown={(e) => { e.stopPropagation(); handleMessagePointerDown(e, gMsg.id); }}
@@ -7055,6 +7099,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         : null;
                     const isOtherSelf = !!msgUserIdentity && isMultiUser && msgUserIdentity.id !== userIdentity?.id;
                     const msgUserName = msgUserIdentity ? groupUserDisplayName(msgUserIdentity) : "";
+                    const quotedPerson = groupQuotedPerson(renderMsg, getStoredActionMessageId(msg));
                     const isConsecutive = prevVisibleMsg && !showTime && uiRole(prevVisibleMsg) === uiRole(msg) && uiRole(msg) !== "system"
                         && (!session.isGroup || prevVisibleMsg.senderCharacterId === msg.senderCharacterId)
                         && (!isMultiUser || msg.role !== "user" || userIdentityIdOf(prevVisibleMsg) === userIdentityIdOf(msg))
@@ -7206,7 +7251,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                                         if (isUserReactionNotice(msg)) {
                                                             const targetName = msg.mediaData?.recipientName || character?.name || "对方";
                                                             // 双 user 群里「你」分不清是哪个身份，写身份名
-                                                            const me = isMultiUser ? (msg.mediaData?.reactionBy || "你") : "你";
+                                                            const me = isMultiUser ? identityLabel(msg.mediaData?.reactionBy || "你") : "你";
                                                             return <>{me}回应了{sysNoticeCharName(targetName)}的消息：<EmojiGlyph emoji={msg.mediaData?.reactionEmoji || ""} /></>;
                                                         }
                                                         const reactor = msg.mediaData?.reactionBy || msg.senderName || character?.name || "对方";
@@ -7223,7 +7268,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                                         const target = msg.mediaData?.pokeTarget || (msg.role === "user" ? (character?.name || "对方") : "你");
                                                         // 双 user 群里「你」分不清是哪个身份，写身份名
                                                         const selfLabel = (name: string) => (isMultiUser && groupUserIdentities.some(item => item.name === name)
-                                                            ? name
+                                                            ? identityLabel(name)
                                                             : name === userIdentity?.name ? "你" : sysNoticeCharName(name));
                                                         const displaySender = selfLabel(sender);
                                                         const displayTarget = selfLabel(target);
@@ -7258,8 +7303,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                                         setExpandedThinkingId(prev => prev === msg.id ? null : msg.id);
                                                     }}
                                                     className="chat-monologue-heart flex items-center justify-center shrink-0 w-[40px] h-[24px] relative cursor-pointer"
-                                                    title={session.isGroup ? `${msg.senderName || "群成员"}的折叠状态` : "查看折叠状态"}
-                                                    aria-label={session.isGroup ? `${msg.senderName || "群成员"}的折叠状态` : "查看折叠状态"}
+                                                    title={session.isGroup ? `${groupSenderName(msg, "群成员")}的折叠状态` : "查看折叠状态"}
+                                                    aria-label={session.isGroup ? `${groupSenderName(msg, "群成员")}的折叠状态` : "查看折叠状态"}
                                                     {...(activeMessageId === msg.id ? { "data-active": "" } : {})}
                                                 >
                                                     <span className="chat-monologue-heart ts-18 leading-none inline-block" {...(expandedMonologueId === msg.id ? { "data-active": "" } : {})}><svg viewBox="0 0 16 16" width="18" height="18" style={{display:"block"}}><path d="M8 14s-6-4-6-8c0-2.5 1.5-4 3.5-4 1 0 2 .5 2.5 1.5C8.5 2.5 9.5 2 10.5 2 12.5 2 14 3.5 14 6c0 4-6 8-6 8z" fill="currentColor"/></svg></span>
@@ -7311,7 +7356,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                                     const metaName = msg.role === "user"
                                                         ? (msgUserName || session.userNickname?.trim() || userIdentity?.name || "你")
                                                         : session.isGroup
-                                                            ? (msg.senderName || (msg.senderCharacterId ? groupCharMap.get(msg.senderCharacterId)?.name : "") || "群成员")
+                                                            ? groupSenderName(msg, "群成员")
                                                             : (session.alias || character?.name || "TA");
                                                     // data-name 让美化主题能用 attr() 拿到名字（比如换成手填的 ID）
                                                     return <span className="chat-msg-meta-name" data-name={metaName}>{metaName}</span>;
@@ -7341,7 +7386,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                                 )}
                                             </div>
                                             {session.isGroup && msg.role !== "user" && (
-                                                <span className="chat-group-sender-name">{msg.senderName || ""}{renderGroupRoleBadge(msg.senderCharacterId)}</span>
+                                                <span className="chat-group-sender-name">{groupSenderName(msg)}{renderGroupRoleBadge(msg.senderCharacterId)}</span>
                                             )}
                                             {isOtherSelf && (
                                                 <span className="chat-group-sender-name">{msgUserName}</span>
@@ -7381,7 +7426,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                                 msg={renderMsg}
                                                 displayContent={msg.displayProjected ? undefined : bubbleDisplayContent}
                                                 charName={character?.name}
-                                                charDisplayName={session.isGroup ? undefined : session.alias}
+                                                charDisplayName={session.isGroup ? getGroupCharNickname(session, msg.senderCharacterId) || undefined : session.alias}
+                                                quotedRole={quotedPerson?.role}
+                                                quotedName={quotedPerson?.name}
                                                 userDisplayName={msgUserIdentity ? msgUserName : (session.userNickname?.trim() || undefined)}
                                                 userName={msgUserIdentity?.name || userIdentity?.name || "你"}
                                                 groupSize={session.isGroup ? (session.participantIds?.length || 0) + (session.isSpectator ? 0 : Math.max(groupUserIdentities.length, 1)) : undefined}
@@ -7507,7 +7554,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                     </div>
                                     {/* Signature */}
                                     <div className="chat-thought-sig">
-                                        — {session.isGroup ? (msg.senderName || "群成员") : (character?.name || "TA")}
+                                        — {session.isGroup ? groupSenderName(msg, "群成员") : (character?.name || "TA")}
                                     </div>
                                 </div>
                             )}
@@ -7535,7 +7582,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                                 </div>
                                             </div>
                                             <div className="chat-msg-content-wrap flex flex-col min-w-0 max-w-[70%]">
-                                                <span className="chat-group-sender-name">{part.characterName}</span>
+                                                <span className="chat-group-sender-name">{groupCharDisplayName(session, part.characterId, part.characterName)}</span>
                                                 <div className="chat-bubble-role-assistant chat-stream-bubble break-words rounded-md px-3 py-2" {...bubbleSkinProps(partDecor.bubble, "left")}>
                                                     {/* 流式预览用轻量 pre-wrap 渲染：避免每帧跑 markdown/双语解析导致闪烁卡顿 */}
                                                     <div className="chat-stream-text whitespace-pre-wrap break-words">{segText}</div>
@@ -7671,6 +7718,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 	                fanwaiMode={fanwaiMode}
 	                enterToSendEnabled={enterToSendEnabled}
 	                quotingMessage={quotingMessage}
+	                quotingName={quotingMessage ? quotingNameOf(quotingMessage) : ""}
                 showEmojiPanel={showEmojiPanel}
                 showStickerPanel={showStickerPanel}
                 showPlusMenu={showPlusMenu}
@@ -8116,6 +8164,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 <MediaDetailModal
                     msg={mediaDetailMsg}
                     userName={userIdentity?.name || "你"}
+                    displayNameOf={groupNicknames.size > 0 ? name => groupNicknames.get(name) ?? name : undefined}
                     groupSize={session.isGroup ? (session.participantIds?.length || 0) + (session.isSpectator ? 0 : 1) : undefined}
                     walletless={fanwaiMode}
                     onAccept={(updatedMsg, sysText, actionType) => {

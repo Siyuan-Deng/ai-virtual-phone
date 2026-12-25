@@ -12,6 +12,7 @@ import {
     loadChatMessages,
     loadChatContacts,
     getChatMessagePreview,
+    CHAT_AVATAR_OVERRIDES_CHANGED_EVENT,
     pushChatMessage,
     removeChatContact,
     normalizeVisionImagePromptLimit,
@@ -40,6 +41,9 @@ import { isAgentComputerConfigured } from "@/lib/agent-computer";
 import { CharacterComputerPage } from "./character-computer-page";
 import { resolveUserIdentity, loadApiConfigs, loadBindingConfig, loadPresets, loadUserIdentities, resolveBinding } from "@/lib/settings-storage";
 import { getActiveGroupUserIdentity, getGroupUserIdentities, getGroupUserNickname, groupUserAvatarKey } from "@/lib/group-user-identities";
+import { getGroupCharNickname, getGroupOwnApiId, GROUP_AVATAR_KEY, groupApiLabel, groupCharDisplayName, inheritedGroupApiLabel } from "@/lib/group-profile";
+import { saveChatImageToIndexedDB } from "@/lib/chat-asset-storage";
+import { AvatarCropDialog } from "@/components/chat/avatar-crop-dialog";
 import { getStatusRegionConfig, saveStatusRegionConfig, presetSupportsStatusRegion, isCustomStatusRegionActive, STATUS_REGION_SCHEME_TARGET, STATUS_REGION_UPDATED_EVENT, type StatusRegionConfig } from "@/lib/chat-status-region";
 import { downloadFile } from "@/lib/download-utils";
 import { getSchemes, saveScheme, deleteScheme, type CSSScheme } from "@/lib/css-scheme-storage";
@@ -330,6 +334,12 @@ export function ChatSettingsPanel({
         return api ? (api.name || api.provider) : inheritedCharacterAppApiLabel(session.contactId, "chat");
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [session.isGroup, session.contactId, chatApiRevision]);
+    // 这个群单独用的 API：所有角色在一次请求里一起回复，整个群一个
+    const [showGroupApiPicker, setShowGroupApiPicker] = useState(false);
+    // 点群成员打开的那一页：群昵称、群里用的世界书、管理操作
+    const [memberPageKey, setMemberPageKey] = useState<string | null>(null);
+    const [memberWorldBookId, setMemberWorldBookId] = useState<string | null>(null);
+    const [showGroupAvatar, setShowGroupAvatar] = useState(false);
     // 这个角色聊天单独勾的世界书：也是设置 → 绑定 → 角色 → 聊天里的那一项
     const [showChatWorldBookPicker, setShowChatWorldBookPicker] = useState(false);
     const [chatWorldBookRevision, setChatWorldBookRevision] = useState(0);
@@ -596,7 +606,7 @@ export function ChatSettingsPanel({
     // ── 我在群里的身份（双 user 群）──
     // 没选过身份的老群：只有绑定的那一个；再加一个身份时它变成主身份
     const [, setIdentityVersion] = useState(0);
-    const [identityNicknameEdit, setIdentityNicknameEdit] = useState<{ id: string; name: string; draft: string } | null>(null);
+    const [identityNicknameEdit, setIdentityNicknameEdit] = useState<{ id: string; name: string; draft: string; char?: boolean } | null>(null);
     const [showAddIdentity, setShowAddIdentity] = useState(false);
     const allUserIdentities = loadUserIdentities();
     const groupIdentities = getGroupUserIdentities(session, allUserIdentities);
@@ -612,7 +622,7 @@ export function ChatSettingsPanel({
     const decorPeople: DecorPerson[] = [
         ...(session.isGroup ? groupChars : [character])
             .filter((item): item is NonNullable<typeof item> => Boolean(item))
-            .map(item => ({ key: item.id, name: session.isGroup ? item.name : characterName, avatar: decorAvatars[item.id] || item.avatar || null })),
+            .map(item => ({ key: item.id, name: session.isGroup ? groupCharDisplayName(session, item.id, item.name) : characterName, avatar: decorAvatars[item.id] || item.avatar || null })),
         ...(session.isGroup && session.isSpectator ? [] : session.isGroup && groupIdentities.length > 0
             ? groupIdentities.map((item) => {
                 const key = groupUserAvatarKey(session, item.id);
@@ -623,7 +633,6 @@ export function ChatSettingsPanel({
 
     // ── Group member management ──
     const [, setRosterVersion] = useState(0); // bump to re-render after admin actions
-    const [memberActionKey, setMemberActionKey] = useState<string | null>(null);
     const [mutePickerKey, setMutePickerKey] = useState<string | null>(null);
     const [showInvitePicker, setShowInvitePicker] = useState(false);
     const [allowAdminOnUser, setAllowAdminOnUser] = useState(session.allowAdminActionsOnUser === true);
@@ -635,6 +644,8 @@ export function ChatSettingsPanel({
         const role = getGroupRole(session, key);
         return role === "owner" ? "群主" : role === "admin" ? "管理员" : "";
     };
+    // 有群昵称显示昵称，后面括号里是大名
+    const memberLabel = (name: string, nickname: string) => (nickname && nickname !== name ? `${nickname}（${name}）` : name);
     type MemberEntry = { key: string; name: string; avatar?: string; avatars?: (string | undefined)[]; muteMs: number };
     const memberEntries: MemberEntry[] = session.isGroup
         ? [
@@ -642,22 +653,23 @@ export function ChatSettingsPanel({
             ...(session.isSpectator ? [] : [groupIdentities.length > 1 ? {
                 key: GROUP_SELF_KEY,
                 name: `我（${groupIdentities.map(identity => identity.name).join("、")}）`,
-                avatars: groupIdentities.map(identity => identity.avatarUrl || undefined),
+                avatars: groupIdentities.map(identity => decorAvatars[groupUserAvatarKey(session, identity.id)] || identity.avatarUrl || undefined),
                 muteMs: getGroupMuteRemainingMs(session, GROUP_SELF_KEY),
             } : {
                 key: GROUP_SELF_KEY,
-                name: `${userName}（我）`,
-                avatar: (activeGroupIdentity || userIdentity)?.avatarUrl || undefined,
+                name: `${userNickname.trim() || userName}（我）`,
+                avatar: decorAvatars.self || (activeGroupIdentity || userIdentity)?.avatarUrl || undefined,
                 muteMs: getGroupMuteRemainingMs(session, GROUP_SELF_KEY),
             }]),
             ...groupChars.map(c => ({
                 key: c!.id,
-                name: c!.name,
-                avatar: c!.avatar || undefined,
+                name: memberLabel(c!.name, getGroupCharNickname(session, c!.id)),
+                avatar: decorAvatars[c!.id] || c!.avatar || undefined,
                 muteMs: getGroupMuteRemainingMs(session, c!.id),
             })),
         ]
         : [];
+    const memberPage = memberEntries.find(entry => entry.key === memberPageKey);
     const memberActionsFor = (key: string): { action: GroupAdminAction; label: string; danger?: boolean }[] => {
         if (!session.isGroup || session.isSpectator) return [];
         const items: { action: GroupAdminAction; label: string; danger?: boolean }[] = [];
@@ -690,7 +702,8 @@ export function ChatSettingsPanel({
         if (!canGroupAdminAct(session, GROUP_SELF_KEY, action, targetKey)) return;
         applyGroupAdminAction(session, action, GROUP_SELF_KEY, targetKey, muteMinutes);
         pushAdminNotice(action, userName, targetKey, muteMinutes);
-        setMemberActionKey(null);
+        // 移出去的人没有成员页了；别的操作留在那一页，看得到改成什么样
+        if (action === "kick") setMemberPageKey(null);
         setMutePickerKey(null);
         setShowInvitePicker(false);
         setRosterVersion(v => v + 1);
@@ -754,6 +767,29 @@ export function ChatSettingsPanel({
         setIdentityVersion(v => v + 1);
     };
     /** 改某个身份的群昵称：主身份写原来的 userNickname，其余身份各存一份 */
+    /** 角色在这个群里的昵称 */
+    const saveCharNickname = (characterId: string, value: string) => {
+        const next = value.trim();
+        const map = { ...(session.groupNicknames || {}) };
+        if (next) map[characterId] = next;
+        else delete map[characterId];
+        updateSession({ groupNicknames: Object.keys(map).length > 0 ? map : undefined });
+        setIdentityNicknameEdit(null);
+        setRosterVersion(v => v + 1);
+    };
+
+    /** 群头像：和聊天里换过的头像存在一起，聊天列表、消息横幅用它 */
+    const saveGroupAvatar = (ref: string | undefined) => {
+        const next = { ...(session.avatarOverrides || {}) };
+        if (ref) next[GROUP_AVATAR_KEY] = ref;
+        else delete next[GROUP_AVATAR_KEY];
+        const avatarOverrides = Object.keys(next).length > 0 ? next : undefined;
+        updateSession({ avatarOverrides });
+        window.dispatchEvent(new CustomEvent(CHAT_AVATAR_OVERRIDES_CHANGED_EVENT, { detail: { sessionId: session.id, avatarOverrides } }));
+        setShowGroupAvatar(false);
+        setRosterVersion(v => v + 1);
+    };
+
     const saveIdentityNickname = (identityId: string, value: string) => {
         const next = value.trim();
         const firstId = groupIdentities[0]?.id;
@@ -860,6 +896,12 @@ export function ChatSettingsPanel({
         onClose();
     };
 
+    /** 搜索结果里只有零散的几条，引用的是哪个角色看引用时记的；没记的不写名字 */
+    const searchQuotedName = (msg: ChatMessage): string => {
+        const quotedId = msg.mediaData?.quoteCharacterId;
+        return quotedId ? groupCharDisplayName(session, quotedId, characters.find(c => c.id === quotedId)?.name || "") : "";
+    };
+
     const renderSearchMessage = (msg: ChatMessage) => {
         const resultRole = getSearchResultRole(msg);
         const senderChar = session.isGroup && msg.senderCharacterId
@@ -867,7 +909,7 @@ export function ChatSettingsPanel({
             : character;
         const senderName = msg.role === "user"
             ? "我"
-            : (session.isGroup ? (msg.senderName || senderChar?.name || characterName) : characterName);
+            : (session.isGroup ? groupCharDisplayName(session, msg.senderCharacterId, msg.senderName || senderChar?.name || characterName) : characterName);
         const isSystemMessage = resultRole === "system";
         const isStandaloneHtmlPreview = !msg.mediaType && isStandaloneHtmlPreviewContent(msg.content);
         const isMediaBubble = (msg.mediaType && SEARCH_MEDIA_BUBBLE_TYPES.has(msg.mediaType)) || isStandaloneHtmlPreview;
@@ -939,6 +981,7 @@ export function ChatSettingsPanel({
                                 <MessageBubble
                                     msg={msg}
                                     charName={senderChar?.name}
+                                    quotedName={session.isGroup && msg.mediaType === "quote" ? searchQuotedName(msg) : undefined}
                                     userName={userIdentity?.name || "你"}
                                     userDisplayName={userNickname.trim() || undefined}
                                     groupSize={session.isGroup ? (session.participantIds?.length || 0) + (session.isSpectator ? 0 : 1) : undefined}
@@ -978,6 +1021,18 @@ export function ChatSettingsPanel({
                             <ChevronRight size={16} />
                         </div>
                     </button>
+                    {session.isGroup && (
+                        <button className="menu-item" onClick={() => setShowGroupAvatar(true)}>
+                            <ChatInfoIcon icon={Users} color={CONTENT_APP_ACCENTS.chat} />
+                            <div className="menu-label-group"><span className="menu-label">群头像</span></div>
+                            <div className="menu-right">
+                                {decorAvatars[GROUP_AVATAR_KEY]
+                                    ? <img src={decorAvatars[GROUP_AVATAR_KEY]} className="chat-group-avatar-thumb" alt="" />
+                                    : <span className="menu-desc mr-1">未设置</span>}
+                                <ChevronRight size={16} />
+                            </div>
+                        </button>
+                    )}
                     {!showIdentityGroup && (
                     <button className="menu-item" onClick={() => setUserNicknameDraft(userNickname)}>
                         <ChatInfoIcon icon={User} color={BINDING_ACCENTS.identity} />
@@ -1054,25 +1109,22 @@ export function ChatSettingsPanel({
                         <div className="menu-item" style={{ cursor: "default" }}>
                             <ChatInfoIcon icon={Users} color={BINDING_ACCENTS.preset} />
                             <div className="menu-label-group">
-                                <span className="menu-label">群成员管理</span>
-                                <span className="menu-desc">
-                                    {session.isSpectator
-                                        ? "围观群：你不在群内，身份只读"
-                                        : (getGroupRole(session, GROUP_SELF_KEY) === "member"
-                                            ? "你是普通成员，没有管理权限"
-                                            : "点击成员执行管理操作")}
-                                </span>
+                                <span className="menu-label">群成员</span>
+                                {(session.isSpectator || getGroupRole(session, GROUP_SELF_KEY) === "member") && (
+                                    <span className="menu-desc">
+                                        {session.isSpectator ? "围观群：你不在群内" : "你是普通成员，没有管理权限"}
+                                    </span>
+                                )}
                             </div>
                         </div>
                         {memberEntries.map(entry => {
                             const badge = roleLabel(entry.key);
-                            const actionable = memberActionsFor(entry.key).length > 0;
                             return (
                                 <button
                                     key={entry.key}
                                     className="menu-item"
-                                    style={{ paddingLeft: 72, ...(actionable ? {} : { cursor: "default" }) }}
-                                    onClick={() => { if (actionable) setMemberActionKey(entry.key); }}
+                                    style={{ paddingLeft: 72 }}
+                                    onClick={() => setMemberPageKey(entry.key)}
                                 >
                                     {entry.avatars ? (
                                         <div className="chat-member-avatar-stack">
@@ -1095,7 +1147,7 @@ export function ChatSettingsPanel({
                                     </div>
                                     <div className="menu-right">
                                         {badge && <span className="menu-desc mr-1">{badge}</span>}
-                                        {actionable && <ChevronRight size={14} />}
+                                        <ChevronRight size={14} />
                                     </div>
                                 </button>
                             );
@@ -1197,6 +1249,16 @@ export function ChatSettingsPanel({
                             <Toggle checked={isPinned} onChange={c => { setIsPinned(c); updateSession({ isPinned: c }); }} />
                         </div>
                     </div>
+                    {session.isGroup && (
+                        <button className="menu-item" onClick={() => setShowGroupApiPicker(true)}>
+                            <ChatInfoIcon icon={Code} color={BINDING_ACCENTS.api} />
+                            <div className="menu-label-group"><span className="menu-label">群聊 API</span></div>
+                            <div className="menu-right">
+                                <span className="menu-desc mr-1">{groupApiLabel(session)}</span>
+                                <ChevronRight size={16} />
+                            </div>
+                        </button>
+                    )}
                     {!session.isGroup && (
                         <button className="menu-item" onClick={() => setShowChatApiPicker(true)}>
                             <ChatInfoIcon icon={Code} color={BINDING_ACCENTS.api} />
@@ -1626,42 +1688,93 @@ export function ChatSettingsPanel({
 
             </div>
 
-            {/* Modal: Group member actions */}
-            {memberActionKey && (
-                <div className="modal-overlay" onClick={() => setMemberActionKey(null)}>
-                    <div className="modal-dialog" onClick={e => e.stopPropagation()}>
-                        <span className="modal-header-title">
-                            {getGroupMemberDisplayName(memberActionKey, userName)}
-                            {roleLabel(memberActionKey) ? `（${roleLabel(memberActionKey)}）` : ""}
-                        </span>
-                        <div className="flex flex-col gap-2 w-full">
-                            {memberActionsFor(memberActionKey).map(item => (
-                                <button
-                                    key={item.action}
-                                    className={`ui-btn flex-1 ${item.danger ? "ui-btn-danger" : "ui-btn-ghost"}`}
-                                    onClick={() => {
-                                        if (item.action === "mute") {
-                                            setMutePickerKey(memberActionKey);
-                                            setMemberActionKey(null);
-                                        } else {
-                                            performAdminAction(item.action, memberActionKey);
-                                        }
-                                    }}
-                                >
-                                    {item.label}
-                                </button>
-                            ))}
+            {/* Sub-page: 群成员 */}
+            {memberPage && (
+                <div style={{ position: "absolute", inset: 0, zIndex: 40, background: "#ffffff" }}>
+                <div style={{ position: "absolute", inset: 0, background: "var(--c-page-body-bg)" }}>
+                    <PageShell title="群成员" onBack={() => setMemberPageKey(null)}>
+                        <div className="page-menu chat-info-menu">
+                            <div className="chat-member-hero">
+                                <div className="chat-member-hero-avatars">
+                                    {(memberPage.avatars ?? [memberPage.avatar]).map((url, i) => (
+                                        <div key={i} className="chat-member-hero-avatar">
+                                            {url ? <img src={url} alt="" /> : <ChatFallbackAvatar />}
+                                        </div>
+                                    ))}
+                                </div>
+                                <div className="chat-member-hero-name">
+                                    {memberPage.name}
+                                    {roleLabel(memberPage.key) && (
+                                        <span className={`chat-role-badge ${roleLabel(memberPage.key) === "群主" ? "chat-role-badge-owner" : "chat-role-badge-admin"}`}>{roleLabel(memberPage.key)}</span>
+                                    )}
+                                </div>
+                            </div>
+                            <div className="menu-group">
+                                {(memberPage.key === GROUP_SELF_KEY
+                                    ? myGroupIdentities.map(identity => ({ id: identity.id, name: identity.name, nickname: identityNickname(identity.id), char: false }))
+                                    : [{ id: memberPage.key, name: getGroupMemberDisplayName(memberPage.key, userName), nickname: getGroupCharNickname(session, memberPage.key), char: true }]
+                                ).map(item => (
+                                    <button
+                                        key={item.id}
+                                        className="menu-item"
+                                        onClick={() => setIdentityNicknameEdit({ id: item.id, name: item.name, draft: item.nickname, char: item.char })}
+                                    >
+                                        <ChatInfoIcon icon={User} color={BINDING_ACCENTS.identity} />
+                                        <div className="menu-label-group">
+                                            <span className="menu-label">{!item.char && myGroupIdentities.length > 1 ? `${item.name}的群昵称` : "群昵称"}</span>
+                                        </div>
+                                        <div className="menu-right">
+                                            <span className="menu-desc mr-1">{item.nickname || "未设置"}</span>
+                                            <ChevronRight size={16} />
+                                        </div>
+                                    </button>
+                                ))}
+                                {memberPage.key !== GROUP_SELF_KEY && (
+                                    <button className="menu-item" onClick={() => setMemberWorldBookId(memberPage.key)}>
+                                        <ChatInfoIcon icon={BookOpen} color={BINDING_ACCENTS.worldBook} />
+                                        <div className="menu-label-group"><span className="menu-label">群聊世界书</span></div>
+                                        <div className="menu-right">
+                                            <span className="menu-desc mr-1">{characterAppWorldBookLabel(memberPage.key, "group_chat")}</span>
+                                            <ChevronRight size={16} />
+                                        </div>
+                                    </button>
+                                )}
+                            </div>
+                            {memberActionsFor(memberPage.key).length > 0 && (
+                                <div className="menu-group">
+                                    {memberActionsFor(memberPage.key).map(item => (
+                                        <button
+                                            key={item.action}
+                                            className="menu-item"
+                                            onClick={() => (item.action === "mute" ? setMutePickerKey(memberPage.key) : performAdminAction(item.action, memberPage.key))}
+                                        >
+                                            <div className="menu-label-group">
+                                                <span className={item.danger ? "menu-label menu-label-danger" : "menu-label"}>{item.label}</span>
+                                                {item.action === "unmute" && <span className="menu-desc">剩余{formatMuteRemainingLabel(memberPage.muteMs)}</span>}
+                                            </div>
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
                         </div>
-                        <button className="ui-btn ui-btn-ghost w-full" onClick={() => setMemberActionKey(null)}>取消</button>
-                    </div>
+                    </PageShell>
                 </div>
+                </div>
+            )}
+            {memberWorldBookId && (
+                <AppWorldBookPickerDialog
+                    characterId={memberWorldBookId}
+                    appId="group_chat"
+                    title="选择群聊世界书"
+                    onClose={() => setMemberWorldBookId(null)}
+                />
             )}
 
             {/* Modal: Mute duration picker */}
             {mutePickerKey && (
                 <div className="modal-overlay" onClick={() => setMutePickerKey(null)}>
                     <div className="modal-dialog" onClick={e => e.stopPropagation()}>
-                        <span className="modal-header-title">禁言 {getGroupMemberDisplayName(mutePickerKey, userName)}</span>
+                        <span className="modal-header-title">禁言 {groupCharDisplayName(session, mutePickerKey, getGroupMemberDisplayName(mutePickerKey, userName))}</span>
                         <div className="flex flex-col gap-2 w-full">
                             {MUTE_DURATION_OPTIONS.map(minutes => (
                                 <button
@@ -1739,7 +1852,7 @@ export function ChatSettingsPanel({
                         />
                         <div className="flex gap-3 w-full">
                             <button onClick={() => setIdentityNicknameEdit(null)} className="ui-btn ui-btn-ghost flex-1">取消</button>
-                            <button onClick={() => saveIdentityNickname(identityNicknameEdit.id, identityNicknameEdit.draft)} className="ui-btn ui-btn-success flex-1">保存</button>
+                            <button onClick={() => (identityNicknameEdit.char ? saveCharNickname : saveIdentityNickname)(identityNicknameEdit.id, identityNicknameEdit.draft)} className="ui-btn ui-btn-success flex-1">保存</button>
                         </div>
                     </div>
                 </div>
@@ -2085,6 +2198,27 @@ export function ChatSettingsPanel({
             )}
 
             {/* Sub-page: TA 的电脑 */}
+            {showGroupApiPicker && (
+                <AppApiPickerDialog
+                    title="选择群聊 API"
+                    custom={{
+                        selected: getGroupOwnApiId(session),
+                        inheritLabel: inheritedGroupApiLabel(),
+                        onPick: id => updateSession({ groupApiConfigId: id }),
+                    }}
+                    onClose={() => { setShowGroupApiPicker(false); setChatApiRevision(value => value + 1); }}
+                />
+            )}
+            {showGroupAvatar && (
+                <AvatarCropDialog
+                    title="群头像"
+                    currentUrl={decorAvatars[GROUP_AVATAR_KEY] || null}
+                    canReset={Boolean(session.avatarOverrides?.[GROUP_AVATAR_KEY])}
+                    onSave={async blob => saveGroupAvatar(await saveChatImageToIndexedDB(blob))}
+                    onReset={() => saveGroupAvatar(undefined)}
+                    onClose={() => setShowGroupAvatar(false)}
+                />
+            )}
             {showChatApiPicker && (
                 <AppApiPickerDialog
                     characterId={session.contactId}

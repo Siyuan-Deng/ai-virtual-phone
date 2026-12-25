@@ -1731,6 +1731,49 @@
   box-shadow: 0 0 0 2px var(--c-panel);
 }
 
+/* 群成员页：上面的头像和名字；聊天信息「群头像」那行的小图 */
+.chat-member-hero {
+  padding: 8px 24px 0;
+  text-align: center;
+}
+.chat-member-hero-avatars {
+  display: flex;
+  justify-content: center;
+}
+.chat-member-hero-avatar {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--c-input);
+}
+.chat-member-hero-avatar + .chat-member-hero-avatar {
+  margin-left: -18px;
+  box-shadow: 0 0 0 3px var(--c-page-body-bg);
+}
+.chat-member-hero-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.chat-member-hero-name {
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+  font-size: calc(17px*var(--app-text-scale,1));
+  font-weight: 600;
+  color: var(--c-text-title);
+}
+.chat-group-avatar-thumb {
+  width: 32px;
+  height: 32px;
+  margin-right: 4px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
 /* 建群：「角色」「我的面具」两组 */
 .group-create-section-label {
   align-self: flex-start;

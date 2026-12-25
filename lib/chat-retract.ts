@@ -76,7 +76,8 @@ export function isLatestRetractQuote(quote: string): boolean {
     return !normalizeForMatch(quote) || LATEST_QUOTE_RE.test(quote.trim());
 }
 
-function findByQuote(messages: readonly ChatMessage[], key: string): ChatMessage | null {
+/** 按原文找是哪条（key 已经 normalizeForMatch 过）：从近往远，先一字不差的，再包含的 */
+export function findByQuote(messages: readonly ChatMessage[], key: string): ChatMessage | null {
     const texts = messages.map(msg => normalizeForMatch(messageMatchText(msg)));
     for (let i = messages.length - 1; i >= 0; i -= 1) if (texts[i] && texts[i] === key) return messages[i];
     for (let i = messages.length - 1; i >= 0; i -= 1) if (texts[i] && texts[i].includes(key)) return messages[i];

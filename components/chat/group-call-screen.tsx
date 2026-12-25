@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import { ChatSession, ChatMessage, loadChatMessages, pushChatMessage, getLatestCharacterStateValues } from "@/lib/chat-storage";
 import { getStatusRegionConfig, isCustomStatusRegionActive } from "@/lib/chat-status-region";
 import { generateGroupChatCompletion } from "@/lib/group-chat-engine";
+import { groupCharDisplayName } from "@/lib/group-profile";
 import { parseAIResponse } from "@/lib/rich-message-parser";
 import { resolveUserIdentity } from "@/lib/settings-storage";
 import { cancelFollowUp } from "@/lib/follow-up-service";
@@ -680,7 +681,7 @@ export function GroupCallScreen({ type, session, characters, onEnd, initiator = 
                                         <span className="ts-40 opacity-60">{char.name?.[0] || "?"}</span>
                                     </div>
                                 ))}
-                                <div className="gcall-video-tile-name videocall-name">{char.name}</div>
+                                <div className="gcall-video-tile-name videocall-name">{groupCharDisplayName(session, char.id, char.name)}</div>
                                 {isSpeaking && <div className="gcall-video-speaking-ring" />}
                             </div>
                         );
@@ -728,7 +729,7 @@ export function GroupCallScreen({ type, session, characters, onEnd, initiator = 
                             className="call-subtitle"
                             data-role={sub.role}
                         >
-                            {sub.senderName && <div className="call-subtitle-sender">{sub.senderName}</div>}
+                            {sub.senderName && <div className="call-subtitle-sender">{groupCharDisplayName(session, sub.senderCharacterId, sub.senderName)}</div>}
                             <BilingualTextBlock text={sub.text} mode="plain" className="call-subtitle-bilingual" defaultExpanded={session.collapseBilingualTranslation !== false ? false : true} />
                         </div>
                     ))}
@@ -783,7 +784,7 @@ export function GroupCallScreen({ type, session, characters, onEnd, initiator = 
                                         <span className="gcall-tile-initial">{char.name?.[0] || "?"}</span>
                                     )}
                                 </div>
-                                <div className="gcall-tile-name">{char.name}</div>
+                                <div className="gcall-tile-name">{groupCharDisplayName(session, char.id, char.name)}</div>
                                 <div className="gcall-wave-bars">
                                     <div className="gcall-wave-bar" />
                                     <div className="gcall-wave-bar" />
@@ -822,7 +823,7 @@ export function GroupCallScreen({ type, session, characters, onEnd, initiator = 
                     <div className="gcall-subtitle-spacer" aria-hidden="true" />
                     {subtitles.map((sub) => (
                         <div key={sub.id} className="gcall-subtitle-bubble" data-role={sub.role}>
-                            {sub.senderName && <div className="gcall-subtitle-sender">{sub.senderName}</div>}
+                            {sub.senderName && <div className="gcall-subtitle-sender">{groupCharDisplayName(session, sub.senderCharacterId, sub.senderName)}</div>}
                             <BilingualTextBlock text={sub.text} mode="plain" className="call-subtitle-bilingual" defaultExpanded={session.collapseBilingualTranslation !== false ? false : true} />
                         </div>
                     ))}

@@ -39,6 +39,7 @@ import type { ParsedMessagePart } from "./rich-message-parser";
 import { getStatusRegionConfig, isCustomStatusRegionActive } from "./chat-status-region";
 import { isKnownStickerLabel } from "./sticker-data";
 import { loadCharacters } from "./character-storage";
+import { groupCharDisplayName } from "./group-profile";
 import { bgSetInterval, bgSetTimeout } from "./bg-timer";
 import { dispatchChatMessageNotice } from "./chat-notification-events";
 import { settleShoppingPaymentRequest } from "./shopping-payment-request";
@@ -1191,7 +1192,7 @@ export async function parseAndSaveResponse(
                 ? loadCharacters().find(c => c.id === options.senderCharacterId)?.avatar || null
                 : null)
             : (sess ? loadCharacters().find(c => c.id === sess.contactId)?.avatar || null : null);
-        const bodyPrefix = isGroup && options?.senderName ? `${options.senderName}: ` : "";
+        const bodyPrefix = isGroup && options?.senderName ? `${groupCharDisplayName(sess, options.senderCharacterId, options.senderName)}: ` : "";
         const partBody = (part: ParsedMessagePart) => bodyPrefix + ((part.content || "").trim()
             || (part.mediaType === "image" && part.mediaData?.label ? `发了一张照片: ${part.mediaData.label}` : "发来一条消息"));
         const { sendBrowserNotification } = await import("./browser-notification");

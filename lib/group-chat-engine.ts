@@ -86,7 +86,8 @@ import { buildCharacterTimeContext, buildGroupTimeContext } from "./character-ti
 import { getPromptTimestampOptionsForTimeContext } from "./prompt-time";
 import { formatQuickReactionsForPrompt, formatUserReactionNote, isUserReactionNotice } from "./chat-reactions";
 import { formatOpenRetractNote, isFullyRetracted, maskRetractedMessage } from "./chat-retract";
-import { getActiveGroupUserIdentity, getGroupUserIdentities, groupUserNameResolver } from "./group-user-identities";
+import { getActiveGroupUserIdentity, getGroupUserIdentities, getGroupUserNickname, groupUserNameResolver } from "./group-user-identities";
+import { buildGroupNicknamePrompt, getGroupCharNickname, getGroupOwnApiId, groupSpeakerNameMap, restoreNamesInGroupActions } from "./group-profile";
 
 /** 这一轮有没有说出用户能看见的话：去掉状态栏、内心想法和动作指令后还剩字 */
 function hasVisibleReplyText(text: string): boolean {
@@ -168,6 +169,9 @@ export function parseGroupChatResponse(
     nameToId: Map<string, string>,
 ): { characterId: string; characterName: string; responseText: string }[] {
     const names = [...nameToId.keys()];
+    // 名字表里大名排在群昵称前面：写了昵称的也记成大名
+    const realNames = new Map<string, string>();
+    for (const [name, id] of nameToId) if (!realNames.has(id)) realNames.set(id, name);
     // 通用切分：任何 [名字]: 行都开启新段落——包括被踢成员、冒用的用户名或
     // 幻觉名字。未知名字的段落随后被 nameToId 校验整段丢弃，防止其内容以
     // 字面文本粘进上一个合法角色的气泡（或经兜底逻辑错挂到第一个成员头上）。
@@ -202,7 +206,7 @@ export function parseGroupChatResponse(
         if (!content) continue;
         const charId = nameToId.get(seg.name);
         if (!charId) continue;
-        rawResults.push({ characterId: charId, characterName: seg.name, responseText: content });
+        rawResults.push({ characterId: charId, characterName: realNames.get(charId) || seg.name, responseText: content });
     }
 
     // Preserve original segment order, but repair a common format slip:
@@ -250,7 +254,7 @@ function resolveGroupToolActor(
     if (!characterId) {
         return { actorName, error: `群聊成员「${actorName}」不存在，请从当前群成员中选择。` };
     }
-    return { actorName, characterId };
+    return { actorName: [...nameToId].find(([, id]) => id === characterId)?.[0] || actorName, characterId };
 }
 
 function attachGroupToolActor<T extends Awaited<ReturnType<typeof executeToolCalls>>[number]>(
@@ -317,7 +321,7 @@ async function buildGroupChatPromptMessages(
     session: ChatSession,
     history: ChatMessage[],
     options?: GroupChatPromptBuildOptions,
-): Promise<{ llmMessages: LLMMessage[]; config: ApiConfig; preset: PresetConfig | null; regexes: RegexConfig[]; nameToId: Map<string, string>; memberNames: string[]; enabledTools: import("./tool-storage").EnabledTool[]; userName: string; appTags: string[] }> {
+): Promise<{ llmMessages: LLMMessage[]; config: ApiConfig; preset: PresetConfig | null; regexes: RegexConfig[]; nameToId: Map<string, string>; memberNames: string[]; enabledTools: import("./tool-storage").EnabledTool[]; userName: string; appTags: string[]; restoreNames: (text: string) => string }> {
     const chars = loadCharacters();
     const charMap = new Map(chars.map(c => [c.id, c]));
     const participantIds = session.participantIds || [];
@@ -326,7 +330,7 @@ async function buildGroupChatPromptMessages(
     const activeSlot = resolveBinding(bindings, undefined, "group_chat");
 
     const apiConfigs = loadApiConfigs();
-    const boundConfigId = options?.apiConfigId || activeSlot.apiConfigId;
+    const boundConfigId = options?.apiConfigId || getGroupOwnApiId(session) || activeSlot.apiConfigId;
     if (!boundConfigId) throw new ChatEngineError("No API Configuration bound for group chat.");
     const config = apiConfigs.find(c => c.id === boundConfigId);
     if (!config) throw new ChatEngineError("API Configuration not found for group chat.");
@@ -402,9 +406,15 @@ async function buildGroupChatPromptMessages(
     const members = memberResults.filter(Boolean) as GroupMemberData[];
     if (members.length === 0) throw new ChatEngineError("No valid group members found.");
 
-    const nameToId = new Map<string, string>();
-    const memberNames: string[] = [];
-    for (const m of members) { nameToId.set(m.character.name, m.character.id); memberNames.push(m.character.name); }
+    const memberNames = members.map(m => m.character.name);
+    const nameToId = groupSpeakerNameMap(session, members.map(m => m.character));
+    // 群昵称：角色的 + 我的（双 user 群每个身份各一个）
+    const nicknamePairs = [
+        ...members.map(m => ({ name: m.character.name, nickname: getGroupCharNickname(session, m.character.id) })),
+        ...(session.isSpectator ? [] : groupUserIdentities.length > 0
+            ? groupUserIdentities.map(identity => ({ name: identity.name, nickname: getGroupUserNickname(session, identity.id), isUser: true }))
+            : [{ name: userName, nickname: session.userNickname?.trim() || "", isUser: true }]),
+    ];
     const groupTimeContext = buildGroupTimeContext(
         members.map(m => ({ name: m.character.name, timeZone: m.character.timeZone })),
         now,
@@ -517,6 +527,7 @@ async function buildGroupChatPromptMessages(
         tools: toolsPrompt,
         groupTools: groupToolsPrompt,
         groupRoster,
+        groupNicknames: activeAppTags.includes("group_chat") && !isOfflineMode ? buildGroupNicknamePrompt(nicknamePairs) : "",
         customAppRichMediaDirectives,
         chatBilingualInstruction,
         statusRegionSection: resolveStatusRegionSection(statusRegionCfg, "group"),
@@ -540,7 +551,8 @@ async function buildGroupChatPromptMessages(
     }
     appendEmptyGenerateGuardMessage(llmMessages, config, history);
 
-    return { llmMessages, config, preset, regexes, nameToId, memberNames, enabledTools, userName, appTags: activeAppTags };
+    const restoreNames = (text: string) => restoreNamesInGroupActions(text, nicknamePairs);
+    return { llmMessages, config, preset, regexes, nameToId, memberNames, enabledTools, userName, appTags: activeAppTags, restoreNames };
 }
 
 function nativeGroupToolCallToTextCall(call: LlmToolCall, bundle: NativeChatToolBundle): ToolCall {
@@ -598,10 +610,11 @@ async function runNativeGroupToolLoop(params: {
     enabledTools: ReturnType<typeof getEnabledTools>;
     userName: string;
     appTags: string[];
+    restoreNames: (text: string) => string;
     signal?: AbortSignal;
     callbacks?: ChatCompletionCallbacks;
 }): Promise<string> {
-    const { session, llmMessages, config, preset, regexes, nameToId, memberNames, enabledTools, appTags, signal, callbacks } = params;
+    const { session, llmMessages, config, preset, regexes, nameToId, memberNames, enabledTools, appTags, restoreNames, signal, callbacks } = params;
     const MAX_TOOL_ROUNDS = 5;
     let askedAfterProposal = false;
     const onlineThinkingEnabled = preset?.online_thinking_enabled === true;
@@ -664,7 +677,7 @@ async function runNativeGroupToolLoop(params: {
             displayContent = stripOnlineThinkingTag(displayContent, onlineThinkingTag);
         }
         // 剔除预设配置的文本片段（<思考结束> 等残留标签）
-        displayContent = stripPresetTexts(displayContent, preset);
+        displayContent = restoreNames(stripPresetTexts(displayContent, preset));
         const assistantForToolContext = stripStateAndInnerForPrompt(displayContent);
         if (result.toolCalls.length === 0) {
             throwIfAborted(signal);
@@ -839,7 +852,7 @@ export async function generateGroupChatCompletion(
     callbacks?: ChatCompletionCallbacks,
     options?: GroupChatPromptBuildOptions & { signal?: AbortSignal; skipMemorySummarization?: boolean },
 ): Promise<{ characterId: string; characterName: string; responseText: string }[]> {
-    const { llmMessages, config, preset, regexes, nameToId, memberNames, enabledTools, userName, appTags } = await buildGroupChatPromptMessages(session, history, {
+    const { llmMessages, config, preset, regexes, nameToId, memberNames, enabledTools, userName, appTags, restoreNames } = await buildGroupChatPromptMessages(session, history, {
         appTags: options?.appTags,
         disableTools: options?.disableTools,
         promptProfile: options?.promptProfile,
@@ -868,6 +881,7 @@ export async function generateGroupChatCompletion(
             enabledTools,
             userName,
             appTags,
+            restoreNames,
             signal: options?.signal,
             callbacks,
         });
@@ -924,7 +938,7 @@ export async function generateGroupChatCompletion(
             filteredOutput = stripOnlineThinkingTag(filteredOutput, onlineThinkingTag);
         }
         // 剔除预设配置的文本片段（<思考结束> 等残留标签），不进入消息/提示词
-        filteredOutput = stripPresetTexts(filteredOutput, preset);
+        filteredOutput = restoreNames(stripPresetTexts(filteredOutput, preset));
 
         const toolFetches = parseToolFetches(filteredOutput);
         const { toolCalls } = parseToolCalls(filteredOutput);
@@ -1105,7 +1119,7 @@ export async function generateGroupChatCompletion(
                         finalRawOutput = stripOnlineThinkingTag(finalRawOutput, onlineThinkingTag);
                     }
                     // 剔除预设配置的文本片段（<思考结束> 等残留标签）
-                    finalRawOutput = stripPresetTexts(finalRawOutput, preset);
+                    finalRawOutput = restoreNames(stripPresetTexts(finalRawOutput, preset));
                 } catch {
                     throwIfAborted(options?.signal);
                     /* use last output */

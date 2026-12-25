@@ -27,6 +27,7 @@ export function removeCharacterFromGroupSession(session: ChatSession, characterI
     const groupMutes = omitRecordKey(session.groupMutes, characterId);
     const groupVideoBackgrounds = omitRecordKey(session.groupVideoBackgrounds, characterId);
     const avatarOverrides = omitRecordKey(session.avatarOverrides, characterId);
+    const groupNicknames = omitRecordKey(session.groupNicknames, characterId);
     const groupOwnerId = session.groupOwnerId === characterId
         ? (session.isSpectator ? participantIds[0] : "self")
         : session.groupOwnerId;
@@ -36,6 +37,7 @@ export function removeCharacterFromGroupSession(session: ChatSession, characterI
         || groupMutes !== session.groupMutes
         || groupVideoBackgrounds !== session.groupVideoBackgrounds
         || avatarOverrides !== session.avatarOverrides
+        || groupNicknames !== session.groupNicknames
         || groupOwnerId !== session.groupOwnerId;
 
     if (!changed) return session;
@@ -46,6 +48,7 @@ export function removeCharacterFromGroupSession(session: ChatSession, characterI
         groupMutes,
         groupVideoBackgrounds,
         avatarOverrides,
+        groupNicknames,
         groupOwnerId,
     };
 }

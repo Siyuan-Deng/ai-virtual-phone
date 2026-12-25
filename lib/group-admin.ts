@@ -152,6 +152,9 @@ export function resolveGroupMemberKeyByName(
         .map(id => chars.find(c => c.id === id))
         .find(c => c && c.name === trimmed);
     if (inGroup) return inGroup.id;
+    // 写的是群昵称
+    const byNickname = (session.participantIds || []).filter(id => session.groupNicknames?.[id]?.trim() === trimmed);
+    if (byNickname.length === 1) return byNickname[0];
     if (options?.includeOutsiders) {
         const outsider = chars.find(c => c.name === trimmed);
         if (outsider) return outsider.id;

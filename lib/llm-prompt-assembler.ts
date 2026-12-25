@@ -1787,6 +1787,8 @@ export interface GroupAssemblerInput {
     cocreateReadActions?: string;
     groupTools?: string;
     groupRoster?: string;
+    /** 群昵称那一段（buildGroupNicknamePrompt）；没人设昵称是空的 */
+    groupNicknames?: string;
     customAppRichMediaDirectives?: string;
     chatBilingualInstruction?: string;
     statusRegionSection?: string;
@@ -2131,6 +2133,17 @@ export function assembleGroupPromptPayload(input: GroupAssemblerInput): LLMMessa
                 marker: `member:${char.name}`,
             });
         }
+    }
+
+    // 群昵称：不走预设里的宏，自己写的预设也有
+    if (input.groupNicknames) {
+        blocks.push({
+            text: input.groupNicknames,
+            role: "system",
+            depth: beforeHistoryDepth,
+            order: orderIdx++,
+            marker: "groupNicknames",
+        });
     }
 
     // 2.5 共享书"角色设定后"条目:全部成员块之后,每本书一份
