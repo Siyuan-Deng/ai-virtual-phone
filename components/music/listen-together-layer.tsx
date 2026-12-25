@@ -26,6 +26,7 @@ import {
     markSkipDenied,
     markSkipWanted,
     markTrackListened,
+    removeListenBubbles,
     resolveUserLabel,
     updateListenBubbleText,
     type ListenBubble,
@@ -34,8 +35,11 @@ import {
 
 // ── 节奏常量 ───────────────────────────────────────────
 const MAX_BUBBLES = 50;               // 屏幕上最多留几条，和每首歌的历史一样多
-const LONG_PRESS_MS = 500;            // 长按编辑
+const LONG_PRESS_MS = 500;            // 长按出菜单
 const LONG_PRESS_MOVE = 10;           // 手指挪开这么多就是在滑，不算长按
+const MENU_MARGIN = 8;                // 菜单离屏幕两边
+const MENU_GAP = 12;                  // 菜单离手指
+const MENU_MIN_TOP = 56;              // 再往上就进状态栏了，放到手指下面
 const RETAP_GUARD_MS = 400;           // 刚点完发送，按钮就变成「获取回复」，连点的第二下不算
 const HOLD_COMMENT_MS = 60_000;       // 刚发完还没要回复，这段时间 TA 不自己冒短评
 const STICK_BOTTOM_PX = 60;           // 离底部这么近就算在看最新的，来新消息跟着往下
@@ -56,10 +60,25 @@ type Props = {
 
 type SkipVote = { characterId: string; characterName: string; reason: string };
 
-/** 已经回过的 user 消息：后面还有 TA 的话就算 */
-function answeredUserIds(bubbles: ListenBubble[]): Set<string> {
-    const lastReply = bubbles.map(bubble => bubble.kind !== "user").lastIndexOf(true);
-    return new Set(bubbles.slice(0, lastReply + 1).filter(bubble => bubble.kind === "user").map(bubble => bubble.id));
+/** 还没回过的 user 消息：回复失败、停掉、或把那条回复删了，它们都还算没回。以前存的回复没记回的是哪几条，前面的都算回过 */
+function unansweredOf(bubbles: ListenBubble[]): ListenBubble[] {
+    const answered = new Set(bubbles.flatMap(bubble => bubble.replyTo ?? []));
+    const lastOld = bubbles.map(bubble => bubble.kind !== "user" && !bubble.replyTo).lastIndexOf(true);
+    return bubbles.filter((bubble, index) => bubble.kind === "user" && index > lastOld && !answered.has(bubble.id));
+}
+
+function copyText(text: string): void {
+    const fallback = () => {
+        const area = document.createElement("textarea");
+        area.value = text;
+        area.style.cssText = "position:fixed;left:-9999px;opacity:0";
+        document.body.appendChild(area);
+        area.select();
+        try { document.execCommand("copy"); } catch { /* 复制不了就算了 */ }
+        area.remove();
+    };
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).catch(fallback);
+    else fallback();
 }
 
 function formatFailureDetail(value: unknown): string {
@@ -80,6 +99,7 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
     const [talkTo, setTalkTo] = useState<string | null>(null);
     const [draft, setDraft] = useState("");
     const [replying, setReplying] = useState(false);
+    const [menu, setMenu] = useState<{ bubble: ListenBubble; x: number; y: number } | null>(null);
     const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
 
     // ── refs：调度器一律读 ref，避免闭包拿到旧值 ──
@@ -90,12 +110,11 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
     const replyingRef = useRef(false);
     const replyAbortRef = useRef<AbortController | null>(null);
     const bubblesRef = useRef(bubbles);
-    const answeredRef = useRef<Set<string> | null>(null);
-    answeredRef.current ??= answeredUserIds(bubbles);
     const draftRef = useRef("");
     const lastSentAtRef = useRef(0);
     const errorClosedRef = useRef(false);
     const pressRef = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
+    const menuTapRef = useRef(false);
     bubblesRef.current = bubbles;
     draftRef.current = draft;
     const mountedRef = useRef(true);
@@ -193,9 +212,6 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
         return bubble;
     }, [clearFailure, pushBubble, reportFailure]);
 
-    /** 还没回过的 user 消息；回复失败或停掉的话它们还在这里，再点一次「获取回复」就行 */
-    const unanswered = () => bubblesRef.current.filter(bubble => bubble.kind === "user" && !answeredRef.current?.has(bubble.id));
-
     // 发送只管发，可以连着发几条；要 TA 回，输入框空着时点「获取回复」
     const sendMessage = () => {
         const text = draft.trim();
@@ -214,14 +230,18 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
         pushBubble(userBubble);
     };
 
-    const getReply = async () => {
+    const getReply = () => {
         if (replyingRef.current || roster.length === 0 || Date.now() - lastSentAtRef.current < RETAP_GUARD_MS) return;
-        const target = roster.find(character => character.id === talkTo)
-            ?? roster[Math.floor(Math.random() * roster.length)];
+        void requestReply(roster.find(character => character.id === talkTo)
+            ?? roster[Math.floor(Math.random() * roster.length)]);
+    };
+
+    const requestReply = async (target: Character) => {
         const current = trackRef.current;
-        const asked = unanswered();
+        const asked = unansweredOf(bubblesRef.current);
         const askedIds = new Set(asked.map(bubble => bubble.id));
         const abort = new AbortController();
+        replyAbortRef.current?.abort();
         replyAbortRef.current = abort;
         replyingRef.current = true;
         atBottomRef.current = true;
@@ -246,32 +266,61 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
                 reportFailure(result.error);
                 return;
             }
-            askedIds.forEach(id => answeredRef.current?.add(id));
-            const reply = createBubble(target, result.text, "comment");
+            const reply = createBubble(target, result.text, "comment", [...askedIds]);
             appendListenHistory(current.id, reply);
             markCommentLine(target.id, current.id, result.text);
             clearFailure();
             if (mountedRef.current) pushBubble(reply);
         } finally {
-            replyingRef.current = false;
-            if (mountedRef.current) setReplying(false);
+            // 等的时候又点了「重试以下」：后来那次还在等
+            if (replyAbortRef.current === abort) {
+                replyingRef.current = false;
+                if (mountedRef.current) setReplying(false);
+            }
         }
     };
 
-    // ── 长按一条消息：编辑（TA 说的和我说的都行）──
+    // ── 长按一条消息出菜单，和聊天 App 一样 ──
     const cancelPress = () => {
         if (pressRef.current) clearTimeout(pressRef.current.timer);
         pressRef.current = null;
     };
-    const openEditor = (bubble: ListenBubble) => {
+    const openMenu = (bubble: ListenBubble, x: number, y: number) => {
         cancelPress();
-        setEditing({ id: bubble.id, text: bubble.text });
+        menuTapRef.current = false;
+        setMenu({ bubble, x, y });
+    };
+    /** 放在手指上方，上面放不下就放下面，不出屏幕 */
+    const placeMenu = (element: HTMLDivElement | null) => {
+        const box = element?.offsetParent?.getBoundingClientRect();
+        if (!element || !box || !menu) return;
+        const x = menu.x - box.left;
+        const y = menu.y - box.top;
+        const left = Math.max(MENU_MARGIN, Math.min(x - element.offsetWidth / 2, box.width - element.offsetWidth - MENU_MARGIN));
+        const above = y - element.offsetHeight - MENU_GAP;
+        const below = above < MENU_MIN_TOP;
+        element.style.left = `${left}px`;
+        element.style.top = `${below ? y + MENU_GAP : above}px`;
+        element.style.setProperty("--lt-tip", `${Math.max(14, Math.min(x - left, element.offsetWidth - 14))}px`);
+        element.toggleAttribute("data-below", below);
+    };
+    const removeBubbles = (removed: ListenBubble[]) => {
+        const ids = new Set(removed.map(bubble => bubble.id));
+        removeListenBubbles([...ids]);
+        bubblesRef.current = bubblesRef.current.filter(bubble => !ids.has(bubble.id));
+        setBubbles(prev => prev.filter(bubble => !ids.has(bubble.id)));
+    };
+    const fromHereDown = (bubble: ListenBubble) => bubblesRef.current.slice(bubblesRef.current.findIndex(item => item.id === bubble.id));
+    /** 「重试以下」：这条和下面的删掉，还是 TA 重新说 */
+    const retryFrom = (bubble: ListenBubble, speaker: Character) => {
+        removeBubbles(fromHereDown(bubble));
+        void requestReply(speaker);
     };
     const startPress = (event: React.PointerEvent, bubble: ListenBubble) => {
         cancelPress();
         if (event.pointerType === "mouse" && event.button !== 0) return;
         if ((event.target as Element).closest("button")) return;
-        pressRef.current = { x: event.clientX, y: event.clientY, timer: setTimeout(() => openEditor(bubble), LONG_PRESS_MS) };
+        pressRef.current = { x: event.clientX, y: event.clientY, timer: setTimeout(() => openMenu(bubble, event.clientX, event.clientY), LONG_PRESS_MS) };
     };
     const movePress = (event: React.PointerEvent) => {
         const press = pressRef.current;
@@ -356,7 +405,7 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
         if (!mountedRef.current || speakingRef.current || replyingRef.current) return;
         // 正在打字，或刚发完还没点「获取回复」：等我说完
         if (draftRef.current.trim()) return;
-        if (Date.now() - lastSentAtRef.current < HOLD_COMMENT_MS && unanswered().length > 0) return;
+        if (Date.now() - lastSentAtRef.current < HOLD_COMMENT_MS && unansweredOf(bubblesRef.current).length > 0) return;
         const people = rosterRef.current;
         if (people.length === 0) return;
 
@@ -442,6 +491,7 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
     if (!session.active || roster.length === 0) return null;
 
     const people = roster.length;
+    const menuSpeaker = menu && menu.bubble.kind !== "user" ? characters.find(character => character.id === menu.bubble.characterId) : undefined;
 
     return (
         <div className="lt-layer">
@@ -506,7 +556,7 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
                                 onPointerUp={cancelPress}
                                 onPointerCancel={cancelPress}
                                 onPointerLeave={cancelPress}
-                                onContextMenu={event => { event.preventDefault(); openEditor(bubble); }}
+                                onContextMenu={event => { event.preventDefault(); openMenu(bubble, event.clientX, event.clientY); }}
                             >
                                 <div className="lt-bubble-name">{bubble.characterName}</div>
                                 <div className="lt-bubble-text">{bubble.text}</div>
@@ -539,7 +589,7 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
                     </button>
                 ) : (
                     // 图标和聊天 App 的「触发回复」、「停止」一样
-                    <button className="lt-chat-send" onClick={() => void getReply()} disabled={busy} aria-label="获取回复" title="获取回复">
+                    <button className="lt-chat-send" onClick={getReply} disabled={busy} aria-label="获取回复" title="获取回复">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                             <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.582a.5.5 0 0 1 0 .963L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
                             <path d="M20 3v4" /><path d="M22 5h-4" />
@@ -547,6 +597,26 @@ export default function ListenTogetherLayer({ track, currentTime, isPlaying, onN
                     </button>
                 )}
             </div>
+
+            {/* 长按菜单：样子和聊天 App 是同一套。松手那一下不算点外面，重新按下去才关 */}
+            {menu && (
+                <div className="lt-ctx-mask" onPointerDown={() => { menuTapRef.current = true; }} onClick={() => { if (menuTapRef.current) setMenu(null); }}>
+                    <div className="ctx-menu" role="menu" ref={placeMenu}>
+                        <div>
+                            <button className="ctx-menu-btn" onClick={() => copyText(menu.bubble.text)}>复制</button>
+                            <button className="ctx-menu-btn" onClick={() => setEditing({ id: menu.bubble.id, text: menu.bubble.text })}>编辑</button>
+                            {menuSpeaker && !busy && (
+                                <button className="ctx-menu-btn ctx-menu-btn-danger" onClick={() => retryFrom(menu.bubble, menuSpeaker)}>重试以下</button>
+                            )}
+                        </div>
+                        <div>
+                            <button className="ctx-menu-btn ctx-menu-btn-danger" onClick={() => removeBubbles([menu.bubble])}>删除</button>
+                            <button className="ctx-menu-btn ctx-menu-btn-danger" onClick={() => removeBubbles(fromHereDown(menu.bubble))}>删除以下</button>
+                        </div>
+                        <div className="ctx-menu-triangle" />
+                    </div>
+                </div>
+            )}
 
             {/* 编辑一条消息：点外面不关，免得改到一半没了 */}
             {editing && (

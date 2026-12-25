@@ -59,6 +59,8 @@ export type ListenBubble = {
     at: number;
     /** comment=普通点评，skip=提议切歌，user=用户自己说的话 */
     kind: "comment" | "skip" | "user";
+    /** TA 这句回的是哪几条 user 消息，自己冒的是空；以前存的没有这一项 */
+    replyTo?: string[];
 };
 
 type ListenHistoryStore = Record<string, { bubbles: ListenBubble[]; updatedAt: number }>;
@@ -451,6 +453,22 @@ export function updateListenBubbleText(bubbleId: string, text: string): void {
     }
 }
 
+/** 删掉几条：历史和「前几轮说过」里一起去掉，之后 TA 就不记得了 */
+export function removeListenBubbles(bubbleIds: string[]): void {
+    const ids = new Set(bubbleIds);
+    const store = loadHistoryStore();
+    for (const [trackId, entry] of Object.entries(store)) {
+        const removed = entry.bubbles.filter(bubble => ids.has(bubble.id));
+        if (removed.length === 0) continue;
+        store[trackId] = { ...entry, bubbles: entry.bubbles.filter(bubble => !ids.has(bubble.id)) };
+        for (const bubble of removed) {
+            if (bubble.kind === "user" || !getMood(bubble.characterId, trackId)?.lastLines.includes(bubble.text)) continue;
+            upsertMood(bubble.characterId, trackId, mood => ({ ...mood, lastLines: mood.lastLines.filter(line => line !== bubble.text) }));
+        }
+    }
+    saveHistoryStore(store);
+}
+
 /** 最近几条弹幕文本，给接话和防复读用 */
 export function getRecentBubbleTexts(trackId: string, limit = RECENT_BUBBLE_LIMIT): string[] {
     return getListenHistory(trackId).slice(-limit).map(bubble => bubble.text);
@@ -829,6 +847,7 @@ export function createBubble(
     character: { id: string; name?: string },
     text: string,
     kind: ListenBubble["kind"] = "comment",
+    replyTo: string[] = [],
 ): ListenBubble {
     return {
         id: `lt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -837,5 +856,6 @@ export function createBubble(
         text,
         at: Date.now(),
         kind,
+        replyTo,
     };
 }
