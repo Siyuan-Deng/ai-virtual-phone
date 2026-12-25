@@ -1,11 +1,12 @@
 "use client";
 
 import { forwardRef, Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChatSession, ChatMessage, CHAT_APP_SETTINGS_UPDATED_EVENT, CHAT_INITIAL_VISIBLE_MESSAGE_COUNT, CHAT_LOAD_MORE_MESSAGE_COUNT, CHAT_REQUEST_REPLY_EVENT, loadChatAppSettings, loadChatMessages, loadChatContacts, loadChatSessions, saveChatSessions, pushChatMessage, updateChatMessage, deleteChatMessage, deleteChatMessagesFrom, deleteChatMessagesByIds, retractChatMessage, editChatMessage, updateMessageMediaData, replaceResponseBatchWithParts, editableRawForResponseBatch, replaceGroupResponseRound, applyCharacterAvatarChange, CHAT_AVATAR_OVERRIDES_CHANGED_EVENT, isReadingDiscussMessage, isSystemInstructionMessage, isScreenChatNotice, formatScreenChatNotice, createResponseBatchId, createResponseRoundId, getLatestStateValues, getLatestCharacterStateValues, compareChatMessages, isSessionStreamingEnabled, canCarryFoldedPanel, CALL_SYSTEM_TEXT_RE } from "@/lib/chat-storage";
+import { ChatSession, ChatMessage, CHAT_APP_SETTINGS_UPDATED_EVENT, CHAT_INITIAL_VISIBLE_MESSAGE_COUNT, CHAT_LOAD_MORE_MESSAGE_COUNT, CHAT_REQUEST_REPLY_EVENT, loadChatAppSettings, loadChatMessages, loadChatContacts, loadChatSessions, saveChatSessions, pushChatMessage, updateChatMessage, deleteChatMessage, deleteChatMessagesFrom, deleteChatMessagesByIds, retractChatMessage, editChatMessage, updateMessageMediaData, replaceResponseBatchWithParts, editableRawForResponseBatch, replaceGroupResponseRound, applyCharacterAvatarChange, applyCharacterRetract, claimCharacterRetracts, type ClaimedRetract, CHAT_AVATAR_OVERRIDES_CHANGED_EVENT, CHAT_MESSAGE_RETRACT_CHANGED_EVENT, isReadingDiscussMessage, isSystemInstructionMessage, isScreenChatNotice, formatScreenChatNotice, createResponseBatchId, createResponseRoundId, getLatestStateValues, getLatestCharacterStateValues, compareChatMessages, isSessionStreamingEnabled, canCarryFoldedPanel, CALL_SYSTEM_TEXT_RE } from "@/lib/chat-storage";
 import { cleanStreamText, splitStreamPreviewSegments, stripLiteralTexts, stripXmlTagBlocks } from "@/lib/stream-preview";
 import type { StateValue } from "@/lib/chat-storage";
 import { parseStateValues, mergeStateValues } from "@/lib/state-value-parser";
 import { parseAIResponse, type ParsedMessagePart } from "@/lib/rich-message-parser";
+import type { PendingRetract } from "@/lib/chat-retract";
 import { isKnownStickerLabel } from "@/lib/sticker-data";
 import { translateReasoningText } from "@/lib/reasoning-translate";
 import { MessageBubble, MediaDetailModal, prewarmStickerCache, BilingualTextBlock, isStandaloneHtmlPreviewContent, normalizeTextBubbleContent } from "./message-bubble";
@@ -315,6 +316,8 @@ const CHAT_CAPTURE_TOAST = "正在生成图片...";
 const CHAT_COLLECT_TOAST = "正在收进片刻纪事...";
 const CHAT_OFFLINE_MODE_PREFIX = "chat-offline-mode:";
 const GENERATING_LOCK_TTL_MS = 5 * 60 * 1000;
+/** 角色撤回自己的消息：原文先看得到这么久，再变成灰字 */
+const RETRACT_REVEAL_MS = 1600;
 const OFFLINE_INITIAL_LOAD = 10;
 const OFFLINE_LOAD_MORE_COUNT = 10;
 
@@ -1370,6 +1373,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
     // rect：被双击的气泡在聊天窗里的位置，给美化主题摆快捷栏用（--rx-left / --rx-top / --rx-right / --rx-bottom）
     const [reactionPicker, setReactionPicker] = useState<{ messageId: string; top: number; left: number; rect: { left: number; top: number; right: number; bottom: number } } | null>(null);
     const [reactionSheetFor, setReactionSheetFor] = useState<string | null>(null);
+    // 撤回了还能看的：点开了哪几条
+    const [openedRetractIds, setOpenedRetractIds] = useState<ReadonlySet<string>>(() => new Set());
     /** AI 回复里的 [回应:表情:原文] → 一条「XX回应了你的消息：💗」。表情不在 TA 的回应表情里、或者找不到 {{user}} 的消息就丢掉 */
     const buildReactionPart = (part: ParsedMessagePart, reactorName: string): ParsedMessagePart | null => {
         const emoji = matchAllowedReaction(part.mediaData?.reactionEmoji || "", getCharReactions(session));
@@ -1861,6 +1866,29 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         setChatActive(true, flushCallback);
         return () => { setChatActive(false); };
     }, [session.id]);
+
+    // 撤回、删掉那次回复又还原：存储那边改了哪几条，这里跟着改
+    useEffect(() => {
+        const onRetractChanged = (e: Event) => {
+            const changed = (e as CustomEvent<{ messages?: ChatMessage[] }>).detail?.messages;
+            if (!changed?.length) return;
+            const byId = new Map(changed.map(m => [m.id, m]));
+            setMessages(prev => (prev.some(m => byId.has(m.id))
+                ? prev.map(m => {
+                    const next = byId.get(m.id);
+                    return next ? {
+                        ...m,
+                        isRetracted: next.isRetracted,
+                        retractOpen: next.retractOpen,
+                        retractBatchId: next.retractBatchId,
+                        retractQuote: next.retractQuote,
+                    } : m;
+                })
+                : prev));
+        };
+        window.addEventListener(CHAT_MESSAGE_RETRACT_CHANGED_EVENT, onRetractChanged);
+        return () => window.removeEventListener(CHAT_MESSAGE_RETRACT_CHANGED_EVENT, onRetractChanged);
+    }, []);
 
     // --- Follow-up: listen for background service events ---
     useEffect(() => {
@@ -2854,6 +2882,13 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         revealOptions?: { instantReveal?: boolean },
     ) => {
         throwIfGenerationStopped(guard);
+        // 正式消息要出来了：先收掉流式预览，不然同一轮会显示两遍（撤回的原文也还挂在预览里）
+        if (streamParseFrameRef.current) {
+            cancelAnimationFrame(streamParseFrameRef.current);
+            streamParseFrameRef.current = 0;
+        }
+        streamAccumRef.current = "";
+        setStreamPreview(null);
         const responseRoundId = createResponseRoundId();
         const editableResponseText = buildEditableGroupRoundText(results);
         // 群聊一轮回复只有一份思维链，挂到本轮第一条落库消息上
@@ -2872,6 +2907,14 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             currentStateByCharacter.set(characterId, latest);
             return latest;
         };
+        // 角色写的 [撤回]：气泡先出来，过一会儿再变成「XX撤回了一条消息」。
+        // 流式时整轮已经一起放出来了，先认准是哪条，攒到最后一起变灰，免得后面的话先没了又冒出来
+        const claimedRetracts: ClaimedRetract[] = [];
+        const runGroupRetracts = async (quotes: readonly string[] | undefined, characterId: string) => {
+            const found = claimCharacterRetracts(session.id, quotes, { sourceId: responseRoundId, senderCharacterId: characterId, claimed: claimedRetracts });
+            claimedRetracts.push(...found);
+            if (!revealOptions?.instantReveal) await revealRetracts(found, responseRoundId, guard);
+        };
         let isFirst = true;
         for (const r of results) {
             throwIfGenerationStopped(guard);
@@ -2879,11 +2922,14 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             if (!(session.participantIds || []).includes(r.characterId)) continue;
             if (isGroupMuted(session, r.characterId)) continue;
             const responseBatchId = createResponseBatchId();
-            const { parts: rawParts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(r.responseText, getCurrentStateForCharacter(r.characterId));
+            const { parts: rawParts, leadingRetracts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(r.responseText, getCurrentStateForCharacter(r.characterId));
             const parts = stripInvalidStickerParts(rawParts, r.characterId);
             let attachedState = false;
             let savedAnyPart = false;
-            for (const part of parts) {
+            await runGroupRetracts(leadingRetracts, r.characterId);
+            for (let partIdx = 0; partIdx < parts.length; partIdx += 1) {
+                const part = parts[partIdx];
+                if (partIdx > 0) await runGroupRetracts(parts[partIdx - 1].retractAfter, r.characterId);
                 throwIfGenerationStopped(guard);
                 // Filter action types
                 if (part.mediaType === "voice_call" || part.mediaType === "video_call") {
@@ -3085,6 +3131,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     isGroup: true,
                 });
             }
+            await runGroupRetracts(parts[parts.length - 1]?.retractAfter, r.characterId);
             // 面板没落到任何正常气泡上（纯静默，或整段只有拍一拍/群管理通知）→ 补空消息驮面板
             if (!attachedState && (statusPanel || innerMonologue || stateValues.length > 0)) {
                 throwIfGenerationStopped(guard);
@@ -3110,6 +3157,23 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             if (stateValues.length > 0) {
                 currentStateByCharacter.set(r.characterId, stateValues);
             }
+        }
+        if (revealOptions?.instantReveal) await revealRetracts(claimedRetracts, responseRoundId, guard);
+        // 这一轮只撤回、谁都没说话：留一条看不见的消息记着这一轮，删掉 / 重说时才知道要还原
+        if (claimedRetracts.length > 0 && !loadChatMessages(session.id).some(m => m.responseRoundId === responseRoundId)) {
+            const speaker = results[results.length - 1];
+            const msg = pushChatMessage({
+                sessionId: session.id,
+                role: "assistant",
+                content: "",
+                responseBatchId: createResponseBatchId(),
+                rawResponseText: speaker.responseText,
+                responseRoundId,
+                editableResponseText,
+                senderCharacterId: speaker.characterId,
+                senderName: speaker.characterName,
+            });
+            msgsSetter(prev => [...prev, msg]);
         }
         if (imageReplacementTasks.length > 0) {
             await Promise.allSettled(imageReplacementTasks);
@@ -3307,6 +3371,15 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         }
     };
 
+    /** 角色撤回自己的消息：气泡先看得到，过一会儿才变成灰字，一条一条来 */
+    async function revealRetracts(claimed: readonly ClaimedRetract[], sourceId: string, guard?: GenerationRunGuard): Promise<void> {
+        for (const { id, quote } of claimed) {
+            await abortableDelay(RETRACT_REVEAL_MS, guard?.signal);
+            throwIfGenerationStopped(guard);
+            applyCharacterRetract(id, quote, sourceId);
+        }
+    }
+
     // Helper: Split AI response by \n\n into multiple messages (online chat mode)
     // Uses shared parseAIResponse for rich-media support.
     // Returns { hasVisible, stateValues, hasDecline } — hasVisible is false if the AI chose [静默].
@@ -3327,7 +3400,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             ? getLatestStateValues(session.id)
             : getLatestCharacterStateValues(session.contactId);
 
-        const { parts: rawParts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(aiResponseText, previousState);
+        const { parts: rawParts, leadingRetracts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(aiResponseText, previousState);
         const parts = stripInvalidStickerParts(rawParts);
         throwIfGenerationStopped(options);
 
@@ -3342,7 +3415,18 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             filteredParts.push(part);
             afterPublishEffects.push(afterPublish);
         };
-        for (const p of parts) {
+        // 角色写的 [撤回]：记下要在第几条之前撤（= 前一条放出来之后）
+        const retractsBefore = new Map<number, string[]>();
+        const noteRetracts = (quotes: readonly string[] | undefined) => {
+            if (quotes?.length) retractsBefore.set(filteredParts.length, [...(retractsBefore.get(filteredParts.length) || []), ...quotes]);
+        };
+        const claimRetractsBefore = (index: number, claimed?: readonly ClaimedRetract[]) => (
+            claimCharacterRetracts(session.id, retractsBefore.get(index), { sourceId: responseBatchId, claimed })
+        );
+        noteRetracts(leadingRetracts);
+        for (let partIdx = 0; partIdx < parts.length; partIdx += 1) {
+            const p = parts[partIdx];
+            if (partIdx > 0) noteRetracts(parts[partIdx - 1].retractAfter);
             throwIfGenerationStopped(options);
             if (p.mediaType === "voice_call") { triggerCall = "voice"; continue; }
             if (p.mediaType === "video_call") { triggerCall = "video"; continue; }
@@ -3392,10 +3476,13 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             }
             pushFilteredPart(p);
         }
+        noteRetracts(parts[parts.length - 1]?.retractAfter);
 
         if (filteredParts.length === 0) {
+            const onlyRetracts = claimRetractsBefore(0);
             // Silence: only status panel / inner monologue / reasoning, no visible chat text
-            if (statusPanel || innerMonologue || options?.reasoningText) {
+            // 只撤回、没说话也留一条看不见的消息记着这次回复，删掉 / 重说时才知道要还原
+            if (statusPanel || innerMonologue || options?.reasoningText || onlyRetracts.length > 0) {
                 throwIfGenerationStopped(options);
                 const aiMsg = pushChatMessage({
                     sessionId: session.id,
@@ -3412,6 +3499,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 });
                 setMessages(prev => [...prev, aiMsg]);
             }
+            await revealRetracts(onlyRetracts, responseBatchId, options);
             return { hasVisible: false, stateValues, triggerCall, hasDecline };
         }
 
@@ -3510,15 +3598,24 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
 
         // Display messages one by one with staggered delays; update preview and notice with the same rhythm.
         // 流式预览已经按段展示过一遍时（instantReveal）直接全部放出，避免二次「重播」。
-        if (messageDrafts.length <= 1 || options?.instantReveal) {
-            messageDrafts.forEach(publishVisibleMessage);
+        if (options?.instantReveal) {
+            // 先认准撤回的是哪几条，都放出来以后再按顺序变灰，免得后面的话先没了又冒出来
+            const claimed: ClaimedRetract[] = [];
+            for (let i = 0; i <= messageDrafts.length; i++) {
+                claimed.push(...claimRetractsBefore(i, claimed));
+                if (i < messageDrafts.length) publishVisibleMessage(messageDrafts[i]);
+            }
+            await revealRetracts(claimed, responseBatchId, options);
         } else {
-            publishVisibleMessage(messageDrafts[0]);
-            for (let i = 1; i < messageDrafts.length; i++) {
-                await abortableDelay(800, options?.signal);
-                throwIfGenerationStopped(options);
+            for (let i = 0; i < messageDrafts.length; i++) {
+                await revealRetracts(claimRetractsBefore(i), responseBatchId, options);
+                if (i > 0) {
+                    await abortableDelay(800, options?.signal);
+                    throwIfGenerationStopped(options);
+                }
                 publishVisibleMessage(messageDrafts[i]);
             }
+            await revealRetracts(claimRetractsBefore(messageDrafts.length), responseBatchId, options);
         }
         if (imageReplacementTasks.length > 0) {
             await Promise.allSettled(imageReplacementTasks);
@@ -4161,11 +4258,18 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         const responseRoundId = senderInfo.responseRoundId || createResponseRoundId();
                         const editableResponseText = senderInfo.editableResponseText || `[${senderInfo.characterName}]: ${cleanedEditableText}`;
                         const previousState = getLatestCharacterStateValues(senderInfo.characterId);
-                        const { parts: rawParts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(text, previousState);
+                        const { parts: rawParts, leadingRetracts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(text, previousState);
                         const parts = stripInvalidStickerParts(rawParts, senderInfo.characterId);
+                        const claimedRetracts: ClaimedRetract[] = [];
+                        const claimRetracts = (quotes: readonly string[] | undefined) => {
+                            claimedRetracts.push(...claimCharacterRetracts(session.id, quotes, { sourceId: responseRoundId, senderCharacterId: senderInfo.characterId, claimed: claimedRetracts }));
+                        };
+                        claimRetracts(leadingRetracts);
                         let attachedState = false;
                         let savedAnyPart = false;
-                        for (const rawPart of parts) {
+                        for (let partIdx = 0; partIdx < parts.length; partIdx += 1) {
+                            const rawPart = parts[partIdx];
+                            if (partIdx > 0) claimRetracts(parts[partIdx - 1].retractAfter);
                             throwIfGenerationStopped(generationGuard);
                             // 换头像：换上 {{user}} 最近发的照片，换成提示那条；最近没发照片就丢掉
                             const part = rawPart.mediaType === "avatar_change"
@@ -4199,7 +4303,8 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             savedAnyPart = true;
                             setMessages(prev => [...prev, msg]);
                         }
-                        if (!savedAnyPart && (statusPanel || innerMonologue || roundReasoning)) {
+                        claimRetracts(parts[parts.length - 1]?.retractAfter);
+                        if (!savedAnyPart && (statusPanel || innerMonologue || roundReasoning || claimedRetracts.length > 0)) {
                             throwIfGenerationStopped(generationGuard);
                             const msg = pushChatMessage({
                                 sessionId: session.id,
@@ -4221,6 +4326,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                             });
                             setMessages(prev => [...prev, msg]);
                         }
+                        await revealRetracts(claimedRetracts, responseRoundId, generationGuard);
                     },
                     onToolNotice: (notice) => {
                         if (!isCurrentGeneration()) return;
@@ -4848,7 +4954,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         ...(part.mediaType ? { mediaType: part.mediaType, mediaData: part.mediaData } : {}),
                         responseBatchId,
                         createdAt,
-                        ...(item.recalled ? { isRetracted: true } : {}),
+                        ...(item.recalled ? { isRetracted: true, retractOpen: true } : {}),
                     });
                     fresh.push(saved);
                     episodeMessages.push(saved);
@@ -5210,12 +5316,17 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         const msgIndex = messages.findIndex(m => m.id === msgId);
         if (msgIndex === -1 || messages[msgIndex].role !== "assistant") return;
 
-        const contextMessages = messages.slice(0, msgIndex);
-
         // Delete this message and everything after it
         deleteChatMessagesFrom(msgId);
         setMessages(prev => prev.slice(0, msgIndex));
         setActiveMessageId(null);
+
+        // 删掉的那次回复撤回过更早的消息时，那几条刚还原：发给模型的历史也用还原后的
+        const storedById = new Map(loadChatMessages(session.id).map(m => [m.id, m]));
+        const contextMessages = messages.slice(0, msgIndex).map(m => {
+            const stored = storedById.get(m.id);
+            return stored && !!stored.isRetracted !== !!m.isRetracted ? stored : m;
+        });
 
         // Cancel any pending follow-up for this session
         cancelFollowUp(session.id);
@@ -5227,9 +5338,9 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         });
     };
 
-    const handleRetractMessage = (msgId: string) => {
-        retractChatMessage(msgId);
-        setMessages(prev => prev.map(m => m.id === msgId ? { ...m, isRetracted: true } : m));
+    /** open：之后还能点开看（两边都看得到原文）；false = 彻底撤回。列表跟着存储那边的事件更新 */
+    const handleRetractMessage = (msgId: string, open: boolean) => {
+        retractChatMessage(msgId, { open });
         setActiveMessageId(null);
     };
 
@@ -5277,7 +5388,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
         senderNameOverride?: string,
         options?: { omitHandledFinancialActions?: boolean },
     ) => {
-        return parts.flatMap(part => {
+        const normalizeOne = (part: ParsedMessagePart): ParsedMessagePart[] => {
             if (part.mediaType === "music") {
                 const title = part.mediaData?.musicTitle || part.mediaData?.label || "未知歌曲";
                 const artist = part.mediaData?.musicArtist ? `-${part.mediaData.musicArtist}` : "";
@@ -5341,7 +5452,13 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 }];
             }
             return [part];
-        }).filter(part => part.mediaType || part.content.trim());
+        };
+        return parts.flatMap(part => {
+            const next = normalizeOne(part).filter(item => item.mediaType || item.content.trim());
+            // 这条后面写了 [撤回:…]：换成别的写法以后也要带着
+            if (part.retractAfter && next.length > 0) next[next.length - 1] = { ...next[next.length - 1], retractAfter: part.retractAfter };
+            return next;
+        });
     };
 
     const handleEditResponseStart = (msg: ChatMessage) => {
@@ -5418,6 +5535,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 senderCharacterId?: string;
                 senderName?: string;
             }> = [];
+            const replacementRetracts: PendingRetract[] = [];
 
             const currentStateByCharacter = new Map<string, StateValue[]>();
             const getCurrentStateForCharacter = (characterId: string): StateValue[] => {
@@ -5429,7 +5547,11 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             };
             for (const segment of segments) {
                 const responseBatchId = createResponseBatchId();
-                const { parts: rawParts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(segment.responseText, getCurrentStateForCharacter(segment.characterId));
+                const { parts: rawParts, leadingRetracts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(segment.responseText, getCurrentStateForCharacter(segment.characterId));
+                const noteRetracts = (quotes: readonly string[] | undefined) => {
+                    for (const quote of quotes || []) replacementRetracts.push({ after: replacementMessages.length, quote, senderCharacterId: segment.characterId });
+                };
+                noteRetracts(leadingRetracts);
                 const parts = stripInvalidStickerParts(rawParts, segment.characterId);
                 const normalizedParts = normalizeEditedAssistantParts(parts, segment.characterName, {
                     omitHandledFinancialActions: true,
@@ -5453,6 +5575,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                         senderCharacterId: segment.characterId,
                         senderName: segment.characterName,
                     });
+                    noteRetracts(part.retractAfter);
                     if (attachHere) attachedState = true;
                 }
                 if (!attachedState && (statusPanel || innerMonologue || stateValues.length > 0)) {
@@ -5495,6 +5618,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                 editingResponseRoundId,
                 editedResponseContent,
                 replacementMessages,
+                replacementRetracts,
             );
             syncMessagesFromStorage();
             setEditingResponseBatchId(null);
@@ -5527,10 +5651,14 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             ? getLatestStateValues(session.id)
             : getLatestCharacterStateValues(session.contactId, stateCutoff ? { before: stateCutoff } : undefined);
 
-        const { parts: rawParts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(editedResponseContent, previousState);
+        const { parts: rawParts, leadingRetracts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(editedResponseContent, previousState);
         const parts = stripInvalidStickerParts(rawParts);
         const normalizedParts = normalizeEditedAssistantParts(parts);
-        if (normalizedParts.length === 0 && (statusPanel || innerMonologue)) {
+        const retracts: PendingRetract[] = [
+            ...leadingRetracts.map(quote => ({ after: 0, quote })),
+            ...normalizedParts.flatMap((part, index) => (part.retractAfter || []).map(quote => ({ after: index + 1, quote }))),
+        ];
+        if (normalizedParts.length === 0 && (statusPanel || innerMonologue || retracts.length > 0)) {
             normalizedParts.push({ content: "" });
         }
         if (normalizedParts.length === 0) {
@@ -5561,6 +5689,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             {
                 statusPanel,
                 statusRegionMode: originalStatusRegionMode,
+                retracts,
                 innerMonologue,
                 stateValues: stateValues.length > 0 ? stateValues : undefined,
                 freshStateValues,
@@ -5769,8 +5898,12 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     ) : (
                         <button onClick={() => { toggleVoiceText(m.id); setActiveMessageId(null); }} className="ctx-menu-btn">转文字</button>
                     ))}
-                    {m.role === "user" && (
-                        <button onClick={() => handleRetractMessage(storedMessageId)} className="ctx-menu-btn">撤回消息</button>
+                    {/* 两种撤回：撤回了还能点开看 / 谁都看不到了。data-action 给美化主题认按钮用 */}
+                    {m.role === "user" && !m.isRetracted && (
+                        <button onClick={() => handleRetractMessage(storedMessageId, true)} className="ctx-menu-btn" data-action="retract">撤回</button>
+                    )}
+                    {m.role === "user" && (!m.isRetracted || m.retractOpen) && (
+                        <button onClick={() => handleRetractMessage(storedMessageId, false)} className="ctx-menu-btn ctx-menu-btn-danger" data-action="retract-full">彻底撤回</button>
                     )}
                     {(m.role === "assistant" || fanwaiMode) && (
                         <button onClick={() => (fanwaiMode ? handleFanwaiRetry(storedMessageId) : handleRetry(storedMessageId))} className="ctx-menu-btn ctx-menu-btn-danger">重试以下</button>
@@ -5840,6 +5973,48 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             </div>
         );
         return wrapperRef.current ? createPortal(menu, wrapperRef.current) : menu;
+    };
+
+    /** 「XX撤回了一条消息」。还能看的点一下展开原来那条（接在灰字下面），再点收起 */
+    const renderRetractNotice = (msg: ChatMessage, opened: boolean) => {
+        const canOpen = !!msg.retractOpen;
+        const who = msg.role === "user"
+            ? "你"
+            : (session.isGroup ? msg.senderName : sysNoticeAlias) || character?.name || "对方";
+        const toggle = () => {
+            // 长按松手那一下不算点（菜单已经打开了）
+            if (!canOpen || isMultiSelectMode || activeMessageIdRef.current) return;
+            setOpenedRetractIds(prev => {
+                const next = new Set(prev);
+                if (next.has(msg.id)) next.delete(msg.id);
+                else next.add(msg.id);
+                return next;
+            });
+        };
+        return (
+            <div
+                onPointerDown={(e) => { e.stopPropagation(); handleMessagePointerDown(e, msg.id); }}
+                onPointerUp={(e) => handleMessagePointerUp(e)}
+                onPointerCancel={handleMessagePointerCancel}
+                onPointerLeave={handleMessagePointerCancel}
+                onPointerMove={(e) => {
+                    if (startPosRef.current) {
+                        const dx = Math.abs(e.clientX - startPosRef.current.x);
+                        const dy = Math.abs(e.clientY - startPosRef.current.y);
+                        if (dx > 10 || dy > 10) handleMessagePointerCancel();
+                    }
+                }}
+                onContextMenu={(e) => { e.preventDefault(); openMessageContextMenu(msg.id, { x: e.clientX, y: e.clientY }); }}
+                className="chat-sys-msg mx-auto relative cursor-pointer"
+                {...(canOpen ? { onClick: toggle, role: "button", "aria-expanded": opened, "data-retract-open": "" } : {})}
+                {...(!opened && activeMessageId === msg.id ? { "data-active": "" } : {})}
+            >
+                {who}撤回了一条消息
+                {canOpen && <ChevronRight size={11} strokeWidth={2} className="chat-retract-chevron" aria-hidden="true" />}
+                {/* 展开着的时候长按出的是原来那条气泡的菜单 */}
+                {!opened && activeMessageId === msg.id && renderDeleteOnlyContextMenu(() => handleDeleteMessage(getStoredActionMessageId(msg)), () => startMultiSelectFromMessage(msg))}
+            </div>
+        );
     };
 
     const renderSystemContextMenu = (msg: ChatMessage) => {
@@ -6882,7 +7057,10 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     const msgUserName = msgUserIdentity ? groupUserDisplayName(msgUserIdentity) : "";
                     const isConsecutive = prevVisibleMsg && !showTime && uiRole(prevVisibleMsg) === uiRole(msg) && uiRole(msg) !== "system"
                         && (!session.isGroup || prevVisibleMsg.senderCharacterId === msg.senderCharacterId)
-                        && (!isMultiUser || msg.role !== "user" || userIdentityIdOf(prevVisibleMsg) === userIdentityIdOf(msg));
+                        && (!isMultiUser || msg.role !== "user" || userIdentityIdOf(prevVisibleMsg) === userIdentityIdOf(msg))
+                        // 上一条撤回了：那里只剩一行灰字，这条要自己带头像和名字
+                        && !prevVisibleMsg.isRetracted && !msg.isRetracted;
+                    const retractOpened = !!msg.isRetracted && !!msg.retractOpen && openedRetractIds.has(msg.id);
                     // Hide bubbles with no visible content (empty text, stripped music tags, etc.)
                     const visibleContent = getChatFlowVisibleContent(renderMsg, bubbleDisplayContent);
                     const isVisualMedia = isChatVisualMedia(renderMsg);
@@ -6961,10 +7139,15 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                     <div className="w-[40px] shrink-0" />
                                 </div>
                             )}
+                            {/* 撤回的那条点开了：灰字留在原处，原来的气泡接在下面 */}
+                            {retractOpened && (
+                                <div className="chat-msg-wrapper" data-role={uiRole(msg)}>{renderRetractNotice(msg, true)}</div>
+                            )}
                             <div
                                 id={`message-${msg.id}`}
                                 className="chat-msg-wrapper"
                                 data-role={uiRole(msg)}
+                                {...(retractOpened ? { "data-retract-opened": "" } : {})}
                                 {...(msgUserIdentity ? { "data-identity": msgUserIdentity.id } : {})}
                                 {...(isOtherSelf ? { "data-user-side": "left" } : {})}
                                 {...(isEmptyBubble && renderMsg.reasoningText ? { "data-reasoning-empty": "" } : {})}
@@ -7051,27 +7234,7 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                                         )}
                                         {activeMessageId === msg.id && renderSystemContextMenu(msg)}
                                     </div>
-                                ) : msg.isRetracted ? (
-                                    <div
-                                        onPointerDown={(e) => { e.stopPropagation(); handleMessagePointerDown(e, msg.id); }}
-                                        onPointerUp={(e) => handleMessagePointerUp(e)}
-                                        onPointerCancel={handleMessagePointerCancel}
-                                        onPointerLeave={handleMessagePointerCancel}
-                                        onPointerMove={(e) => {
-                                            if (startPosRef.current) {
-                                                const dx = Math.abs(e.clientX - startPosRef.current.x);
-                                                const dy = Math.abs(e.clientY - startPosRef.current.y);
-                                                if (dx > 10 || dy > 10) handleMessagePointerCancel();
-                                            }
-                                        }}
-                                        onContextMenu={(e) => { e.preventDefault(); openMessageContextMenu(msg.id, { x: e.clientX, y: e.clientY }); }}
-                                        className="chat-sys-msg mx-auto relative cursor-pointer"
-                                        {...(activeMessageId === msg.id ? { "data-active": "" } : {})}
-                                    >
-                                        {msg.role === "user" ? "你" : (sysNoticeAlias || character?.name || "对方")}撤回了一条消息
-                                        {activeMessageId === msg.id && renderDeleteOnlyContextMenu(() => handleDeleteMessage(getStoredActionMessageId(msg)), () => startMultiSelectFromMessage(msg))}
-                                    </div>
-                                ) : (
+                                ) : msg.isRetracted && !retractOpened ? renderRetractNotice(msg, false) : (
                                     <>
                                         {msg.role !== "user" && !isEmptyBubble && (
                                             isSilentThought ? (

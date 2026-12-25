@@ -15,6 +15,7 @@ import { parseStateValues, mergeStateValues } from "./state-value-parser";
 import { stripActionShells } from "./action-parser";
 import { stripTextToolDirectives } from "./text-tool-protocol";
 import { isEmojiLike } from "./chat-reactions";
+import { isolateRetractTags, matchRetractTag } from "./chat-retract";
 import {
     formatCustomAppDirectiveSummary,
     getCustomAppDirectiveSyntaxHead,
@@ -29,10 +30,14 @@ export interface ParsedMessagePart {
     content: string;
     mediaType?: ChatMessage["mediaType"];
     mediaData?: ChatMessage["mediaData"];
+    /** 这一条发出来以后，角色接着写了 [撤回:原文]：要撤回的那几句原文 */
+    retractAfter?: string[];
 }
 
 export interface ParsedAIResponse {
     parts: ParsedMessagePart[];
+    /** 还没说话就先写了 [撤回:原文]（撤回的是以前发的）。不认这个的地方直接忽略，标签不会漏进气泡 */
+    leadingRetracts: string[];
     /** 与历史合并后的完整状态快照（用于状态链传递与下一轮提示词） */
     stateValues: StateValue[];
     /** 本轮回复实际输出的状态值（未合并历史；漏输出时为空，内心卡片按此渲染） */
@@ -667,11 +672,18 @@ export function parseAIResponse(rawText: string, previousState: StateValue[]): P
         .replace(/(\[表情包[：:][^\]]+\])\n\n+/g, "$1\n");
 
     // 3. Split by double newlines (placeholders still in place)
-    const segments = stickerMerged.split(/\n\n+/).map(s => s.trim()).filter(Boolean);
+    const segments = isolateRetractTags(stickerMerged).split(/\n\n+/).map(s => s.trim()).filter(Boolean);
 
     // 4. Parse each segment
     const parts: ParsedMessagePart[] = [];
+    // [撤回:原文] 不是一条消息：记下它写在第几条前面
+    const retractMarks: { at: number; quote: string }[] = [];
     for (const seg of segments) {
+        const retractQuote = matchRetractTag(seg);
+        if (retractQuote !== null) {
+            retractMarks.push({ at: parts.length, quote: retractQuote });
+            continue;
+        }
         parseSegment(seg, parts);
     }
 
@@ -681,14 +693,26 @@ export function parseAIResponse(rawText: string, previousState: StateValue[]): P
     //    as an empty bubble after the display layer strips it, and capture the inner
     //    monologue (which then has nowhere to attach). Stripping here makes such a
     //    part empty → filtered out → inner monologue lands on the first real reply.
-    const cleaned = parts.map(p => {
-        if (p.mediaType) return p;
-        const display = stripTextToolDirectives(restore(p.content));
-        return { ...p, content: display };
-    }).filter(p => p.mediaType || !isInvisibleOrWhitespaceOnly(p.content));
+    const leadingRetracts: string[] = [];
+    const cleaned: ParsedMessagePart[] = [];
+    const takeRetractsBefore = (index: number) => {
+        while (retractMarks.length > 0 && retractMarks[0].at <= index) {
+            const { quote } = retractMarks.shift()!;
+            const last = cleaned[cleaned.length - 1];
+            if (last) last.retractAfter = [...(last.retractAfter || []), quote];
+            else leadingRetracts.push(quote);
+        }
+    };
+    parts.forEach((p, index) => {
+        takeRetractsBefore(index);
+        const part = p.mediaType ? p : { ...p, content: stripTextToolDirectives(restore(p.content)) };
+        if (part.mediaType || !isInvisibleOrWhitespaceOnly(part.content)) cleaned.push(part);
+    });
+    takeRetractsBefore(parts.length);
 
     return {
         parts: cleaned,
+        leadingRetracts,
         stateValues,
         freshStateValues: parsedSV.stateValues,
         statusPanel: restore(status.content),

@@ -17,6 +17,9 @@ import {
     createResponseBatchId,
     getLatestCharacterStateValues,
     applyCharacterAvatarChange,
+    applyCharacterRetract,
+    claimCharacterRetracts,
+    type ClaimedRetract,
 } from "./chat-storage";
 import type { ChatMessage, StateValue } from "./chat-storage";
 import { generateChatCompletion, flattenCompletionResult } from "./chat-engine";
@@ -946,7 +949,24 @@ export async function parseAndSaveResponse(
     const sess = sessions.find(s => s.id === sessionId);
     const previousState = sess && !sess.isGroup ? getLatestCharacterStateValues(sess.contactId) : [];
 
-    const { parts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(rawText, previousState);
+    const { parts, leadingRetracts, stateValues, freshStateValues, statusPanel, innerMonologue } = parseAIResponse(rawText, previousState);
+
+    // 角色写的 [撤回]：写到哪就在哪认准是哪条，等这次的气泡都出来了再变灰（群聊里分不清是谁发的就不撤）
+    const claimedRetracts: ClaimedRetract[] = [];
+    const claimRetracts = (quotes: readonly string[] | undefined) => {
+        if (sess?.isGroup && !options?.senderCharacterId) return;
+        claimedRetracts.push(...claimCharacterRetracts(sessionId, quotes, {
+            sourceId: responseBatchId,
+            senderCharacterId: sess?.isGroup ? options?.senderCharacterId : undefined,
+            claimed: claimedRetracts,
+        }));
+    };
+    const runRetracts = async () => {
+        for (const { id, quote } of claimedRetracts) {
+            if (options?.silent !== true) await delay(BACKGROUND_MESSAGE_STAGGER_MS * 2);
+            applyCharacterRetract(id, quote, responseBatchId);
+        }
+    };
 
     // 自定义状态栏渲染戳：追发/屏幕速聊/离线回传落库的消息此前从不盖
     // statusRegionMode，custom 模式下 [状态栏] 原文被当 markdown 渲染成一坨
@@ -978,7 +998,15 @@ export async function parseAndSaveResponse(
     };
 
     const filteredParts: ParsedMessagePart[] = [];
-    for (const p of parts) {
+    // [撤回] 写在第几条前面（下面有的会被筛掉，按筛完的数）
+    const retractsBefore = new Map<number, string[]>();
+    const noteRetracts = (quotes: readonly string[] | undefined) => {
+        if (quotes?.length) retractsBefore.set(filteredParts.length, [...(retractsBefore.get(filteredParts.length) || []), ...quotes]);
+    };
+    noteRetracts(leadingRetracts);
+    for (let partIdx = 0; partIdx < parts.length; partIdx += 1) {
+        const p = parts[partIdx];
+        if (partIdx > 0) noteRetracts(parts[partIdx - 1].retractAfter);
         if (p.mediaType === "voice_call") { triggerCall = "voice"; continue; }
         if (p.mediaType === "video_call") { triggerCall = "video"; continue; }
         // 「丢弃角色输出的无效表情包」开关（主动消息路径）
@@ -1010,6 +1038,7 @@ export async function parseAndSaveResponse(
         }
         filteredParts.push(p);
     }
+    noteRetracts(parts[parts.length - 1]?.retractAfter);
 
     // Save call trigger as system message (persists even when user is not in chat room)
     if (triggerCall) {
@@ -1025,7 +1054,9 @@ export async function parseAndSaveResponse(
     }
 
     if (filteredParts.length === 0) {
-        if (statusPanel || innerMonologue || reasoningText) {
+        // 只撤回、没说话：也留一条看不见的消息记着这次回复，删掉 / 重说时才知道要还原
+        claimRetracts(retractsBefore.get(0));
+        if (statusPanel || innerMonologue || reasoningText || claimedRetracts.length > 0) {
             pushChatMessage({
                 sessionId,
                 role: "assistant",
@@ -1042,6 +1073,7 @@ export async function parseAndSaveResponse(
                 ...(followUpIndex ? { followUpIndex } : {}),
             });
         }
+        await runRetracts();
         if (shortcutMarker) {
             const baseMs = options?.createdAt ? Date.parse(options.createdAt) : NaN;
             pushChatMessage({
@@ -1105,6 +1137,7 @@ export async function parseAndSaveResponse(
         }));
     };
     for (let i = 0; i < filteredParts.length; i++) {
+        claimRetracts(retractsBefore.get(i));
         if (i === markerPartIdx) saveShortcutMarkerPair();
         const generatedPart = buildGeneratedFollowUpImageMessage(filteredParts[i]);
         const createdAt = nextCreatedAt();
@@ -1139,9 +1172,11 @@ export async function parseAndSaveResponse(
         }
         savedMessages.push(saved);
     }
+    claimRetracts(retractsBefore.get(filteredParts.length));
     if (markerPartIdx >= filteredParts.length) saveShortcutMarkerPair();
 
     await dispatchBackgroundMessagesOneByOne(sessionId, savedMessages, options?.silent === true);
+    await runRetracts();
     if (imageReplacementTasks.length > 0) {
         await Promise.allSettled(imageReplacementTasks);
     }

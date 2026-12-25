@@ -85,6 +85,7 @@ import { throwIfAborted } from "./abort-utils";
 import { buildCharacterTimeContext, buildGroupTimeContext } from "./character-time";
 import { getPromptTimestampOptionsForTimeContext } from "./prompt-time";
 import { formatQuickReactionsForPrompt, formatUserReactionNote, isUserReactionNotice } from "./chat-reactions";
+import { formatOpenRetractNote, isFullyRetracted, maskRetractedMessage } from "./chat-retract";
 import { getActiveGroupUserIdentity, getGroupUserIdentities, groupUserNameResolver } from "./group-user-identities";
 
 /** 这一轮有没有说出用户能看见的话：去掉状态栏、内心想法和动作指令后还剩字 */
@@ -135,6 +136,7 @@ export function annotateGroupHistory(
             // assistant message — use senderName or look up from senderCharacterId
             senderName = msg.senderName || charMap.get(msg.senderCharacterId || "") || "未知";
         }
+        if (isFullyRetracted(msg)) return maskRetractedMessage(msg, senderName);
 
         // For rich-media messages, resolve content from mediaType/mediaData
         // charName = the "other party": for user msgs use recipient or "群聊", for AI msgs use the character's own name
@@ -148,6 +150,7 @@ export function annotateGroupHistory(
         if (msg.role === "assistant" && msg.userReaction) {
             content += `（${formatUserReactionNote(reactorByTarget.get(msg.id) || userName, msg.userReaction).replace("上面", "")}）`;
         }
+        if (msg.isRetracted) content += `（${formatOpenRetractNote(senderName).replace("上面", "")}）`;
 
         return {
             ...msg,

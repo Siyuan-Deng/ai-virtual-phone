@@ -61,6 +61,9 @@ export function cleanStreamText(raw: string, options?: { stripXmlTags?: readonly
     text = stripTextToolDirectives(text);
     const incompleteTool = text.match(TOOL_DIRECTIVE_START_RE);
     if (incompleteTool?.index !== undefined) text = text.slice(0, incompleteTool.index);
+    // 撤回不是正文，整条隐藏；还没写完的也藏起来（原文里可能又带一层方括号，要赶在附件占位之前）
+    text = text.replace(/\[撤回\s*(?:[:：](?:\[[^\[\]\r\n]*\]|[^\[\]\r\n])*)?\]/g, "");
+    text = text.replace(/\[撤回\s*(?:[:：][^\r\n]*)?$/g, "");
     // 富媒体完整标签显示为附件占位；尚未闭合时也隐藏协议正文。
     text = text.replace(MEDIA_DIRECTIVE_RE, "📎 ");
     text = text.replace(INCOMPLETE_MEDIA_DIRECTIVE_RE, "📎 ");

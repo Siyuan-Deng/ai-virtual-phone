@@ -477,7 +477,7 @@ function shouldApplyEmptyGenerateGuard(config: ApiConfig): boolean {
 
 function isRealUserHistoryMessage(message: ChatMessage): boolean {
     if (message.role !== "user") return false;
-    if (message.isRetracted) return false;
+    if (message.isRetracted && !message.retractOpen) return false;
     if (message.mediaType === "tool_result"
         || message.mediaType === "tool_notice"
         || message.mediaType === "memory_write_request") return false;

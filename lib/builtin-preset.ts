@@ -38,6 +38,20 @@ export const GROUP_CHAT_AVATAR_FORMAT_LINES = [
 ];
 export const BUILTIN_PRESET_AVATAR_PATCH = "chat-avatar-change-v1";
 
+/** 角色撤回自己消息的格式说明，同样由 settings-storage 的一次性补丁插进已有的内置预设（接在「换头像」后面） */
+export const CHAT_RETRACT_FORMAT_LINES = [
+    "### 撤回",
+    "【格式】[撤回]",
+    "【说明】紧跟在某条消息后面写，就撤回刚发的那一条。{{user}}会看到「{{char}}撤回了一条消息」，点开还能看到原文。想撤回更早发的，写 [撤回:那条里的几个字]。",
+    "【规则】想撤回再用，不必每轮都用；只能撤回自己发的消息。",
+];
+export const GROUP_CHAT_RETRACT_FORMAT_LINES = [
+    "### 撤回",
+    "【格式】[角色名]: [撤回]",
+    "【说明】紧跟在这个角色的某条消息后面写，就撤回TA刚发的那一条，群里点开还能看到原文。想撤回更早发的，写 [角色名]: [撤回:那条里的几个字]。只能撤回自己发的消息，不必每轮都用。",
+];
+export const BUILTIN_PRESET_RETRACT_PATCH = "chat-retract-v1";
+
 export function createBuiltinPreset(): PresetConfig {
     const now = Date.now();
     return {
@@ -48,7 +62,7 @@ export function createBuiltinPreset(): PresetConfig {
         updatedAt: now,
         builtIn: true,
         builtInVersion: BUILTIN_PRESET_VERSION,
-        builtInPatches: [BUILTIN_PRESET_REACTION_PATCH, BUILTIN_PRESET_AVATAR_PATCH],
+        builtInPatches: [BUILTIN_PRESET_REACTION_PATCH, BUILTIN_PRESET_AVATAR_PATCH, BUILTIN_PRESET_RETRACT_PATCH],
         temperature: 0.8,
         top_p: 1,
         top_k: 0,
@@ -461,6 +475,8 @@ export function createBuiltinPreset(): PresetConfig {
                     ...CHAT_REACTION_FORMAT_LINES,
                     "",
                     ...CHAT_AVATAR_FORMAT_LINES,
+                    "",
+                    ...CHAT_RETRACT_FORMAT_LINES,
                     "",
                     "### 发表情包",
                     "【格式】[表情包:表情包名]",
@@ -1097,6 +1113,8 @@ export function createBuiltinPreset(): PresetConfig {
                     ...GROUP_CHAT_REACTION_FORMAT_LINES,
                     "",
                     ...GROUP_CHAT_AVATAR_FORMAT_LINES,
+                    "",
+                    ...GROUP_CHAT_RETRACT_FORMAT_LINES,
                     "",
                     "### 语音条",
                     "【格式】[角色名]: [语音条:语音内容文字]（只写说出口的话，禁止任何形式的动作描写）",

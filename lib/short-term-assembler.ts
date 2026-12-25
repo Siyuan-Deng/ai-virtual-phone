@@ -46,6 +46,7 @@ import {
     type PromptTimestampOptions,
 } from "./prompt-time";
 import { formatUserReactionNote, isUserReactionNotice } from "./chat-reactions";
+import { formatOpenRetractNote, isFullyRetracted, maskFullyRetracted } from "./chat-retract";
 
 function formatPhotoDirectiveForPrompt(msg: ChatMessage): string {
     const description = msg.mediaData?.label?.trim() || "图片";
@@ -200,7 +201,7 @@ export function loadNativeTimeline(
         // 双 user 群：{{user}} 的消息按身份写名字
         const userNameOf = groupUserNameResolver(gs, userName);
         for (const msg of messages) {
-            if (msg.isRetracted) continue;
+            if (isFullyRetracted(msg)) continue;
             if (isPromptHiddenChatMessage(msg)) continue;
             if (options?.afterTimestamp && msg.createdAt <= options.afterTimestamp) continue;
 
@@ -277,6 +278,7 @@ export function loadNativeTimeline(
 
             if (!content.trim()) continue;
             if (msg.role === "assistant" && msg.userReaction) content += `（${formatUserReactionNote(userName, msg.userReaction).replace("上面", "")}）`;
+            if (msg.isRetracted) content += `（${formatOpenRetractNote(sender).replace("上面", "")}）`;
 
             entries.push({
                 id: msg.id,
@@ -292,12 +294,12 @@ export function loadNativeTimeline(
 
     if (session) {
         const messages = loadChatMessages(session.id);
-        // 思维链按「一串」合在一起：串只在真的会进提示词的消息里算（撤回的、隐藏的、更早的不算）
-        const attachUserThought = createUserThoughtRunAttacher(messages.filter(msg => !msg.isRetracted
+        // 思维链按「一串」合在一起：串只在真的会进提示词的消息里算（彻底撤回的、隐藏的、更早的不算）
+        const attachUserThought = createUserThoughtRunAttacher(messages.filter(msg => !isFullyRetracted(msg)
             && !isPromptHiddenChatMessage(msg)
             && !(options?.afterTimestamp && msg.createdAt <= options.afterTimestamp)));
         for (const msg of messages) {
-            if (msg.isRetracted) continue;
+            if (isFullyRetracted(msg)) continue;
             if (isPromptHiddenChatMessage(msg)) continue;
             if (options?.afterTimestamp && msg.createdAt <= options.afterTimestamp) continue;
 
@@ -405,6 +407,7 @@ export function loadNativeTimeline(
             content = attachUserThought(msg, content);
             if (!content.trim()) continue;
             if (msg.role === "assistant" && msg.userReaction) content += `（${formatUserReactionNote(userName, msg.userReaction).replace("上面", "")}）`;
+            if (msg.isRetracted) content += `（${formatOpenRetractNote(sender).replace("上面", "")}）`;
 
             entries.push({
                 id: msg.id,
@@ -887,7 +890,6 @@ function buildCoReadingBoundaryEntries(
     let activeBookTitle = "";
 
     for (const msg of history) {
-        if (msg.isRetracted) continue;
         if (isPromptHiddenChatMessage(msg)) continue;
         const mode = isReadingDiscussMessage(msg) ? "reading" : "chat";
         const bookTitle = mode === "reading" ? getReadingBookTitle(msg, activeBookTitle || "当前书籍") : activeBookTitle || "当前书籍";
@@ -976,7 +978,7 @@ function loadDirectChatHistoryForPrompt(characterId: string): ChatMessage[] {
     const session = loadChatSessions().find(s => !s.isGroup && s.contactId === characterId);
     if (!session) return [];
     return loadChatMessages(session.id).filter(msg => {
-        if (msg.isRetracted) return false;
+        if (isFullyRetracted(msg)) return false;
         if (isPromptHiddenChatMessage(msg)) return false;
         if (isCalendarChangeNotice(msg)) return false;
         if (msg.role === "system") {
@@ -1030,10 +1032,14 @@ export function prepareShortTermContext(
     const wbActivationContext = timeline.slice(-10).map(e => e.content).join("\n");
     const budget = resolveShortTermTokenBudget(memConfig, options?.budgetAppId ?? appId);
     const currentTag = getFeatureTag(appId);
-    const history = options?.history?.length
-        ? options.history
-        : (options?.chatAsHistory ? loadDirectChatHistoryForPrompt(characterId) : []);
     const characterName = loadCharacters().find(c => c.id === characterId)?.name ?? "角色";
+    // 彻底撤回的消息在这里就换成一句「XX撤回了一条消息」，后面算长度、触发世界书、发图都碰不到原文
+    const history = maskFullyRetracted(
+        options?.history?.length
+            ? options.history
+            : (options?.chatAsHistory ? loadDirectChatHistoryForPrompt(characterId) : []),
+        msg => (msg.role === "user" ? options?.userName ?? "用户" : characterName),
+    );
     // 拿到了私聊历史才切换表示方式：一条都没读到（没有会话、存储还没 hydrate）时保持
     // 原样走时间线事件，否则会既跳过事件又没有历史可放，把聊天上下文整段弄丢。
     const chatAsHistory = options?.chatAsHistory === true && history.length > 0;

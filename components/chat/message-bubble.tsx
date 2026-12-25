@@ -154,6 +154,7 @@ export const MessageBubble = memo(function MessageBubble({ msg, onUpdate, charNa
         if (prev.msg.content !== next.msg.content) return false;
         if (prev.msg.mediaType !== next.msg.mediaType) return false;
         if (prev.msg.isRetracted !== next.msg.isRetracted) return false;
+        if (prev.msg.retractOpen !== next.msg.retractOpen) return false;
         if (prev.msg.isTyping !== next.msg.isTyping) return false;
         if (prev.msg.mediaData?.status !== next.msg.mediaData?.status) return false;
         if (prev.msg.mediaData?.label !== next.msg.mediaData?.label) return false;

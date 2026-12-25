@@ -14,6 +14,7 @@ import { emitChatPluginEvent, runChatPluginTransformSync } from "./chat-plugin-h
 import { parseAIResponse } from "./rich-message-parser";
 import { formatRichMediaForHistory } from "./llm-prompt-assembler";
 import { isUserReactionNotice, stripEmojiVariation } from "./chat-reactions";
+import { findRetractTarget, formatRetractTag, isLatestRetractQuote, type PendingRetract } from "./chat-retract";
 import { extractTextToolDirectiveText } from "./text-tool-protocol";
 
 export const DEFAULT_VISION_IMAGE_PROMPT_LIMIT = 1;
@@ -125,6 +126,12 @@ export type ChatMessage = {
     toolExecutionId?: string; // Links visible tool attachments to their persisted tool result
     editableResponseText?: string; // Processed text shown in the reply editor
     isRetracted?: boolean;
+    /** 撤回了但还能点开看，两边都看得到原文；没有这个就是彻底撤回（见 chat-retract） */
+    retractOpen?: boolean;
+    /** 角色自己撤回的：哪次回复里写的 [撤回:原文]（单聊 = 那次的 responseBatchId，群聊 = responseRoundId），删掉 / 重说那次回复就还原 */
+    retractBatchId?: string;
+    /** 角色自己撤回的：标签里写的原文，编辑回复时拼回去 */
+    retractQuote?: string;
     /** {{user}} 给这条（角色的）消息贴的表情 */
     userReaction?: string;
     userThought?: string; // {{user}}思维链：这条消息没说出口的想法
@@ -1424,11 +1431,24 @@ function rebuildEditableRawFromRemainingBatch(messages: ChatMessage[]): string {
         metaCarrier?.statusPanel ? `[状态栏]${metaCarrier.statusPanel}[/状态栏]` : "",
         metaCarrier?.innerMonologue ? `[内心]${metaCarrier.innerMonologue}[/内心]` : "",
     ].filter(Boolean);
+    const batchId = sorted[0].responseBatchId;
     const bodyParts = sorted
-        .map(messageToEditableRawPart)
+        // 这次回复里撤回的自己那条：[撤回:…] 跟在它后面
+        .flatMap(message => [
+            messageToEditableRawPart(message),
+            batchId && message.retractBatchId === batchId ? formatRetractTag(message.retractQuote || "") : "",
+        ])
         .filter(part => part.length > 0);
+    // 撤回的是更早那几次回复里的消息：放在最后
+    const earlierRetracts = batchId
+        ? _messagesCache
+            .filter(message => message.retractBatchId === batchId && message.responseBatchId !== batchId)
+            // 当时只写了 [撤回] 的，挪到最后就得写上原文才认得出是哪条
+            .map(message => formatRetractTag(message.retractQuote
+                || reactionMatchText(message).replace(/[\[\]]/g, "").slice(0, 30)))
+        : [];
 
-    return [...headerParts, ...bodyParts].join("\n\n").trim();
+    return [...headerParts, ...bodyParts, ...earlierRetracts].join("\n\n").trim();
 }
 
 /** 「编辑回复」打开时用：以前删过同一次回复里的别条，原文里可能已经丢了语音条、表情包这类。
@@ -1848,6 +1868,7 @@ export function deleteChatMessage(messageId: string) {
     syncDeletedResponseBatchMetadata(deletedMessages);
     dropUserReactionsOfDeletedNotices(deletedMessages);
     revertAvatarChangeNotices(deletedMessages);
+    revertCharacterRetracts(deletedMessages);
     dbDeleteMessagesByIds([...deletedIds]);
 
     // Recalculate the last message for the session to update the preview
@@ -1886,6 +1907,7 @@ export function deleteChatMessagesFrom(messageId: string) {
     syncDeletedResponseBatchMetadata(deletedMessages);
     dropUserReactionsOfDeletedNotices(deletedMessages);
     revertAvatarChangeNotices(deletedMessages);
+    revertCharacterRetracts(deletedMessages);
     dbDeleteMessagesByIds(deletedIds);
 
     const lastMsg = getLastVisibleSessionMessage(sessionId);
@@ -1923,6 +1945,7 @@ export function deleteChatMessagesByIds(sessionId: string, messageIds: string[])
     syncDeletedResponseBatchMetadata(deletedMessages);
     dropUserReactionsOfDeletedNotices(deletedMessages);
     revertAvatarChangeNotices(deletedMessages);
+    revertCharacterRetracts(deletedMessages);
     dbDeleteMessagesByIds(deletedIds);
     reindexSessionMessageOrders(sessionId);
 
@@ -1963,21 +1986,177 @@ export function editChatMessage(messageId: string, newContent: string) {
     }
 }
 
-export function retractChatMessage(messageId: string) {
-    const msgIdx = _messagesCache.findIndex(m => m.id === messageId);
-    if (msgIdx !== -1) {
-        _messagesCache[msgIdx] = { ..._messagesCache[msgIdx], isRetracted: true };
-        dbPutMessage(_messagesCache[msgIdx]);
+// ── 撤回（两种，见 chat-retract） ──
 
-        const sessionId = _messagesCache[msgIdx].sessionId;
+/** 有消息被撤回 / 还原：聊天窗按这个更新显示（detail.messages 是改完之后的） */
+export const CHAT_MESSAGE_RETRACT_CHANGED_EVENT = "chat-message-retract-changed";
+
+function commitRetractChanges(changed: ChatMessage[]): void {
+    if (changed.length === 0) return;
+    const byId = new Map(changed.map(message => [message.id, message]));
+    _messagesCache = _messagesCache.map(message => byId.get(message.id) || message);
+    dbPutMessages(changed);
+
+    const sessions = loadChatSessions();
+    let sessionsChanged = false;
+    for (const sessionId of new Set(changed.map(message => message.sessionId))) {
         const lastMsg = getLastVisibleSessionMessage(sessionId);
+        const session = sessions.find(item => item.id === sessionId);
+        if (!session || !lastMsg || !byId.has(lastMsg.id) || session.lastMessageId !== lastMsg.id) continue;
+        session.lastMessagePreview = getChatMessagePreview(lastMsg);
+        sessionsChanged = true;
+    }
+    if (sessionsChanged) saveChatSessions(sessions);
 
-        const sessions = loadChatSessions();
-        const sessIdx = sessions.findIndex(s => s.id === sessionId);
-        if (sessIdx !== -1 && lastMsg && sessions[sessIdx].lastMessageId === lastMsg.id) {
-            sessions[sessIdx].lastMessagePreview = "撤回了一条消息";
-            saveChatSessions(sessions);
-        }
+    if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent(CHAT_MESSAGE_RETRACT_CHANGED_EVENT, { detail: { messages: changed } }));
+    }
+}
+
+function withoutRetract(message: ChatMessage): ChatMessage {
+    const next = { ...message };
+    delete next.isRetracted;
+    delete next.retractOpen;
+    delete next.retractBatchId;
+    delete next.retractQuote;
+    return next;
+}
+
+/** {{user}} 撤回一条：open = 之后还能点开看；不带就是彻底撤回 */
+export function retractChatMessage(messageId: string, options?: { open?: boolean }) {
+    const message = _messagesCache.find(m => m.id === messageId);
+    if (!message) return;
+    commitRetractChanges([{ ...withoutRetract(message), isRetracted: true, ...(options?.open ? { retractOpen: true } : {}) }]);
+}
+
+/** 角色往回最多能撤回这么多条，再早的不找 */
+const CHARACTER_RETRACT_LOOKBACK = 60;
+
+/** 角色能撤回的自己的消息：正常气泡。钱已经转出去的（红包、转账、代付）和灰字提示不算 */
+function isCharacterRetractable(message: ChatMessage): boolean {
+    if (message.isRetracted || !isReactableAssistantBubble(message) || isReadingDiscussMessage(message)) return false;
+    if (message.mediaType === "avatar_change" || message.mediaType === "memory_write_request") return false;
+    if (message.mediaType === "red_packet" || message.mediaType === "transfer" || message.mediaType === "payment_request") return false;
+    return !CALL_SYSTEM_TEXT_RE.test(message.content);
+}
+
+/**
+ * 角色写的 [撤回] / [撤回:原文] 指的是哪条；找不到返回 null。messages 不传就看整个会话。
+ * exclude：同一次回复里前面已经认领、还没来得及变灰的那几条
+ */
+export function findCharacterRetractTarget(
+    sessionId: string,
+    quote: string,
+    options: { sourceId: string; senderCharacterId?: string; messages?: readonly ChatMessage[]; exclude?: ReadonlySet<string> },
+): ChatMessage | null {
+    // 没写原文时先认准刚发的是哪条，再看能不能撤（刚发的是红包就不撤，不去撤红包前面那条）
+    const latestOnly = isLatestRetractQuote(quote);
+    const candidates = (options.messages ?? getSortedSessionMessages(sessionId))
+        .filter(message => (latestOnly ? !message.isRetracted && isReactableAssistantBubble(message) : isCharacterRetractable(message))
+            && !options.exclude?.has(message.id)
+            && (!options.senderCharacterId || message.senderCharacterId === options.senderCharacterId))
+        .slice(-CHARACTER_RETRACT_LOOKBACK);
+    const target = findRetractTarget(candidates, quote, message => (
+        message.responseBatchId === options.sourceId || message.responseRoundId === options.sourceId
+    ));
+    return target && isCharacterRetractable(target) ? target : null;
+}
+
+/** 认准了、等着变灰的一条 */
+export type ClaimedRetract = { id: string; quote: string };
+
+/** 在写了 [撤回] 的那个位置就认准是哪几条：等后面的话都放出来再找，「刚发的那条」就不是它了 */
+export function claimCharacterRetracts(
+    sessionId: string,
+    quotes: readonly string[] | undefined,
+    options: { sourceId: string; senderCharacterId?: string; claimed?: readonly ClaimedRetract[] },
+): ClaimedRetract[] {
+    const found: ClaimedRetract[] = [];
+    for (const quote of quotes || []) {
+        const exclude = new Set([...(options.claimed || []), ...found].map(item => item.id));
+        const target = findCharacterRetractTarget(sessionId, quote, { ...options, exclude });
+        if (target) found.push({ id: target.id, quote });
+    }
+    return found;
+}
+
+/** 角色撤回自己的一条：总是还能点开看的那种 */
+export function applyCharacterRetract(messageId: string, quote: string, sourceId: string): void {
+    const message = _messagesCache.find(m => m.id === messageId);
+    if (!message || message.isRetracted) return;
+    commitRetractChanges([{ ...message, isRetracted: true, retractOpen: true, retractBatchId: sourceId, retractQuote: quote }]);
+}
+
+/** 写了 [撤回:…] 的那次回复整个被删掉（包括重说）：它撤回过的消息还原 */
+function revertCharacterRetracts(deletedMessages: readonly ChatMessage[]): void {
+    const sourceIds = new Set<string>();
+    for (const message of deletedMessages) {
+        if (message.role !== "assistant") continue;
+        if (message.responseBatchId) sourceIds.add(message.responseBatchId);
+        if (message.responseRoundId) sourceIds.add(message.responseRoundId);
+    }
+    if (sourceIds.size === 0) return;
+    // 那次回复还有别的气泡留着就不动
+    for (const message of _messagesCache) {
+        if (message.responseBatchId) sourceIds.delete(message.responseBatchId);
+        if (message.responseRoundId) sourceIds.delete(message.responseRoundId);
+    }
+    if (sourceIds.size === 0) return;
+    commitRetractChanges(_messagesCache
+        .filter(message => message.retractBatchId && sourceIds.has(message.retractBatchId))
+        .map(withoutRetract));
+}
+
+/**
+ * 编辑回复重建以后：
+ * - 这次回复以前撤回的更早的消息先还原，再按编辑后的原文重新撤回；
+ * - 这一批里被别的回复撤回过的，按原文（对不上就按第几条）搬到新消息上。
+ */
+function rebuildCharacterRetracts(
+    sessionId: string,
+    sourceId: string,
+    oldMessages: readonly ChatMessage[],
+    /** 重建后的消息 id，顺序和 retracts 里的 after 对应 */
+    newIds: readonly string[],
+    retracts: readonly PendingRetract[],
+): void {
+    commitRetractChanges(_messagesCache.filter(message => message.retractBatchId === sourceId).map(withoutRetract));
+
+    const carried: ChatMessage[] = [];
+    const taken = new Set<string>();
+    for (const old of oldMessages) {
+        if (!old.isRetracted || old.retractBatchId === sourceId) continue;
+        const sender = old.senderCharacterId || "";
+        const oldBubbles = oldMessages.filter(m => isReactableAssistantBubble(m) && (m.senderCharacterId || "") === sender);
+        const newBubbles = getSortedSessionMessages(sessionId)
+            .filter(m => newIds.includes(m.id) && isReactableAssistantBubble(m) && (m.senderCharacterId || "") === sender);
+        const target = newBubbles.find(m => !taken.has(m.id) && reactionMatchText(m) === reactionMatchText(old))
+            ?? (oldBubbles.length === newBubbles.length ? newBubbles[oldBubbles.indexOf(old)] : undefined);
+        if (!target || taken.has(target.id)) continue;
+        taken.add(target.id);
+        carried.push({
+            ...target,
+            isRetracted: true,
+            retractOpen: old.retractOpen,
+            retractBatchId: old.retractBatchId,
+            retractQuote: old.retractQuote,
+        });
+    }
+    commitRetractChanges(carried);
+
+    for (const retract of retracts) {
+        // 只在这句 [撤回:…] 之前的消息里找
+        const sorted = getSortedSessionMessages(sessionId);
+        const nextId = newIds[retract.after];
+        const end = nextId
+            ? sorted.findIndex(message => message.id === nextId)
+            : sorted.findIndex(message => message.id === newIds[newIds.length - 1]) + 1;
+        const target = findCharacterRetractTarget(sessionId, retract.quote, {
+            sourceId,
+            senderCharacterId: retract.senderCharacterId,
+            messages: sorted.slice(0, Math.max(end, 0)),
+        });
+        if (target) applyCharacterRetract(target.id, retract.quote, sourceId);
     }
 }
 
@@ -2441,6 +2620,8 @@ export function replaceResponseBatchWithParts(
         /** 面板挂在第几条（缺省第 0 条；调用方跳过拍一拍/通话留痕这类不显示面板的消息） */
         metaPartIndex?: number;
         toolCallContent?: string;
+        /** 编辑后的原文里写的 [撤回:…] */
+        retracts?: PendingRetract[];
     },
 ): ChatMessage[] {
     if (parts.length === 0) return [];
@@ -2541,6 +2722,7 @@ export function replaceResponseBatchWithParts(
     _messagesCache.splice(insertIdx, 0, ...newMessages);
     dbPutMessages(newMessages);
     reindexSessionMessageOrders(sessionId);
+    rebuildCharacterRetracts(sessionId, responseBatchId, batchMessages, visibleMessages.map(m => m.id), options?.retracts ?? []);
 
     const lastMsg = getLastVisibleSessionMessage(sessionId);
     const sessions = loadChatSessions();
@@ -2593,6 +2775,7 @@ export function replaceGroupResponseRound(
         senderCharacterId?: string;
         senderName?: string;
     }>,
+    retracts: PendingRetract[] = [],
 ): ChatMessage[] {
     if (messages.length === 0) return [];
 
@@ -2643,6 +2826,7 @@ export function replaceGroupResponseRound(
     _messagesCache.splice(insertIdx, 0, ...newMessages);
     dbPutMessages(newMessages);
     reindexSessionMessageOrders(sessionId);
+    rebuildCharacterRetracts(sessionId, responseRoundId, roundMessages, newMessages.map(m => m.id), retracts);
 
     const lastMsg = getLastVisibleSessionMessage(sessionId);
     const sessions = loadChatSessions();

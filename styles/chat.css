@@ -1366,6 +1366,20 @@
 .chat-sys-msg[data-active] {
   overflow: visible;
 }
+/* 撤回了还能看的：灰字后面的小箭头，点开朝下；展开的原气泡淡一点 */
+.chat-retract-chevron {
+  display: inline-block;
+  vertical-align: -0.14em;
+  margin-left: 1px;
+  opacity: .75;
+  transition: transform .18s ease;
+}
+.chat-sys-msg[aria-expanded="true"] .chat-retract-chevron {
+  transform: rotate(90deg);
+}
+.chat-msg-wrapper[data-retract-opened] .chat-msg-content-wrap {
+  opacity: .72;
+}
 
 .chat-system-instruction-card {
   width: min(90%, 520px);

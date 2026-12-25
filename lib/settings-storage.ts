@@ -16,7 +16,7 @@ import type {
     PromptOrderEntry,
 } from "./settings-types";
 import type { UserIdentity } from "@/components/settings/user-identity";
-import { createBuiltinPreset, BUILTIN_PRESET_VERSION, BUILTIN_PRESET_REACTION_PATCH, CHAT_REACTION_FORMAT_LINES, GROUP_CHAT_REACTION_FORMAT_LINES, BUILTIN_PRESET_AVATAR_PATCH, CHAT_AVATAR_FORMAT_LINES, GROUP_CHAT_AVATAR_FORMAT_LINES } from "./builtin-preset";
+import { createBuiltinPreset, BUILTIN_PRESET_VERSION, BUILTIN_PRESET_REACTION_PATCH, CHAT_REACTION_FORMAT_LINES, GROUP_CHAT_REACTION_FORMAT_LINES, BUILTIN_PRESET_AVATAR_PATCH, CHAT_AVATAR_FORMAT_LINES, GROUP_CHAT_AVATAR_FORMAT_LINES, BUILTIN_PRESET_RETRACT_PATCH, CHAT_RETRACT_FORMAT_LINES, GROUP_CHAT_RETRACT_FORMAT_LINES } from "./builtin-preset";
 import {
     NOVELAI_DEFAULT_MODEL,
     NOVELAI_DEFAULT_NOISE_SCHEDULE,
@@ -245,6 +245,7 @@ function applyBuiltinPresetPatches(preset: PresetConfig): boolean {
     const patches = [
         { id: BUILTIN_PRESET_REACTION_PATCH, heading: "### 回应", anchor: "### 引用", chat: CHAT_REACTION_FORMAT_LINES, group: GROUP_CHAT_REACTION_FORMAT_LINES },
         { id: BUILTIN_PRESET_AVATAR_PATCH, heading: "### 换头像", anchor: "### 回应", chat: CHAT_AVATAR_FORMAT_LINES, group: GROUP_CHAT_AVATAR_FORMAT_LINES },
+        { id: BUILTIN_PRESET_RETRACT_PATCH, heading: "### 撤回", anchor: "### 换头像", chat: CHAT_RETRACT_FORMAT_LINES, group: GROUP_CHAT_RETRACT_FORMAT_LINES },
     ];
     let changed = false;
     for (const patch of patches) {

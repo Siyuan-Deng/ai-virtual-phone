@@ -18,6 +18,7 @@ import { buildCharacterTimeContext, buildGroupTimeContext, type CharacterTimeCon
 import { formatShoppingPaymentRequestHistory } from "./shopping-payment-request";
 import { buildGroupAdminBracketText } from "./group-admin";
 import { formatUserReactionNote } from "./chat-reactions";
+import { formatOpenRetractNote } from "./chat-retract";
 import { resolveUserIdentities } from "./settings-storage";
 
 export type LLMMessageRole = "system" | "user" | "assistant" | "tool";
@@ -682,11 +683,10 @@ function pushChronologicalShortTermBlocks(params: {
             imageUrl,
         });
 
+        // 彻底撤回的在 short-term-assembler 里已经换成一句提示了，走到这里的都是还能点开看的
         if (msg.isRetracted) {
-            const who = msg.role === "user" ? resolvedUserName : (msg.role === "assistant" ? characterName : "");
-            const notice = who ? `${who}撤回了上面这条消息` : "上面这条消息已被撤回";
             blocks.push({
-                text: notice,
+                text: formatOpenRetractNote(msg.role === "user" ? resolvedUserName : characterName),
                 role: "system",
                 depth,
                 order: 1000,
@@ -1163,12 +1163,10 @@ export function assemblePromptPayload(input: AssemblerInput): LLMMessage[] {
                 imageUrl,
             });
 
-            // Retracted: keep the original message above, then append a system notice
+            // 彻底撤回的在 short-term-assembler 里已经换成一句提示了，走到这里的都是还能点开看的
             if (msg.isRetracted) {
-                const who = msg.role === "user" ? resolvedUserName : (msg.role === "assistant" ? character.name : "");
-                const notice = who ? `${who}撤回了上面这条消息` : "上面这条消息已被撤回";
                 blocks.push({
-                    text: notice,
+                    text: formatOpenRetractNote(msg.role === "user" ? resolvedUserName : character.name),
                     role: "system",
                     depth: distFromBottom,
                     order: 1000,

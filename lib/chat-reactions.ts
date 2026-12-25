@@ -73,14 +73,14 @@ export function formatUserReactionNote(userName: string, emoji: string): string 
     return `${userName || "我"}给上面这条消息贴了表情：${emoji}`;
 }
 
-function normalizeForMatch(text: string): string {
+export function normalizeForMatch(text: string): string {
     return text
         .replace(/\s+/g, "")
         .replace(/[，。！？、,.!?…~～"“”'‘’「」『』()（）【】\[\]:：;；]/g, "")
         .toLowerCase();
 }
 
-function messageMatchText(msg: ChatMessage): string {
+export function messageMatchText(msg: ChatMessage): string {
     return msg.content || String(msg.mediaData?.label ?? "");
 }
 
